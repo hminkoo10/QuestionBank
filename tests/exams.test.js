@@ -222,6 +222,12 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
     assert.equal(submission.attempt.status, "submitted");
     assert.equal(submission.attempt.score, null);
     assert.equal("correct" in submission.exam.questions[0], false);
+    const hiddenProgress = (await call(student, "")).exams.find((item) => item.id === draft.id).progress;
+    assert.deepEqual(hiddenProgress, {attempts:1, status:"submitted", score:null, maxScore:15, resultsVisible:false});
+    assert.equal((await call(classmate, "")).exams.find((item) => item.id === draft.id).progress, null);
+    const teacherList = await call(teacher, "");
+    assert.equal(teacherList.studentCount, 2);
+    assert.deepEqual(teacherList.exams.find((item) => item.id === draft.id).progress, {submitted:1, toGrade:1, inProgress:0});
     const grade = await call(teacher, attemptPath + "/grade", "PUT", {grades:{write:{score:3,feedback:"풀이가 정확합니다."}}});
     assert.equal(grade.attempt.score, 14);
     assert.equal(grade.attempt.status, "graded");
@@ -230,6 +236,7 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
     const results = await call(student, attemptPath);
     assert.equal(results.attempt.resultsVisible, true);
     assert.equal(results.attempt.score, 14);
+    assert.deepEqual((await call(student, "")).exams.find((item) => item.id === draft.id).progress, {attempts:1, status:"graded", score:14, maxScore:15, resultsVisible:true});
     assert.equal("testCases" in results.exam.questions.find((question) => question.id === "code"), false);
     assert.equal((await call(teacher, path + "/results")).items[0].correctCount, 1);
     assert.match(await call(teacher, path + "/results.csv"), /'=테스트 학생/);

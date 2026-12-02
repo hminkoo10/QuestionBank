@@ -6,7 +6,7 @@ import ExamAttempt, {AttemptReview} from "./ExamAttempt";
 import ExamEditor from "./ExamEditor";
 import ExamPdfViewer from "./ExamPdfViewer.jsx";
 import MotionSkeleton from "./MotionSkeleton.jsx";
-import {ExamText, PdfLinks, QuestionBody, RELEASES, SUBJECTS, TYPES, answerText, dateText, examPdfUrl, method, questionNumber} from "./examPresentation";
+import {ExamText, PdfLinks, QuestionBody, RELEASES, SUBJECTS, TYPES, answerText, dateText, examPdfUrl, plainPreview, shortDateText, method, questionNumber} from "./examPresentation";
 import "./exams.css";
 
 const classBase = classroom => `/api/classes/${classroom.id}/exams`;
@@ -23,19 +23,57 @@ function Stat({label, children}) {
   return <div className="qb-exam-stat"><dt>{label}</dt><dd>{children}</dd></div>;
 }
 
-function ExamCard({exam, onClick}) {
+function scheduleText(exam, state) {
+  if (state === "soon" && exam.settings.opensAt) return `${shortDateText(exam.settings.opensAt)} 시작`;
+  if (exam.settings.closesAt) return `${shortDateText(exam.settings.closesAt)} ${state === "closed" ? "종료" : "마감"}`;
+  return "";
+}
+
+// What the viewer most needs from a list row: their own result as a student,
+// or how many students have submitted (and what still needs grading) as a teacher.
+function ExamProgress({exam, state, teacher, studentCount}) {
+  const progress = exam.progress;
+  if (teacher) {
+    if (state === "draft" || state === "soon") return null;
+    return <span className="qb-exam-progress">
+      <span><strong>{progress?.submitted ?? 0}</strong>/{studentCount ?? 0}명 제출</span>
+      {progress?.toGrade > 0 && <span className="qb-exam-tag qb-exam-progress-alert">채점 대기 {progress.toGrade}</span>}
+      {progress?.inProgress > 0 && <small>{progress.inProgress}명 응시 중</small>}
+    </span>;
+  }
+  if (!progress) {
+    if (state === "open") return <span className="qb-exam-progress"><span className="qb-exam-tag qb-exam-progress-todo">미응시</span></span>;
+    if (state === "closed") return <span className="qb-exam-progress"><small>응시하지 않음</small></span>;
+    return null;
+  }
+  const attempts = <small>{progress.attempts}/{exam.settings.maxAttempts}회 응시</small>;
+  if (progress.status === "active") return <span className="qb-exam-progress"><span className="qb-exam-tag qb-exam-progress-todo">응시 중</span>{attempts}</span>;
+  if (progress.status === "expired") return <span className="qb-exam-progress"><span className="qb-exam-tag">시간 종료</span>{attempts}</span>;
+  if (progress.resultsVisible && progress.score !== null) {
+    return <span className="qb-exam-progress">
+      <span className="qb-exam-progress-score"><strong>{progress.score}</strong>/{progress.maxScore}점</span>
+      {progress.status === "submitted" ? <small>서술형 채점 중</small> : attempts}
+    </span>;
+  }
+  return <span className="qb-exam-progress"><span className="qb-exam-tag qb-exam-state-open">제출 완료</span><small>결과 공개 전</small></span>;
+}
+
+function ExamCard({exam, teacher, studentCount, onClick}) {
   const [state, label] = examState(exam);
   const count = exam.questionCount ?? exam.questions?.length;
+  const schedule = scheduleText(exam, state);
+  const details = [exam.subjectLabel || exam.subject, Number.isFinite(count) && `${count}문항`, exam.settings.durationMinutes && `${exam.settings.durationMinutes}분`].filter(Boolean).join(" · ");
   return <button type="button" className="qb-exam-card" onClick={onClick}>
     <div className="qb-exam-card-icon"><FileText size={20} strokeWidth="1.75" /></div>
-    <div><div className="qb-exam-card-title"><h3>{exam.title}</h3><span className={`qb-exam-tag qb-exam-state-${state}`}>{label}</span></div>
-      <p>{exam.subjectLabel || exam.subject}{Number.isFinite(count) ? ` · ${count}문항` : ""}{exam.settings.durationMinutes ? ` · ${exam.settings.durationMinutes}분` : ""}</p>
+    <div className="qb-exam-card-main"><div className="qb-exam-card-title"><h3>{exam.title}</h3><span className={`qb-exam-tag qb-exam-state-${state}`}>{label}</span></div>
+      <p>{details}{schedule && <span className={`qb-exam-card-schedule qb-exam-schedule-${state}`}><CalendarDays size={13} aria-hidden="true" />{schedule}</span>}</p>
     </div>
-    <span className="qb-exam-card-date">{exam.settings.closesAt ? `마감 ${dateText(exam.settings.closesAt)}` : ""}</span><ArrowRight className="qb-exam-card-arrow" size={18} aria-hidden="true" />
+    <ExamProgress exam={exam} state={state} teacher={teacher} studentCount={studentCount} />
+    <ArrowRight className="qb-exam-card-arrow" size={18} aria-hidden="true" />
   </button>;
 }
 
-function ExamIndex({exams, teacher, loading, refresh, onOpen, onCreate}) {
+function ExamIndex({exams, studentCount, teacher, loading, refresh, onOpen, onCreate}) {
   const [subject, setSubject] = useState("");
   const [search, setSearch] = useState("");
   const hits = exams.filter(exam => (!subject || exam.subject === subject) && (!search.trim() || exam.title.toLocaleLowerCase("ko-KR").includes(search.trim().toLocaleLowerCase("ko-KR"))));
@@ -56,7 +94,7 @@ function ExamIndex({exams, teacher, loading, refresh, onOpen, onCreate}) {
         {exams.length ? <button type="button" className="qb-exam-button" onClick={() => {setSearch(""); setSubject("");}}>필터 초기화</button> :
           teacher ? <button type="button" className="qb-exam-button" onClick={onCreate}><Plus size={15} /> 첫 시험 만들기</button> :
             <button type="button" className="qb-exam-button" onClick={refresh}>다시 확인</button>}
-      </section> : <section className="qb-exam-card-list" aria-label="시험 목록">{hits.map(exam => <ExamCard key={exam.id} exam={exam} onClick={() => onOpen(exam.id)} />)}</section>}
+      </section> : <section className="qb-exam-card-list" aria-label="시험 목록">{hits.map(exam => <ExamCard key={exam.id} exam={exam} teacher={teacher} studentCount={studentCount} onClick={() => onOpen(exam.id)} />)}</section>}
   </>;
 }
 
@@ -153,7 +191,7 @@ function Results({exam, api, endpoint, notify}) {
         <h4>문항별 정답률</h4>
         {data.items.length === 0 && <p className="qb-exam-muted">채점 데이터가 없습니다.</p>}
         {data.items.map((item, index) => <div className="qb-exam-analysis-row" key={item.id}>
-          <span className="qb-exam-tag">{index + 1}번</span><span>{item.prompt}</span>
+          <span className="qb-exam-tag">{index + 1}번</span><span>{plainPreview(item.prompt)}</span>
           {item.gradedCount > 0 ? <><progress aria-label={`${index + 1}번 정답률`} max="100" value={100 * item.correctCount / item.gradedCount} /><strong>{Math.round(100 * item.correctCount / item.gradedCount)}%</strong></> : <span className="qb-exam-muted">채점 대기</span>}
         </div>)}
       </section>
@@ -261,6 +299,7 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
 function ClassExams({classroom, api, notify}) {
   const base = classBase(classroom);
   const [exams, setExams] = useState([]);
+  const [studentCount, setStudentCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [view, setView] = useState({name: "index"});
@@ -272,6 +311,7 @@ function ClassExams({classroom, api, notify}) {
     try {
       const result = await api(base);
       setExams(result.exams);
+      setStudentCount(result.studentCount ?? 0);
     } catch (failure) {
       setError(failure.message || "시험 목록을 불러오지 못했습니다.");
     } finally {
@@ -316,7 +356,7 @@ function ClassExams({classroom, api, notify}) {
   return <section className="qb-exam" aria-label="클래스 시험">
     {error && <p className="qb-exam-error" role="alert">{error}</p>}
     {detailsLoading ? <div className="qb-exam-panel qb-exam-empty" role="status"><p>시험 정보를 불러오는 중입니다.</p></div> :
-      view.name === "index" ? <ExamIndex teacher={classroom.canManage} exams={exams} loading={loading} refresh={refresh} onOpen={open} onCreate={() => setView({name: "edit"})} /> :
+      view.name === "index" ? <ExamIndex teacher={classroom.canManage} exams={exams} studentCount={studentCount} loading={loading} refresh={refresh} onOpen={open} onCreate={() => setView({name: "edit"})} /> :
         view.name === "edit" ? <ExamEditor key={view.exam?.id ?? "new"} base={base} exam={view.exam} api={api} onBack={view.exam?.id ? () => open(view.exam.id) : back} onSaved={saved} /> :
           view.name === "detail" ? <Details key={view.detail.exam.id} detail={view.detail} classroom={classroom} api={api} endpoint={`${base}/${view.detail.exam.id}`} notify={notify} onBack={back} onEdit={() => setView({name: "edit", exam: view.detail.exam})} onOpen={open} onRemoved={back} onBegin={() => loadAttempt(view.detail.exam.id)} onView={id => loadAttempt(view.detail.exam.id, id)} /> :
             view.attempt.status === "active" ? <ExamAttempt key={view.attempt.id} exam={view.exam} attempt={view.attempt} api={api} endpoint={`${base}/${view.exam.id}`} onBack={() => open(view.exam.id)} /> :

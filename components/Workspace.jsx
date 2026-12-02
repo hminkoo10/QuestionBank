@@ -176,8 +176,19 @@ function PasswordForm({ user, onChange, notify, onLogout }) {
   );
 }
 
+function todoItems(todo) {
+  if (!todo) return [];
+  return [
+    todo.exams && `응시할 시험 ${todo.exams}`,
+    todo.assignments && `제출할 과제 ${todo.assignments}`,
+    todo.toGrade && `채점 대기 ${todo.toGrade}`,
+    todo.requests && `가입 요청 ${todo.requests}`,
+  ].filter(Boolean);
+}
+
 function ClassCard({ classroom, onOpen, onJoin }) {
   const member = classroom.role || classroom.canManage;
+  const todos = todoItems(classroom.todo);
   return (
     <article className="qb-class-card">
       <div className="qb-class-top">
@@ -186,6 +197,7 @@ function ClassCard({ classroom, onOpen, onJoin }) {
       </div>
       <h3>{classroom.name}</h3>
       {classroom.description && <p>{classroom.description}</p>}
+      {todos.length > 0 && <ul className="qb-class-todos" aria-label="할 일">{todos.map(text => <li key={text}>{text}</li>)}</ul>}
       <div className="qb-class-bottom">
         {member ? (
           <><span>{roleNames[classroom.role] || '관리자'}</span><button onClick={() => onOpen(classroom)} className="qb-link">클래스 열기 <ArrowRight size={15} /></button></>
@@ -388,7 +400,7 @@ function ClassPage({ classroom, user, notify, updateClass, goBack }) {
     <>
       <div className="qb-breadcrumb"><button className="qb-link" onClick={goBack}><ArrowLeft size={14} /> 내 클래스</button><ChevronRight size={14} /><span>{classroom.name}</span></div>
       <header className="qb-page-heading qb-class-heading">
-        <div className="qb-heading-icon"><BookOpen size={29} strokeWidth={1.6} /></div>
+        <div className="qb-heading-icon"><BookOpen size={24} strokeWidth={1.7} /></div>
         <div><h1>{classroom.name}</h1>{classroom.description && <p>{classroom.description}</p>}</div>
       </header>
       <div className="qb-tabs" ref={tabList} role="tablist" aria-label="클래스 메뉴" onKeyDown={navigateTabs}>

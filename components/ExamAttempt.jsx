@@ -202,6 +202,16 @@ export default function ExamAttempt({exam, attempt, api, endpoint, onBack}) {
     heading.current?.focus();
   }, []);
 
+  // Focus mode: while answering, the app chrome (sidebar, class header, tabs) steps
+  // aside so the questions, timer and submit button own the whole screen.
+  useEffect(() => {
+    if (review) return;
+    const root = document.documentElement;
+    root.dataset.qbFocus = "exam";
+    window.scrollTo(0, 0);
+    return () => { delete root.dataset.qbFocus; };
+  }, [review]);
+
   useEffect(() => {
     if (!attempt.expiresAt || review) return;
     const expiresAt = new Date(attempt.expiresAt).getTime();
@@ -301,8 +311,8 @@ export default function ExamAttempt({exam, attempt, api, endpoint, onBack}) {
   </>;
 
   return <div className="qb-exam-workspace" onKeyDown={keyboard}>
-    <header className="qb-exam-page-heading">
-      <div><button type="button" className="qb-exam-back" onClick={back} disabled={submitting}><ArrowLeft size={16} /> 시험 상세</button><h2>{exam.title}</h2><p>{exam.subjectLabel || exam.subject} · {exam.questions.length}문항</p></div>
+    <header className="qb-exam-page-heading qb-exam-attempt-bar">
+      <div><button type="button" className="qb-exam-back" onClick={back} disabled={submitting}><ArrowLeft size={16} /> 나가기</button><h2>{exam.title}</h2><p>{exam.subjectLabel || exam.subject} · {exam.questions.length}문항 · {exam.questions.length - unanswered}/{exam.questions.length} 답함</p></div>
       <div className="qb-exam-attempt-header-actions">
         <span className={`qb-exam-timer${seconds !== null && seconds <= 60 ? " qb-exam-timer-low" : ""}`}><Clock3 size={17} /> {seconds === null ? attempt.expiresAt ? "남은 시간 확인 중" : "제한 없음" : elapsedText(seconds)}</span>
         {!pdf && <PdfLinks endpoint={endpoint} attemptId={attempt.id} />}

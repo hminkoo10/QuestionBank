@@ -738,8 +738,53 @@ export default function MaterialsWorkspace({ classroom, user, api, notify }) {
   return <MaterialsView key={classroom.id} classroom={classroom} user={user} api={api} notify={notify} />
 }
 
+// The learner's own state for a tile: whether an assignment still needs submitting,
+// and whether a deck has been started or fully mastered.
+function LearnerTag({ material }) {
+  const progress = material.progress
+  if (material.type === 'assignment') {
+    if (progress?.graded) return <span className="qb-small-tag qb-published">채점 완료 · {progress.score}/{material.points}점</span>
+    if (progress?.submittedAt) return <span className="qb-small-tag qb-published">제출 완료</span>
+    const overdue = material.dueAt && new Date(material.dueAt) < new Date()
+    return <span className={'qb-small-tag ' + (overdue ? 'qb-tag-overdue' : 'qb-tag-todo')}>{overdue ? '마감 지남' : '미제출'}</span>
+  }
+  if (material.type === 'cards' && progress && material.cardCount) {
+    if (progress.mastered >= material.cardCount) return <span className="qb-small-tag qb-published">모두 숙달</span>
+    if (!progress.reviewed) return <span className="qb-small-tag qb-tag-todo">학습 전</span>
+  }
+  return null
+}
+
+function TileMeter({ value, total, children }) {
+  if (!total) return null
+  return <span className="qb-tile-progress">
+    <span className="qb-tile-meter" aria-hidden="true"><span style={{ width: `${Math.round(100 * Math.min(value, total) / total)}%` }} /></span>
+    <span>{children}</span>
+  </span>
+}
+
+function TileProgress({ material, manage, studentCount }) {
+  const progress = material.progress
+  if (!manage && material.type === 'cards') {
+    const total = material.cardCount ?? 0
+    const goal = material.studyGoal?.minMastered
+    return <TileMeter value={progress?.mastered ?? 0} total={total}>숙달 {Math.min(progress?.mastered ?? 0, total)}/{total}{goal ? ` · 목표 ${goal}개` : ''}</TileMeter>
+  }
+  if (manage && material.type === 'assignment' && material.published) {
+    const submitted = progress?.submitted ?? 0
+    return <TileMeter value={submitted} total={studentCount}>제출 {submitted}/{studentCount}명{progress?.toGrade ? ` · 채점 대기 ${progress.toGrade}` : ''}</TileMeter>
+  }
+  return null
+}
+
+function tileFooter(material) {
+  if (material.type !== 'assignment') return formatDate(material.updatedAt ?? material.createdAt)
+  return material.dueAt ? formatDate(material.dueAt) + ' 마감' : '마감 없음'
+}
+
 function MaterialsView({ classroom, user, api, notify }) {
   const [materials, setMaterials] = useState(null)
+  const [studentCount, setStudentCount] = useState(0)
   const [filter, setFilter] = useState('all')
   const [query, setQuery] = useState('')
   const searchRef = useRef(null)
@@ -759,6 +804,7 @@ function MaterialsView({ classroom, user, api, notify }) {
     api(route).then((result) => {
       if (!active) return
       setMaterials(result.materials)
+      setStudentCount(result.studentCount ?? 0)
       setError('')
     }).catch((reason) => {
       if (active) setError(reason.message)
@@ -808,7 +854,7 @@ function MaterialsView({ classroom, user, api, notify }) {
     setMaterials((list) => {
       const previous = list ?? []
       return previous.some((item) => item.id === material.id)
-        ? previous.map((item) => item.id === material.id ? material : item)
+        ? previous.map((item) => item.id === material.id ? { ...item, ...material } : item)
         : [material, ...previous]
     })
     setSelection(material)
@@ -830,7 +876,7 @@ function MaterialsView({ classroom, user, api, notify }) {
   }
   if (selection) return <div className="qb-materials"><MaterialDetails
     key={selection.id} material={selection} route={route + '/' + selection.id} api={api} notify={notify} manage={manage} user={user}
-    onEdit={() => setEditor({ type: selection.type, material: selection })} onClose={() => setSelection(null)} onSave={store}
+    onEdit={() => setEditor({ type: selection.type, material: selection })} onClose={() => { setSelection(null); setReload((value) => value + 1) }} onSave={store}
     onDuplicate={(material) => { cache(material); setEditor({ type: material.type, material }); notify('복제본을 초안으로 만들었습니다.') }}
     onDelete={() => { setMaterials((list) => list.filter((item) => item.id !== selection.id)); setSelection(null); notify('자료를 삭제했습니다.') }}
   /></div>
@@ -868,9 +914,10 @@ function MaterialsView({ classroom, user, api, notify }) {
           {visible.map((material) => {
             const { Icon, label } = typeDetails[material.type]
             return <button className="qb-material-tile" key={material.id} type="button" onClick={() => open(material)} disabled={loading}>
-              <span className="qb-tile-top"><span className={'qb-material-icon qb-icon-' + material.type}><Icon size={21} /></span>{manage && <span className={'qb-small-tag' + (material.published ? ' qb-published' : '')}>{publishText(material.published)}</span>}</span>
-              <span className="qb-tile-body"><span className="qb-detail-type">{label}{material.type === 'cards' && ' · ' + (material.cardCount ?? material.cards?.length ?? 0) + '개'}</span><strong>{material.title}</strong>{material.description && <span className="qb-tile-description">{material.description}</span>}</span>
-              <span className="qb-tile-footer">{material.type === 'assignment' && material.dueAt ? formatDate(material.dueAt) + ' 마감' : formatDate(material.updatedAt ?? material.createdAt)} <ArrowRight size={17} /></span>
+              <span className="qb-tile-top"><span className={'qb-material-icon qb-icon-' + material.type}><Icon size={21} /></span>{manage ? <span className={'qb-small-tag' + (material.published ? ' qb-published' : '')}>{publishText(material.published)}</span> : <LearnerTag material={material} />}</span>
+              <span className="qb-tile-body"><span className="qb-detail-type">{label}{material.type === 'cards' && ' · ' + (material.cardCount ?? material.cards?.length ?? 0) + '개'}</span><strong>{material.title}</strong>{material.description && <span className="qb-tile-description">{material.description}</span>}
+                <TileProgress material={material} manage={manage} studentCount={studentCount} /></span>
+              <span className="qb-tile-footer"><span>{tileFooter(material)}</span> <ArrowRight size={17} /></span>
             </button>
           })}
         </div>

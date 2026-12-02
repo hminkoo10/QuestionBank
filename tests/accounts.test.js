@@ -107,6 +107,20 @@ test('account lifecycle, class access, ownership, requests, and invitations', { 
     await call(`auth/invitations/${targeted.id}`, { cookie: studentCookie, method: 'POST' });
     assert.equal((await requireClass(user, privateClass.id)).role, 'student');
 
+    // Class cards report what is waiting: an unsubmitted assignment for the student,
+    // then the submission waiting to be graded for the class's teacher.
+    const todoFor = async (cookie) => (await call('classes', { cookie })).body.classes.find(row => row.id === privateClass.id).todo;
+    const todoAssignmentId = randomUUID();
+    await query(
+      "INSERT INTO class_materials (id, class_id, type, title, published) VALUES ($1, $2, 'assignment', '독후감', true)",
+      [todoAssignmentId, privateClass.id],
+    );
+    assert.deepEqual(await todoFor(studentCookie), { assignments: 1 });
+    assert.equal(await todoFor(teacherCookie), null);
+    await query('INSERT INTO assignment_submissions (material_id, student_id, content) VALUES ($1, $2, $3)', [todoAssignmentId, studentId, '제출']);
+    assert.equal(await todoFor(studentCookie), null);
+    assert.deepEqual(await todoFor(teacherCookie), { toGrade: 1 });
+
     const { body: { invite: shareable } } = await call(`classes/${classroom.id}/invites`, { cookie: adminCookie, method: 'POST',
       input: { role: 'teacher', expiresInHours: 24 }, status: 201,
     });

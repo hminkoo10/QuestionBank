@@ -115,6 +115,9 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
     assert.equal(report[0].reviewed, 1);
     assert.equal(report[0].total, 2);
     assert.equal(report[0].goalMet, true);
+    const deckRow = (materials) => materials.find((item) => item.id === deck.id);
+    assert.deepEqual(deckRow((await call(path, { cookie: student.cookie })).materials).progress, { reviewed: 1, mastered: 1 });
+    assert.equal(deckRow((await call(path, { cookie: teacher.cookie })).materials).progress, null);
     const favorite = await call(`${deckPath}/favorites/${cardId}`, {
       method: 'PUT', cookie: student.cookie, input: { starred: true },
     });
@@ -169,11 +172,25 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
     });
     const assignmentPath = `${path}/${assignment.id}`;
     await call(`${assignmentPath}/publish`, { method: 'POST', cookie: teacher.cookie, input: { published: true } });
+    const assignmentRow = async (cookie) => {
+      const listing = await call(path, { cookie });
+      return { ...listing, row: listing.materials.find((item) => item.id === assignment.id) };
+    };
+    assert.deepEqual((await assignmentRow(student.cookie)).row.progress, { submittedAt: null, score: null, graded: false });
     await call(`${assignmentPath}/submissions`, { method: 'POST', cookie: student.cookie, input: { content: '답변' } });
+    const teacherListing = await assignmentRow(teacher.cookie);
+    assert.equal(teacherListing.studentCount, 1);
+    assert.deepEqual(teacherListing.row.progress, { submitted: 1, toGrade: 1 });
+    const pending = (await assignmentRow(student.cookie)).row.progress;
+    assert.ok(Number.isFinite(Date.parse(pending.submittedAt)));
+    assert.deepEqual({ ...pending, submittedAt: null }, { submittedAt: null, score: null, graded: false });
     const result = await call(`${assignmentPath}/submissions/${student.id}`, {
       method: 'PATCH', cookie: teacher.cookie, input: { score: 4, feedback: '좋아요.' },
     });
     assert.equal(result.submission.score, 4);
+    assert.deepEqual((await assignmentRow(teacher.cookie)).row.progress, { submitted: 1, toGrade: 0 });
+    const graded = (await assignmentRow(student.cookie)).row.progress;
+    assert.deepEqual({ score: graded.score, graded: graded.graded }, { score: 4, graded: true });
     const { submissions } = await call(`${assignmentPath}/submissions`, { cookie: student.cookie });
     assert.equal(submissions[0].feedback, '좋아요.');
     await fails(() => call(`${assignmentPath}/submissions`, {

@@ -97,11 +97,13 @@ html[data-class-motion]::view-transition-new(qb-class-content) {
   html[data-class-motion]::view-transition-group(qb-class-content),
   html[data-class-motion]::view-transition-old(qb-class-content),
   html[data-class-motion]::view-transition-new(qb-class-content) { animation: none !important; }
-  .qb-app :is(.qb-button, .qb-action, .qb-exam-button, .qb-profile, .qb-sign-out, .qb-sidebar nav button, .qb-class-card, .qb-exam-card, .qb-material-tile, .qb-tab-indicator) {
+  .qb-app :is(.qb-button, .qb-action, .qb-exam-button, .qb-profile, .qb-sign-out, .qb-sidebar nav button, .qb-class-card, .qb-exam-card, .qb-material-tile) {
     transition: none !important;
     transform: none;
   }
-  .qb-app .qb-tab-indicator { transform: translateX(var(--tab-offset, 0px)); }
+  /* Kept out of the :is() list above: its specificity (from `.qb-sidebar nav button`)
+     would override this offset and pin the marker under the first tab. */
+  .qb-app .qb-tab-indicator { transition: none !important; transform: translateX(var(--tab-offset, 0px)); }
   .qb-app :is(.qb-button, .qb-action, .qb-exam-button, .qb-profile, .qb-sign-out, .qb-sidebar nav button, .qb-class-card, .qb-exam-card, .qb-material-tile):is(:hover, :active) {
     transform: none !important;
   }

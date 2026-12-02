@@ -23,6 +23,20 @@ export function dateText(value) {
   return value ? dateFormat.format(new Date(value)) : "설정 없음";
 }
 
+// One-line preview of a prompt for lists: drops the $…$ / $$…$$ math and backtick code
+// delimiters so "$f(1)$의 값은?" reads as "f(1)의 값은?".
+export function plainPreview(value) {
+  return String(value ?? "").replace(/\${1,2}([^$]*?)\${1,2}/g, "$1").replace(/`{1,3}/g, "").replace(/\s+/g, " ").trim();
+}
+
+const shortDateFormat = new Intl.DateTimeFormat("ko-KR", {
+  timeZone: "Asia/Seoul", month: "long", day: "numeric", hour: "numeric", minute: "2-digit",
+});
+
+export function shortDateText(value) {
+  return shortDateFormat.format(new Date(value));
+}
+
 function MathText({value, displayMode}) {
   try {
     return <span dangerouslySetInnerHTML={{__html: katex.renderToString(value, {displayMode, throwOnError: true, trust: false})}} />;

@@ -18,7 +18,7 @@
 }
 
 .qb-materials h2 {
-  font-size: clamp(1.6rem, 2.75vw, 2.05rem);
+  font-size: clamp(1.35rem, 2.2vw, 1.65rem);
   font-weight: 740;
   letter-spacing: -.045em;
   line-height: 1.17;
@@ -281,6 +281,41 @@
 .qb-small-tag.qb-published {
   background: var(--qb-accent-soft);
   color: var(--qb-accent);
+}
+
+.qb-small-tag.qb-tag-todo {
+  background: #fcf3e3;
+  color: #7a4a0c;
+}
+
+.qb-small-tag.qb-tag-overdue {
+  background: #fbefec;
+  color: #9a3a2a;
+}
+
+.qb-tile-progress {
+  color: var(--qb-muted);
+  display: grid;
+  font-size: .77rem;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.qb-tile-meter {
+  background: var(--qb-canvas);
+  border: 1px solid var(--qb-line);
+  border-radius: 999px;
+  display: block;
+  height: 7px;
+  overflow: hidden;
+}
+
+.qb-tile-meter > span {
+  background: var(--qb-accent);
+  border-radius: inherit;
+  display: block;
+  height: 100%;
+  min-width: 0;
 }
 
 .qb-tile-body {

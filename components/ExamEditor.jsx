@@ -3,7 +3,7 @@
 import {cloneElement, useEffect, useEffectEvent, useId, useRef, useState} from "react";
 import {ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Copy, Eye, Plus, Trash2} from "lucide-react";
 import {useUnsavedWarning} from "./workspaceNavigation.js";
-import {ExamText, NUMBERS, QuestionBody, RELEASES, SUBJECTS, TYPES, method} from "./examPresentation";
+import {ExamText, NUMBERS, QuestionBody, RELEASES, SUBJECTS, TYPES, method, plainPreview} from "./examPresentation";
 import {ExamDocuments, ExamMarkingMap, nextPdfNumber} from "./ExamDocumentEditor";
 import {newPdfQuestion} from "./pdfAnswerKey";
 
@@ -453,7 +453,7 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
         <aside className="qb-exam-panel qb-exam-question-list">
           <button type="button" className="qb-exam-button qb-exam-primary" disabled={draft.questions.length >= 100} onClick={newItem} aria-keyshortcuts="Alt+n" title="Alt + N"><Plus size={16} /> 문항 추가</button>
           {draft.questions.map((item, index) => <button type="button" key={item.id} aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}>
-            <span>{String(index + 1).padStart(2, "0")}</span><span>{item.prompt.trim().split("\n")[0] || TYPES[item.type]}<small>{TYPES[item.type]} · {item.points}점</small></span>
+            <span>{String(index + 1).padStart(2, "0")}</span><span>{plainPreview(item.prompt.trim().split("\n")[0]) || TYPES[item.type]}<small>{TYPES[item.type]} · {item.points}점</small></span>
           </button>)}
         </aside>
         <section className="qb-exam-panel" ref={questionPanel}>
