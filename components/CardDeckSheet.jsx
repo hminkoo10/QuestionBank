@@ -64,7 +64,7 @@ function DeckPrintSheet({ material, cards, conceal }) {
   </section>;
 }
 
-export default function CardDeckSheet({ material, route, api, preview = false, notify = () => {}, onStudy }) {
+export default function CardDeckSheet({ material, route, api, preview = false, notify = () => {}, onStudy, onFavoriteChange }) {
   const dialog = useRef(null);
   const searchInput = useRef(null);
   const selectAll = useRef(null);
@@ -169,6 +169,7 @@ export default function CardDeckSheet({ material, route, api, preview = false, n
     try {
       const result = await api(route + '/favorites/' + encodeURIComponent(id), { method: 'PUT', body: { starred } });
       setFavorites(current => withValue(current, id, result.starred));
+      onFavoriteChange?.();
     } catch (error) {
       setFavorites(current => withValue(current, id, !starred));
       notify(error.message, 'error');

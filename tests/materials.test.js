@@ -74,7 +74,7 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
   }
 
   try {
-    for (const file of ['001-accounts.sql', '002-exams.sql', '003-materials.sql', '004-credential-epoch.sql', '006-card-study.sql']) {
+    for (const file of ['001-accounts.sql', '002-exams.sql', '003-materials.sql', '004-credential-epoch.sql', '006-card-study.sql', '009-card-modes.sql']) {
       await query(await readFile(new URL(`../db/${file}`, import.meta.url), 'utf8'));
     }
     const teacher = await actor('teacher');
@@ -111,12 +111,26 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
         method: 'POST', cookie: student.cookie, input: { cardId, mode: 'write', result: 'easy' },
       });
     }
+    const otherCardId = imported.material.cards[1].id;
+    const recalled = await call(`${deckPath}/progress`, {
+      method: 'POST', cookie: student.cookie, input: { cardId: otherCardId, mode: 'multiple', result: 'again' },
+    });
+    assert.deepEqual(recalled.mode, { cardId: otherCardId, mode: 'recall', passed: false });
+    await call(`${deckPath}/progress`, {
+      method: 'POST', cookie: student.cookie, input: { cardId: otherCardId, mode: 'flip', result: 'good' },
+    });
+    const own = await call(`${deckPath}/progress`, { cookie: student.cookie });
+    assert.equal(own.progress.length, 2);
+    const familyOf = (id) => Object.fromEntries(own.modes.filter((row) => row.cardId === id).map((row) => [row.mode, row.passed]));
+    assert.deepEqual(familyOf(cardId), { spell: true });
+    assert.deepEqual(familyOf(otherCardId), { memorize: true, recall: false });
     const report = (await call(`${deckPath}/report`, { cookie: teacher.cookie })).students;
-    assert.equal(report[0].reviewed, 1);
+    assert.equal(report[0].reviewed, 2);
     assert.equal(report[0].total, 2);
     assert.equal(report[0].goalMet, true);
+    assert.deepEqual(report[0].modes, { memorize: 1, recall: 0, spell: 1 });
     const deckRow = (materials) => materials.find((item) => item.id === deck.id);
-    assert.deepEqual(deckRow((await call(path, { cookie: student.cookie })).materials).progress, { reviewed: 1, mastered: 1 });
+    assert.deepEqual(deckRow((await call(path, { cookie: student.cookie })).materials).progress, { reviewed: 2, mastered: 1 });
     assert.equal(deckRow((await call(path, { cookie: teacher.cookie })).materials).progress, null);
     const favorite = await call(`${deckPath}/favorites/${cardId}`, {
       method: 'PUT', cookie: student.cookie, input: { starred: true },
@@ -135,6 +149,27 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
     assert.equal(sessions[0].durationSeconds, 18);
     assert.equal(sessions[0].correct, 1);
     assert.equal((await call(`${deckPath}/sessions`, { cookie: teacher.cookie })).sessions.length, 0);
+    const game = (durationMs) => ({ id: randomUUID(), mode: 'match', cardIds: [cardId, otherCardId], durationMs });
+    await call(`${deckPath}/sessions`, { method: 'POST', cookie: student.cookie, input: game(15400), status: 201 });
+    await call(`${deckPath}/sessions`, { method: 'POST', cookie: student.cookie, input: game(9800), status: 201 });
+    await fails(() => call(`${deckPath}/sessions`, {
+      method: 'POST', cookie: student.cookie, input: { ...game(5000), cardIds: [cardId, cardId] },
+    }), 400);
+    await fails(() => call(`${deckPath}/sessions`, {
+      method: 'POST', cookie: student.cookie, input: { ...game(5000), cardIds: [cardId, randomUUID()] },
+    }), 409);
+    const reversed = await call(`${deckPath}/sessions`, {
+      method: 'POST', cookie: student.cookie, status: 201,
+      input: { ...testSession, id: randomUUID(), answerSide: 'front', answers: [{ cardId, answer: 'Forest' }, { cardId: otherCardId, answer: '강' }] },
+    });
+    assert.equal(reversed.session.correct, 1);
+    await fails(() => call(`${deckPath}/sessions`, {
+      method: 'POST', cookie: student.cookie, input: { ...testSession, id: randomUUID(), answerSide: 'side' },
+    }), 400);
+    const history = await call(`${deckPath}/sessions`, { cookie: student.cookie });
+    assert.equal(history.sessions.length, 2);
+    assert.deepEqual(history.matches.recent.map((item) => item.durationMs), [9800, 15400]);
+    assert.deepEqual(history.matches.best.map((item) => [item.total, item.durationMs, item.durationSeconds]), [[2, 9800, 10]]);
     const copy = await call(`${deckPath}/duplicate`, { method: 'POST', cookie: teacher.cookie, status: 201 });
     assert.equal(copy.material.published, false);
     assert.notEqual(copy.material.cards[0].id, cardId);

@@ -1,35 +1,44 @@
 'use client'
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Brain, Check, ChevronLeft, ChevronRight, CircleHelp, Clock3, CornerUpLeft, Headphones, History, Keyboard, Layers3, RotateCcw, Settings2, Shuffle, SpellCheck, Star, Target, Volume2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, CircleHelp, Clock3, CornerUpLeft, Flame, Headphones, History, Keyboard, Layers3, ListChecks, RotateCcw, Settings2, Shuffle, SpellCheck, Star, Target, Timer, Trophy, Volume2, X } from 'lucide-react'
 import './flashcard-study.css'
 
-const modes = [
-  ['flip', '카드', Layers3, '카드를 뒤집으며 뜻을 확인해요.'],
-  ['multiple', '선택 퀴즈', CircleHelp, '보기에서 정답을 골라요.'],
-  ['write', '주관식', Keyboard, '기억나는 답을 직접 입력해요.'],
-  ['match', '짝 맞추기', Shuffle, '앞면과 뒷면을 연결해요.'],
-  ['spell', '철자 배열', SpellCheck, '글자 순서를 맞춰 답을 완성해요.'],
-  ['listen', '듣고 쓰기', Headphones, '발음을 듣고 앞면의 단어를 입력해요.'],
-  ['review', '복습', RotateCcw, '오늘 복습할 카드를 다시 봐요.'],
-  ['test', '테스트', Check, '제한 시간에 맞춰 풀고 점수를 확인해요.'],
-]
-
+// Study modes. Three of them feed the per-family completion rates shown on the deck:
+// memorize (flip cards), recall (pick from choices) and spell (type the answer).
+const MODES = {
+  flip: { label: '암기', Icon: Layers3, family: 'memorize', hint: '카드를 뒤집어 보고 아는 카드와 모르는 카드로 나눠요.' },
+  multiple: { label: '리콜', Icon: CircleHelp, family: 'recall', hint: '문제를 보고 알맞은 답을 보기에서 골라요.' },
+  write: { label: '스펠', Icon: Keyboard, family: 'spell', hint: '답을 직접 입력하며 철자까지 익혀요.' },
+  spell: { label: '철자 배열', Icon: SpellCheck, family: 'spell', hint: '글자를 순서대로 골라 답을 완성해요.' },
+  listen: { label: '듣고 쓰기', Icon: Headphones, family: 'spell', hint: '발음을 듣고 앞면을 입력해요.' },
+  match: { label: '매칭 게임', Icon: Shuffle, hint: '짝이 맞는 카드를 빠르게 찾아 기록을 줄여요.' },
+  review: { label: '복습', Icon: RotateCcw, hint: '다시 볼 때가 된 카드만 골라 복습해요.' },
+  test: { label: '테스트', Icon: ListChecks, hint: '제한 시간 안에 풀고 점수를 기록해요.' },
+}
+const FAMILIES = [['memorize', 'flip'], ['recall', 'multiple'], ['spell', 'write']]
+const QUIZ_MODES = new Set(['multiple', 'write', 'spell', 'listen'])
+const STAGES = [['new', '미학습'], ['learning', '학습 중'], ['mastered', '암기 완료']]
 const ratings = [
   ['again', '다시'],
   ['hard', '어려움'],
   ['good', '기억함'],
   ['easy', '쉬움'],
 ]
+const MATCH_PAIRS = 6
+const AUTO_ADVANCE_MS = 750
+const LIST_PREVIEW = 30
 
-const supportsChoice = (cards) => new Set(cards.map((card) => normalize(card.back))).size > 1
 const dateFormat = new Intl.DateTimeFormat('ko-KR', {timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'short'})
-const scopeLabels = {all: '전체', favorites: '즐겨찾기', weak: '취약 카드'}
+const scopeLabels = {all: '전체', favorites: '즐겨찾기', weak: '취약 카드', selected: '고른 카드'}
 const preferenceKey = 'qbank-card-practice-v1'
-const defaultPreferences = {startSide: 'front', shuffle: false, autoplay: false}
+const defaultPreferences = {startSide: 'front', shuffle: false, autoplay: false, retry: true, sectionSize: 20}
+const sectionSizes = [10, 20, 30, 50]
+
+const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 async function leaveMotion(element, direction) {
-  if (!element?.animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  if (!element?.animate || reducedMotion()) return
   const transform = direction
     ? `translateX(${direction === 'back' ? 42 : -42}px) scale(.97)`
     : 'translateY(10px) scale(.985)'
@@ -41,51 +50,25 @@ async function leaveMotion(element, direction) {
   window.requestAnimationFrame(() => animation.cancel())
 }
 
-function PracticeSettings({value, onChange}) {
-  const directionId = useId()
-  return <details className="qb-fs-settings">
-    <summary><Settings2 size={17} /> 학습 설정</summary>
-    <div className="qb-fs-settings-grid">
-      <fieldset>
-        <legend>카드·복습에서 먼저 볼 면</legend>
-        {['front', 'back'].map((side) => <label key={side} className="qb-fs-side-option">
-          <input type="radio" name={directionId} checked={value.startSide === side} onChange={() => onChange({startSide: side})} />
-          {side === 'front' ? '앞면' : '뒷면'}
-        </label>)}
-      </fieldset>
-      <div className="qb-fs-preference-toggles">
-        <label><input type="checkbox" checked={value.shuffle} onChange={(event) => onChange({shuffle: event.target.checked})} /> 카드·복습 순서 섞기</label>
-        <label><input type="checkbox" checked={value.autoplay} onChange={(event) => onChange({autoplay: event.target.checked})} /> 표시된 면의 발음 자동 재생</label>
-      </div>
-    </div>
-  </details>
+// Throws a swiped card off the side it was pushed toward, continuing from where the finger let go.
+async function flyOut(element, direction, fromX = 0) {
+  if (!element?.animate || reducedMotion()) return
+  const sign = direction === 'know' ? 1 : -1
+  const distance = Math.max(window.innerWidth * .7, 480)
+  const animation = element.animate([
+    {opacity: 1, transform: `translateX(${fromX}px) rotate(${fromX / 22}deg)`},
+    {opacity: 0, transform: `translateX(${sign * distance}px) rotate(${sign * 18}deg)`},
+  ], {duration: 300, easing: 'cubic-bezier(.35,.1,.75,.45)', fill: 'forwards'})
+  await animation.finished.catch(() => {})
+  window.requestAnimationFrame(() => animation.cancel())
 }
 
 function timeText(seconds) {
   return [Math.floor(seconds / 60), seconds % 60].map(value => String(value).padStart(2, '0')).join(':')
 }
 
-function CardGoal({goal, mastered, preview}) {
-  if (!goal) return null
-  return <div className="qb-fs-goal">
-    <div className="qb-fs-goal-mark"><Target size={20} /></div>
-    <div><strong>암기 목표</strong><p>{goal.dueAt ? dateFormat.format(new Date(goal.dueAt)) + '까지 ' : ''}{goal.minMastered}개 암기</p></div>
-    {!preview && <span className={mastered >= goal.minMastered ? 'qb-fs-goal-met' : ''}>{mastered >= goal.minMastered ? '달성 완료' : `${mastered} / ${goal.minMastered}`}</span>}
-  </div>
-}
-
-function TestHistory({sessions, loading, error, retry}) {
-  return <details className="qb-fs-history">
-    <summary><History size={17} /> 테스트 기록 <span>{sessions.length}회</span></summary>
-    {loading ? <p role="status">기록을 불러오는 중입니다.</p> : error ? <p role="alert">기록을 불러오지 못했습니다. <button type="button" className="qb-action" onClick={retry}>다시 확인</button></p> :
-      sessions.length === 0 ? <p>테스트를 완료하면 점수를 확인할 수 있습니다.</p> : <ul>
-        {sessions.map(session => <li key={session.id}>
-          <span><strong>{Math.round(100 * session.correct / session.total)}점</strong> · {session.correct} / {session.total}개</span>
-          {session.durationSeconds != null && <span>소요 {timeText(session.durationSeconds)}</span>}
-          <time dateTime={session.completedAt}>{dateFormat.format(new Date(session.completedAt))}</time>
-        </li>)}
-      </ul>}
-  </details>
+export function recordText(ms) {
+  return (Math.max(0, ms) / 1000).toFixed(1) + '초'
 }
 
 function shuffled(values) {
@@ -98,8 +81,25 @@ function shuffled(values) {
 }
 
 function normalize(text) {
-  return text.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase()
+  return String(text ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase()
 }
+
+function graphemes(text) {
+  return typeof Intl.Segmenter === 'function'
+    ? [...new Intl.Segmenter().segment(text)].map(({ segment }) => segment)
+    : Array.from(text)
+}
+
+function chunk(values, size) {
+  const groups = []
+  for (let start = 0; start < values.length; start += size) groups.push(values.slice(start, start + size))
+  return groups
+}
+
+const otherSide = (side) => side === 'back' ? 'front' : 'back'
+const faceOf = (card, side) => side === 'back' ? {text: card.back, image: card.backImage} : {text: card.front, image: card.frontImage}
+const answerOf = (card, side) => side === 'back' ? card.front : card.back
+const stageOf = (item) => !item ? 'new' : item.streak >= 3 ? 'mastered' : 'learning'
 
 export function speakCard(card, notify) {
   if (!('speechSynthesis' in window)) {
@@ -113,8 +113,8 @@ export function speakCard(card, notify) {
   window.speechSynthesis.speak(utterance)
 }
 
-function speakSide(card, back, notify) {
-  speakCard(back ? {front: card.back} : card, notify)
+function speakFace(card, side, notify) {
+  speakCard(side === 'back' ? {front: card.back} : card, notify)
 }
 
 function userImageUrl(value) {
@@ -130,45 +130,424 @@ function userImageUrl(value) {
 
 export function CardImage({ value, alt }) {
   const src = userImageUrl(value)
-  return src ? <img className="qb-card-image" src={src} alt={alt} referrerPolicy="no-referrer" /> : null
+  return src ? <img className="qb-card-image" src={src} alt={alt} referrerPolicy="no-referrer" draggable="false" /> : null
 }
 
-export default function FlashcardStudy({ material, progress, saveResult, notify, onExit, preview, api, route }) {
+function PracticeSettings({value, onChange}) {
+  const directionId = useId()
+  const sectionId = useId()
+  return <details className="qb-fs-settings">
+    <summary><Settings2 size={17} /> 학습 설정</summary>
+    <div className="qb-fs-settings-grid">
+      <fieldset>
+        <legend>문제로 보여 줄 면</legend>
+        {['front', 'back'].map((side) => <label key={side} className="qb-fs-side-option">
+          <input type="radio" name={directionId} checked={value.startSide === side} onChange={() => onChange({startSide: side})} />
+          {side === 'front' ? '앞면' : '뒷면'}
+        </label>)}
+      </fieldset>
+      <div className="qb-fs-preference-toggles">
+        <label><input type="checkbox" checked={value.retry} onChange={(event) => onChange({retry: event.target.checked})} /> 틀린 카드는 끝에서 다시 풀기</label>
+        <label><input type="checkbox" checked={value.shuffle} onChange={(event) => onChange({shuffle: event.target.checked})} /> 암기·복습 순서 섞기</label>
+        <label><input type="checkbox" checked={value.autoplay} onChange={(event) => onChange({autoplay: event.target.checked})} /> 보이는 면의 발음 자동 재생</label>
+      </div>
+      <label className="qb-fs-section-size" htmlFor={sectionId}>구간 크기
+        <select id={sectionId} className="qb-input" value={value.sectionSize} onChange={(event) => onChange({sectionSize: Number(event.target.value)})}>
+          {sectionSizes.map(size => <option key={size} value={size}>{size}개씩</option>)}
+        </select>
+      </label>
+    </div>
+  </details>
+}
+
+function Ring({ value }) {
+  const radius = 17
+  const circumference = 2 * Math.PI * radius
+  return <svg className="qb-fs-ring" viewBox="0 0 40 40" aria-hidden="true" style={{'--qb-ring-c': circumference, '--qb-ring-offset': circumference * (1 - value)}}>
+    <circle cx="20" cy="20" r={radius} className="qb-fs-ring-track" />
+    <circle cx="20" cy="20" r={radius} className="qb-fs-ring-value" />
+  </svg>
+}
+
+function Overview({ cards, label, progressByCard, dueCount, goal, deckMastered, preview, loading }) {
+  const counts = {new: 0, learning: 0, mastered: 0}
+  for (const card of cards) counts[stageOf(progressByCard.get(card.id))] += 1
+  const total = cards.length || 1
+  return <section className="qb-fs-panel qb-fs-overview" aria-label="학습 진도">
+    <div className="qb-fs-overview-head">
+      <div>
+        <span className="qb-fs-eyebrow">{label}</span>
+        <strong>{preview ? `카드 ${cards.length}개` : loading ? '진도를 불러오는 중…' : `${Math.round(100 * counts.mastered / total)}% 암기 완료`}</strong>
+      </div>
+      {!preview && !loading && dueCount > 0 && <span className="qb-fs-due"><RotateCcw size={14} /> 복습 예정 {dueCount}개</span>}
+    </div>
+    {preview ? <p className="qb-fs-note">교사 미리보기에서는 학습 기록이 저장되지 않습니다.</p> : <>
+      <div className="qb-fs-stagebar" role="img" aria-label={STAGES.map(([key, name]) => `${name} ${counts[key]}개`).join(', ')}>
+        {STAGES.map(([key]) => counts[key] > 0 && <span key={key} data-stage={key} style={{'--qb-share': counts[key] / total}} />)}
+      </div>
+      <ul className="qb-fs-legend">
+        {STAGES.map(([key, name]) => <li key={key}><span className="qb-fs-stage-dot" data-stage={key} />{name}<strong>{loading ? '–' : counts[key]}</strong></li>)}
+      </ul>
+    </>}
+    {goal && <div className="qb-fs-goal">
+      <Target size={17} />
+      <span>{goal.dueAt ? dateFormat.format(new Date(goal.dueAt)) + '까지 ' : ''}{goal.minMastered}개 암기</span>
+      {!preview && <strong className={deckMastered >= goal.minMastered ? 'qb-fs-goal-met' : ''}>{deckMastered >= goal.minMastered ? '목표 달성' : `${deckMastered} / ${goal.minMastered}`}</strong>}
+    </div>}
+  </section>
+}
+
+function Records({ history, loading, error, retry }) {
+  const [expanded, setExpanded] = useState(false)
+  const tests = expanded ? history.sessions : history.sessions.slice(0, 4)
+  const best = [...history.matches.best].sort((a, b) => b.total - a.total)
+  return <section className="qb-fs-panel qb-fs-records" aria-labelledby="qb-fs-records-title">
+    <div className="qb-fs-panel-title"><h3 id="qb-fs-records-title"><History size={17} /> 내 기록</h3></div>
+    {loading ? <p role="status">기록을 불러오는 중입니다.</p> : error ? <p role="alert">기록을 불러오지 못했습니다. <button type="button" className="qb-action" onClick={retry}>다시 확인</button></p> : <>
+      <div className="qb-fs-record-group">
+        <h4>매칭 게임</h4>
+        {best.length ? <ul>{best.map(record => <li key={record.id}>
+          <span><Trophy size={14} /> {record.total}쌍 최고 기록</span><strong>{recordText(record.durationMs ?? record.durationSeconds * 1000)}</strong>
+        </li>)}</ul> : <p>게임을 마치면 최고 기록이 남아요.</p>}
+      </div>
+      <div className="qb-fs-record-group">
+        <h4>테스트 <span>{history.sessions.length}회</span></h4>
+        {tests.length ? <ul>{tests.map(session => <li key={session.id}>
+          <span><strong>{Math.round(100 * session.correct / session.total)}점</strong> · {session.correct}/{session.total}{session.durationSeconds != null ? ' · ' + timeText(session.durationSeconds) : ''}</span>
+          <time dateTime={session.completedAt}>{dateFormat.format(new Date(session.completedAt))}</time>
+        </li>)}</ul> : <p>테스트를 완료하면 점수를 확인할 수 있어요.</p>}
+        {history.sessions.length > 4 && <button type="button" className="qb-link" onClick={() => setExpanded(!expanded)}>{expanded ? '접기' : '모든 기록 보기'}</button>}
+      </div>
+    </>}
+  </section>
+}
+
+function CardList({ cards, title, progressByCard, favorites, canStar, starSaving, onStar, notify, preview }) {
+  const [expanded, setExpanded] = useState(false)
+  const shown = expanded ? cards : cards.slice(0, LIST_PREVIEW)
+  return <section className="qb-fs-panel qb-fs-cardlist" aria-labelledby="qb-fs-cardlist-title">
+    <div className="qb-fs-panel-title"><h3 id="qb-fs-cardlist-title">{title}</h3><span>{cards.length}개</span></div>
+    <ol>
+      {shown.map((card) => {
+        const stage = stageOf(progressByCard.get(card.id))
+        const starred = favorites.includes(card.id)
+        return <li key={card.id}>
+          {!preview && <span className="qb-fs-stage-dot" data-stage={stage} title={STAGES.find(([key]) => key === stage)[1]} />}
+          <span className="qb-fs-cardlist-text">
+            <strong>{card.front}</strong><span>{card.back}</span>
+          </span>
+          <span className="qb-fs-cardlist-actions">
+            <button type="button" className="qb-icon-button" aria-label={card.front + ' 발음 듣기'} onClick={() => speakCard(card, notify)}><Volume2 size={15} /></button>
+            {canStar && <button type="button" className={'qb-icon-button qb-fs-star' + (starred ? ' qb-fs-starred' : '')} aria-label={card.front + ' 즐겨찾기'} aria-pressed={starred} disabled={starSaving} onClick={() => onStar(card)}><Star size={15} /></button>}
+          </span>
+        </li>
+      })}
+    </ol>
+    {cards.length > LIST_PREVIEW && <button type="button" className="qb-action qb-fs-more-cards" onClick={() => setExpanded(!expanded)}>{expanded ? '접기' : `${cards.length - LIST_PREVIEW}개 더 보기`}</button>}
+  </section>
+}
+
+function Celebration() {
+  const pieces = useMemo(() => Array.from({length: 22}, (_, index) => {
+    const angle = (index / 22) * Math.PI * 2 + Math.random() * .4
+    const distance = 70 + Math.random() * 90
+    return {
+      x: Math.round(Math.cos(angle) * distance), y: Math.round(Math.sin(angle) * distance - 30),
+      r: Math.round(Math.random() * 540 - 270), d: Math.round(Math.random() * 120), c: index % 4,
+    }
+  }), [])
+  return <span className="qb-fs-confetti" aria-hidden="true">{pieces.map((piece, index) => <i key={index} data-color={piece.c}
+    style={{'--x': piece.x + 'px', '--y': piece.y + 'px', '--r': piece.r + 'deg', '--d': piece.d + 'ms'}} />)}</span>
+}
+
+// The memorize card: a real two-faced card that turns over, and that can be pushed
+// right ("알아요") or left ("모르겠어요") with a mouse or finger.
+function SwipeCard({ card, side, flipped, onFlip, onSwipe, disabled, cardRef, wrapRef, swipeLabels }) {
+  const drag = useRef(null)
+  const suppressClick = useRef(false)
+  const front = faceOf(card, side)
+  const back = faceOf(card, otherSide(side))
+
+  function threshold() {
+    return Math.min(120, (wrapRef.current?.offsetWidth ?? 400) * .24)
+  }
+  function setOffset(dx) {
+    const element = wrapRef.current
+    if (!element) return
+    element.style.setProperty('--qb-drag', dx + 'px')
+    element.style.setProperty('--qb-swipe', String(Math.max(-1, Math.min(1, dx / threshold()))))
+  }
+  function release() {
+    const element = wrapRef.current
+    if (!element) return
+    delete element.dataset.dragging
+    setOffset(0)
+  }
+  function down(event) {
+    suppressClick.current = false
+    if (disabled || !onSwipe || (event.pointerType === 'mouse' && event.button !== 0)) return
+    drag.current = {x: event.clientX, y: event.clientY, id: event.pointerId, dx: 0, active: false}
+  }
+  function move(event) {
+    const state = drag.current
+    if (!state || state.id !== event.pointerId) return
+    const dx = event.clientX - state.x
+    const dy = event.clientY - state.y
+    if (!state.active) {
+      if (Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx)) { drag.current = null; return }
+      if (Math.abs(dx) < 9) return
+      state.active = true
+      event.currentTarget.setPointerCapture?.(event.pointerId)
+      wrapRef.current.dataset.dragging = 'true'
+    }
+    state.dx = dx
+    setOffset(dx)
+  }
+  async function up(event) {
+    const state = drag.current
+    drag.current = null
+    if (!state?.active || state.id !== event.pointerId) return
+    suppressClick.current = true
+    if (Math.abs(state.dx) < threshold()) { release(); return }
+    delete wrapRef.current.dataset.dragging
+    const done = await onSwipe(state.dx > 0 ? 'know' : 'unknown', state.dx)
+    if (!done) release()
+  }
+  function cancel() {
+    if (drag.current?.active) release()
+    drag.current = null
+  }
+
+  return <div className="qb-fs-swipe" ref={wrapRef}>
+    <button type="button" ref={cardRef} className="qb-fs-flip" aria-pressed={flipped} aria-disabled={disabled}
+      aria-label={(flipped ? back.text : front.text) + (flipped ? ', 뒤집힌 면' : '') + '. 눌러서 뒤집기'}
+      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel}
+      onClick={() => {
+        if (suppressClick.current) { suppressClick.current = false; return }
+        if (!disabled) onFlip()
+      }}>
+      <span className="qb-fs-flip-inner" data-flipped={flipped}>
+        {[[front, side], [back, otherSide(side)]].map(([face, faceSide], position) => <span key={faceSide} className="qb-fs-face" data-face={position ? 'back' : 'front'} aria-hidden="true">
+          <span className="qb-fs-face-label">{faceSide === 'back' ? '뒷면' : '앞면'}</span>
+          <CardImage value={face.image} alt="" />
+          <strong>{face.text}</strong>
+          <small>{onSwipe ? '눌러서 뒤집기 · 옆으로 밀어서 분류' : '눌러서 뒤집기'}</small>
+        </span>)}
+      </span>
+    </button>
+    {onSwipe && <>
+      <span className="qb-fs-stamp qb-fs-stamp-know" aria-hidden="true"><Check size={18} /> {swipeLabels[1]}</span>
+      <span className="qb-fs-stamp qb-fs-stamp-unknown" aria-hidden="true"><X size={18} /> {swipeLabels[0]}</span>
+    </>}
+  </div>
+}
+
+function dealBoard(pool) {
+  const fronts = new Set()
+  const backs = new Set()
+  const chosen = []
+  for (const card of shuffled(pool)) {
+    const front = normalize(card.front)
+    const back = normalize(card.back)
+    if (fronts.has(front) || backs.has(back) || fronts.has(back) || backs.has(front)) continue
+    fronts.add(front)
+    backs.add(back)
+    chosen.push(card)
+    if (chosen.length === MATCH_PAIRS) break
+  }
+  const tiles = shuffled(chosen.flatMap(card => [
+    {key: card.id + ':front', cardId: card.id, side: 'front', text: card.front, image: card.frontImage},
+    {key: card.id + ':back', cardId: card.id, side: 'back', text: card.back, image: card.backImage},
+  ]))
+  return {id: crypto.randomUUID(), cards: chosen, tiles}
+}
+
+export function matchPairCount(pool) {
+  const seen = new Set()
+  let pairs = 0
+  for (const card of pool) {
+    const front = normalize(card.front)
+    const back = normalize(card.back)
+    if (seen.has(front) || seen.has(back)) continue
+    seen.add(front)
+    seen.add(back)
+    pairs += 1
+    if (pairs === MATCH_PAIRS) break
+  }
+  return pairs
+}
+
+// Timed pairs game: every word and meaning is a tile, the clock starts on the first
+// pick and each wrong pair adds a second. Records are kept per board size.
+function MatchGame({ pool, records, personal, onRecord, onDone }) {
+  const [board, setBoard] = useState(() => dealBoard(pool))
+  const [selected, setSelected] = useState(null)
+  const [matched, setMatched] = useState(() => new Set())
+  const [wrong, setWrong] = useState([])
+  const [startedAt, setStartedAt] = useState(null)
+  const [now, setNow] = useState(0)
+  const [penalty, setPenalty] = useState(0)
+  const [penaltyFlash, setPenaltyFlash] = useState(0)
+  const [finished, setFinished] = useState(null)
+  const [saveState, setSaveState] = useState(null)
+  const tileRefs = useRef(new Map())
+  const resultHeading = useRef(null)
+  const wrongTimer = useRef(null)
+  const pairs = board.cards.length
+  const best = records.best.find(record => record.total === pairs)
+  const bestMs = best ? best.durationMs ?? best.durationSeconds * 1000 : null
+  const elapsed = finished ? finished.durationMs : startedAt ? now - startedAt + penalty : 0
+
+  useEffect(() => {
+    if (!startedAt || finished) return
+    const handle = window.setInterval(() => setNow(Date.now()), 100)
+    return () => window.clearInterval(handle)
+  }, [finished, startedAt])
+
+  useEffect(() => () => window.clearTimeout(wrongTimer.current), [])
+
+  useEffect(() => {
+    if (finished) resultHeading.current?.focus({preventScroll: true})
+  }, [finished])
+
+  function replay() {
+    window.clearTimeout(wrongTimer.current)
+    setBoard(dealBoard(pool))
+    setSelected(null)
+    setMatched(new Set())
+    setWrong([])
+    setStartedAt(null)
+    setPenalty(0)
+    setFinished(null)
+    setSaveState(null)
+  }
+
+  async function finish(time, misses) {
+    const durationMs = time - startedAt + misses * 1000
+    const result = {durationMs, misses, isBest: bestMs == null || durationMs < bestMs, previousBest: bestMs}
+    setFinished(result)
+    if (!personal) return
+    setSaveState('saving')
+    try {
+      await onRecord({cardIds: board.cards.map(card => card.id), durationMs})
+      setSaveState('saved')
+    } catch {
+      setSaveState('error')
+    }
+  }
+
+  function pick(tile) {
+    if (finished || matched.has(tile.cardId) || wrong.length) return
+    const time = Date.now()
+    if (!startedAt) {
+      setStartedAt(time)
+      setNow(time)
+    }
+    if (!selected) return setSelected(tile)
+    if (selected.key === tile.key) return setSelected(null)
+    if (selected.side === tile.side) return setSelected(tile)
+    if (selected.cardId === tile.cardId) {
+      const next = new Set(matched).add(tile.cardId)
+      setMatched(next)
+      setSelected(null)
+      if (next.size === pairs) {
+        finish(time, penalty / 1000)
+        return
+      }
+      if (tileRefs.current.get(tile.key) === document.activeElement || tileRefs.current.get(selected.key) === document.activeElement) {
+        const following = board.tiles.find(item => !next.has(item.cardId))
+        if (following) window.requestAnimationFrame(() => tileRefs.current.get(following.key)?.focus())
+      }
+      return
+    }
+    setWrong([selected.key, tile.key])
+    setPenalty(value => value + 1000)
+    setPenaltyFlash(value => value + 1)
+    setSelected(null)
+    wrongTimer.current = window.setTimeout(() => setWrong([]), 460)
+  }
+
+  if (finished) return <div className="qb-study-result qb-fs-match-result">
+    {finished.isBest && <Celebration />}
+    <div className="qb-study-emblem"><Trophy size={28} /></div>
+    <h2 ref={resultHeading} tabIndex="-1">게임 완료</h2>
+    <strong className="qb-fs-score">{recordText(finished.durationMs)}</strong>
+    {finished.isBest && <span className="qb-fs-best-stamp">{finished.previousBest == null ? '첫 기록' : '최고 기록 경신'}</span>}
+    <p>{pairs}쌍 · 실수 {finished.misses}번{finished.misses ? ` (+${finished.misses}초)` : ''}{!finished.isBest && bestMs != null ? ` · 최고 기록 ${recordText(bestMs)}` : ''}</p>
+    {personal && saveState && <p className="qb-fs-save-state" role="status">
+      {saveState === 'saving' ? '기록을 저장하고 있습니다.' : saveState === 'saved' ? '내 기록에 저장되었습니다.' : '기록을 저장하지 못했습니다.'}
+    </p>}
+    <div className="qb-section-actions">
+      <button type="button" className="qb-action" onClick={onDone}>학습 모드</button>
+      <button type="button" className="qb-action qb-primary" onClick={replay}><RotateCcw size={15} /> 다시 하기</button>
+    </div>
+  </div>
+
+  return <div className="qb-fs-match">
+    <div className="qb-fs-match-bar">
+      <span className="qb-fs-match-time" role="timer" aria-label={'기록 ' + recordText(elapsed)}><Timer size={17} /> {recordText(elapsed)}
+        {penaltyFlash > 0 && <span className="qb-fs-penalty" key={penaltyFlash} aria-hidden="true">+1초</span>}
+      </span>
+      <span className="qb-fs-match-count">{matched.size} / {pairs}쌍</span>
+      {bestMs != null && <span className="qb-fs-match-best"><Trophy size={15} /> 최고 {recordText(bestMs)}</span>}
+    </div>
+    <p className="qb-fs-match-hint" aria-live="polite">{wrong.length ? '짝이 아니에요. 1초가 더해졌어요.' : startedAt ? '앞면과 뒷면을 차례로 눌러 짝을 맞추세요.' : '카드를 누르면 시간이 흐르기 시작해요.'}</p>
+    <div className="qb-fs-match-grid" data-size={board.tiles.length}>
+      {board.tiles.map((tile, position) => {
+        const done = matched.has(tile.cardId)
+        const state = done ? 'matched' : wrong.includes(tile.key) ? 'wrong' : selected?.key === tile.key ? 'selected' : undefined
+        return <button key={board.id + tile.key} type="button" className="qb-fs-tile" data-side={tile.side} data-state={state}
+          style={{'--i': position}} ref={element => { if (element) tileRefs.current.set(tile.key, element); else tileRefs.current.delete(tile.key) }}
+          aria-pressed={selected?.key === tile.key} disabled={done}
+          aria-label={(tile.side === 'front' ? '앞면 ' : '뒷면 ') + tile.text + (done ? ', 맞춤' : '')}
+          onClick={() => pick(tile)}>
+          <CardImage value={tile.image} alt="" />
+          <span>{tile.text}</span>
+        </button>
+      })}
+    </div>
+  </div>
+}
+
+export default function FlashcardStudy({ material, progress = [], modes: familyRows = [], loading = false, saveResult, notify, preview, api, route, header, footer, selectedIds, favoritesVersion = 0 }) {
   const cards = material.cards ?? []
-  const progressByCard = new Map(progress.map((item) => [item.cardId, item]))
-  const dueCount = cards.filter((card) => {
+  const progressByCard = useMemo(() => new Map(progress.map((item) => [item.cardId, item])), [progress])
+  const familyByCard = useMemo(() => {
+    const map = new Map()
+    for (const row of familyRows) map.set(row.cardId, {...map.get(row.cardId), [row.mode]: row.passed})
+    return map
+  }, [familyRows])
+  const isDue = (card) => {
     const item = progressByCard.get(card.id)
     return !item?.dueAt || new Date(item.dueAt) <= new Date()
-  }).length
-  const reviewed = cards.filter((card) => progressByCard.has(card.id)).length
-  const mastered = cards.filter((card) => progressByCard.get(card.id)?.streak >= 3).length
-  const weakCards = cards.filter((card) => {
-    const item = progressByCard.get(card.id)
-    return item?.result === 'again' || item?.result === 'hard'
-  })
+  }
+  const deckMastered = cards.filter((card) => progressByCard.get(card.id)?.streak >= 3).length
+  const weakCards = cards.filter((card) => ['again', 'hard'].includes(progressByCard.get(card.id)?.result))
   const [mode, setMode] = useState(null)
   const [scope, setScope] = useState('all')
+  const [section, setSection] = useState(null)
   const [preferences, setPreferences] = useState(defaultPreferences)
   const [cardDirection, setCardDirection] = useState('forward')
   const [favorites, setFavorites] = useState([])
-  const [sessions, setSessions] = useState([])
+  const [history, setHistory] = useState({sessions: [], matches: {recent: [], best: []}})
   const [loadingHistory, setLoadingHistory] = useState(!preview)
   const [historyError, setHistoryError] = useState(false)
   const [historyVersion, setHistoryVersion] = useState(0)
   const [starSaving, setStarSaving] = useState(false)
   const [queue, setQueue] = useState([])
   const [index, setIndex] = useState(0)
+  const [round, setRound] = useState(1)
+  const [roundTotal, setRoundTotal] = useState(0)
   const [flipped, setFlipped] = useState(false)
   const [input, setInput] = useState('')
   const [draftAnswer, setDraftAnswer] = useState(null)
   const [results, setResults] = useState([])
+  const [streak, setStreak] = useState(0)
+  const [bestStreak, setBestStreak] = useState(0)
   const [choices, setChoices] = useState([])
   const [letters, setLetters] = useState([])
   const [picked, setPicked] = useState([])
-  const [matched, setMatched] = useState([])
-  const [selected, setSelected] = useState(null)
-  const [matchOptions, setMatchOptions] = useState([])
-  const [wrongPair, setWrongPair] = useState(null)
+  const [matchPool, setMatchPool] = useState(null)
   const [busy, setBusy] = useState(false)
   const [minutes, setMinutes] = useState(5)
   const [testRun, setTestRun] = useState(null)
@@ -178,38 +557,51 @@ export default function FlashcardStudy({ material, progress, saveResult, notify,
   const [saveRetry, setSaveRetry] = useState(0)
   const answerId = useId()
   const cardFace = useRef(null)
+  const swipeWrap = useRef(null)
   const answerField = useRef(null)
   const nextAnswer = useRef(null)
   const resultHeading = useRef(null)
   const modeStage = useRef(null)
   const cardStage = useRef(null)
   const progressLock = useRef(false)
+  const autoAdvance = useRef(null)
 
+  const side = preferences.startSide
   const current = queue[index]
-  const finished = Boolean(mode && (mode === 'match' ? matched.length === queue.length : index >= queue.length || (mode === 'test' && testFinishedAt)))
   const flipMode = mode === 'flip' || mode === 'review'
-  const showingBack = flipMode && flipped !== (preferences.startSide === 'back')
-  const activeMode = modes.find(([key]) => key === mode)
+  const quizMode = QUIZ_MODES.has(mode)
+  const running = Boolean(mode && mode !== 'test-setup' && mode !== 'match')
+  const finished = running && (index >= queue.length || Boolean(mode === 'test' && testFinishedAt))
+  const visibleSide = flipped ? otherSide(side) : side
+  const activeMode = MODES[mode]
+  const selectedSet = useMemo(() => new Set(selectedIds ?? []), [selectedIds])
+  const selectedCards = cards.filter(card => selectedSet.has(card.id))
   const favoriteCards = cards.filter(card => favorites.includes(card.id))
-  const activeCards = scope === 'favorites' ? favoriteCards : scope === 'weak' ? weakCards : cards
-  const dueCards = activeCards.filter(card => {
-    const item = progressByCard.get(card.id)
-    return !item?.dueAt || new Date(item.dueAt) <= new Date()
-  })
-  const resultByCard = useMemo(() => new Map(results.map(result => [result.card.id, result])), [results])
-  const currentRating = current && resultByCard.get(current.id)?.rating
-  const correctCount = results.filter(result => result.correct).length
-  const recordedTest = mode === 'test' ? sessions.find(session => session.id === testRun?.id) : null
-  const mistakes = finished ? queue.filter(card => {
-    const result = resultByCard.get(card.id)
-    return flipMode ? result && !result.correct : !result?.correct
-  }) : []
-  const unratedCards = finished && flipMode ? queue.filter(card => !resultByCard.has(card.id)) : []
-  const position = mode === 'match' ? matched.length : finished ? queue.length : index
+  const sections = scope === 'all' && cards.length > preferences.sectionSize ? chunk(cards, preferences.sectionSize) : []
+  const activeSection = section != null && section < sections.length ? section : null
+  const activeCards = scope === 'favorites' ? favoriteCards : scope === 'weak' ? weakCards
+    : scope === 'selected' ? selectedCards : activeSection != null ? sections[activeSection] : cards
+  const dueCards = activeCards.filter(isDue)
+  const activeLabel = scope !== 'all' ? scopeLabels[scope]
+    : activeSection != null ? `${activeSection + 1}구간 · ${activeSection * preferences.sectionSize + 1}–${activeSection * preferences.sectionSize + activeCards.length}번` : '전체 카드'
+  const currentResult = results.find(result => result.index === index)
+  const position = finished ? queue.length : Math.min(index, queue.length)
   const personalApi = !preview && api && route
+  const recordedTest = mode === 'test' ? history.sessions.find(session => session.id === testRun?.id) : null
+  const choiceReady = new Set(cards.map(card => normalize(answerOf(card, side)))).size > 1
+
+  // Per-card outcome of this run: every answer in order, so a card that was missed and
+  // then answered again keeps both the first miss and the later recovery.
+  const answersByCard = useMemo(() => {
+    const map = new Map()
+    for (const result of results) map.set(result.card.id, [...(map.get(result.card.id) ?? []), result])
+    return map
+  }, [results])
+  const runCards = useMemo(() => [...new Map(queue.map(card => [card.id, card])).values()], [queue])
 
   useEffect(() => () => {
     if ('speechSynthesis' in window) window.speechSynthesis.cancel()
+    window.clearTimeout(autoAdvance.current)
   }, [])
 
   useEffect(() => {
@@ -219,6 +611,8 @@ export default function FlashcardStudy({ material, progress, saveResult, notify,
         startSide: saved.startSide === 'back' ? 'back' : 'front',
         shuffle: saved.shuffle === true,
         autoplay: saved.autoplay === true,
+        retry: saved.retry !== false,
+        sectionSize: sectionSizes.includes(saved.sectionSize) ? saved.sectionSize : defaultPreferences.sectionSize,
       })
     } catch {
       // Storage can be unavailable in a private browser session.
@@ -226,14 +620,39 @@ export default function FlashcardStudy({ material, progress, saveResult, notify,
   }, [])
 
   useEffect(() => {
-    if (flipMode && current && !finished && preferences.autoplay && 'speechSynthesis' in window) {
-      speakSide(current, showingBack, notify)
+    if (!selectedIds?.length) {
+      setScope(value => value === 'selected' ? 'all' : value)
+      return
     }
-  }, [current, finished, flipMode, notify, preferences.autoplay, showingBack])
+    setScope('selected')
+    setSection(null)
+  }, [selectedIds])
+
+  useEffect(() => {
+    if (flipMode && current && !finished && preferences.autoplay && 'speechSynthesis' in window) speakFace(current, visibleSide, notify)
+  }, [current, finished, flipMode, notify, preferences.autoplay, visibleSide])
+
+  useEffect(() => {
+    if (mode === 'listen' && current && !finished && 'speechSynthesis' in window) speakCard(current, notify)
+  }, [current, finished, index, mode, notify])
+
+  useEffect(() => () => window.clearTimeout(autoAdvance.current), [index, mode])
+
+  // While a mode runs the class chrome steps aside, like the exam focus mode.
+  const studying = Boolean(mode)
+  useEffect(() => {
+    if (!studying) return
+    const root = document.documentElement
+    root.dataset.qbFocus = 'study'
+    return () => {
+      if (root.dataset.qbFocus === 'study') delete root.dataset.qbFocus
+    }
+  }, [studying])
 
   function changePreferences(change) {
     const next = {...preferences, ...change}
     setPreferences(next)
+    if ('sectionSize' in change) setSection(null)
     try { window.localStorage.setItem(preferenceKey, JSON.stringify(next)) } catch {
       // The choices still apply to the current view.
     }
@@ -248,14 +667,14 @@ export default function FlashcardStudy({ material, progress, saveResult, notify,
       if (active) notify(error.message, 'error')
     })
     return () => {active = false}
-  }, [api, notify, personalApi, route])
+  }, [api, favoritesVersion, notify, personalApi, route])
 
   useEffect(() => {
     if (!personalApi) return
     let active = true
     api(route + '/sessions').then(data => {
       if (active) {
-        setSessions(data.sessions)
+        setHistory({sessions: data.sessions, matches: data.matches ?? {recent: [], best: []}})
         setHistoryError(false)
       }
     }).catch(() => {
@@ -283,20 +702,20 @@ export default function FlashcardStudy({ material, progress, saveResult, notify,
     let active = true
     setSaveState('saving')
     const body = {
-      id: testRun.id, mode: 'timed-test',
-      answers: queue.map(card => ({cardId: card.id, answer: resultByCard.get(card.id)?.answer ?? ''})),
+      id: testRun.id, mode: 'timed-test', answerSide: testRun.answerSide,
+      answers: queue.map(card => ({cardId: card.id, answer: answersByCard.get(card.id)?.at(-1)?.answer ?? ''})),
       durationSeconds: Math.max(0, Math.floor((testFinishedAt - testRun.startedAt) / 1000)), limitSeconds: testRun.limitSeconds,
     }
     api(route + '/sessions', {method: 'POST', body}).then(({session}) => {
       if (active) {
-        setSessions(previous => [session, ...previous.filter(item => item.id !== session.id)])
+        setHistory(previous => ({...previous, sessions: [session, ...previous.sessions.filter(item => item.id !== session.id)]}))
         setSaveState('saved')
       }
     }).catch(() => {
       if (active) setSaveState('error')
     })
     return () => {active = false}
-  }, [api, finished, mode, personalApi, queue, resultByCard, route, saveRetry, testFinishedAt, testRun])
+  }, [answersByCard, api, finished, mode, personalApi, queue, route, saveRetry, testFinishedAt, testRun])
 
   useEffect(() => {
     if (!mode || busy) return
@@ -330,21 +749,20 @@ export default function FlashcardStudy({ material, progress, saveResult, notify,
     setPicked([])
     if (!card) return
     if (currentMode === 'multiple') {
-      const seen = new Set([normalize(card.back)])
+      const answer = answerOf(card, side)
+      const seen = new Set([normalize(answer)])
       const distractors = []
       for (const other of shuffled(cards)) {
-        if (seen.has(normalize(other.back))) continue
-        seen.add(normalize(other.back))
-        distractors.push(other.back)
+        const option = answerOf(other, side)
+        if (seen.has(normalize(option))) continue
+        seen.add(normalize(option))
+        distractors.push(option)
         if (distractors.length === 3) break
       }
-      setChoices(shuffled([card.back, ...distractors]))
+      setChoices(shuffled([answer, ...distractors]))
     }
     if (currentMode === 'spell') {
-      const graphemes = typeof Intl.Segmenter === 'function'
-        ? [...new Intl.Segmenter().segment(card.back)].map(({ segment }) => segment)
-        : Array.from(card.back)
-      setLetters(shuffled(graphemes.map((value, position) => ({ value, position }))))
+      setLetters(shuffled(graphemes(answerOf(card, side)).map((value, place) => ({ value, position: place }))))
     }
   }
 
@@ -355,25 +773,28 @@ export default function FlashcardStudy({ material, progress, saveResult, notify,
     try {
       await leaveMotion(modeStage.current)
       prepare?.()
-      if (nextMode === 'exit') onExit()
-      else setMode(nextMode)
+      setMode(nextMode)
+      window.scrollTo({top: 0})
     } finally {
       progressLock.current = false
       setBusy(false)
     }
   }
 
-  function start(nextMode, subset) {
+  function start(nextMode, subset, nextRound = 1) {
     const eligible = subset ?? (nextMode === 'review' ? dueCards : activeCards)
     if (!eligible.length) return
     transitionMode(nextMode, () => {
-      const shuffleDeck = ['test', 'match', 'multiple'].includes(nextMode)
-        || (preferences.shuffle && ['flip', 'review'].includes(nextMode))
-      const items = shuffleDeck ? shuffled(eligible) : eligible
+      if (nextMode === 'match') {
+        setMatchPool({id: crypto.randomUUID(), cards: eligible})
+        return
+      }
+      const shuffleDeck = ['test', 'multiple'].includes(nextMode) || (preferences.shuffle && ['flip', 'review'].includes(nextMode))
+      const items = shuffleDeck ? shuffled(eligible) : [...eligible]
       if (nextMode === 'test') {
         const startedAt = Date.now()
         const limitSeconds = minutes * 60
-        setTestRun({id: crypto.randomUUID(), startedAt, deadline: startedAt + limitSeconds * 1000, limitSeconds})
+        setTestRun({id: crypto.randomUUID(), startedAt, deadline: startedAt + limitSeconds * 1000, limitSeconds, answerSide: otherSide(side)})
         setTestRemaining(limitSeconds)
         setTestFinishedAt(null)
         setSaveState(null)
@@ -381,11 +802,11 @@ export default function FlashcardStudy({ material, progress, saveResult, notify,
       setQueue(items)
       setResults([])
       setIndex(0)
+      setRound(nextRound)
+      if (nextRound === 1) setRoundTotal(items.length)
+      setStreak(0)
+      setBestStreak(0)
       setCardDirection('forward')
-      setMatched([])
-      setSelected(null)
-      setWrongPair(null)
-      setMatchOptions(nextMode === 'match' ? shuffled(items.slice(0, 5)) : [])
       prepareCard(items[0], nextMode)
     })
   }
@@ -407,21 +828,34 @@ export default function FlashcardStudy({ material, progress, saveResult, notify,
     }
   }
 
-  async function confirmCard(result, answer = draftAnswer) {
+  // Records one answer. Saving and the exit motion run together so a slow network does
+  // not hold the card in place; a failed save cancels the motion and keeps the card.
+  async function confirmCard(result, answer = draftAnswer, motion = null) {
     const submittedAt = Date.now()
-    if (!current || progressLock.current || currentRating || (mode === 'test' && submittedAt >= testRun.deadline)) return
+    if (!current || progressLock.current || currentResult || (mode === 'test' && submittedAt >= testRun.deadline)) return false
+    window.clearTimeout(autoAdvance.current)
     progressLock.current = true
     setBusy(true)
     try {
-      if (!preview) await saveResult(current.id, mode, result)
-      if (mode !== 'test' || Date.now() + 300 < testRun.deadline) await leaveMotion(cardStage.current, 'forward')
-      setResults([...results, { card: current, correct: ['good', 'easy'].includes(result), answer: answer?.value, rating: result }])
+      const correct = ['good', 'easy'].includes(result)
+      const tries = answersByCard.get(current.id)?.length ?? 0
+      const retry = quizMode && !correct && preferences.retry && tries < 2
+      const nextQueue = retry ? [...queue, current] : queue
+      const animate = mode !== 'test' || Date.now() + 300 < testRun.deadline
+        ? motion ? flyOut(swipeWrap.current, motion.direction, motion.fromX) : leaveMotion(cardStage.current, 'forward')
+        : null
+      const [saved] = await Promise.allSettled([preview ? null : saveResult(current.id, mode, result), animate])
+      if (saved.status === 'rejected') throw saved.reason
+      setResults([...results, { index, card: current, correct, answer: answer?.value, rating: result }])
+      if (retry) setQueue(nextQueue)
       setCardDirection('forward')
       setIndex(index + 1)
       if (mode === 'test' && index + 1 === queue.length) setTestFinishedAt(submittedAt)
-      prepareCard(queue[index + 1], mode)
+      prepareCard(nextQueue[index + 1], mode)
+      return true
     } catch (error) {
       notify(error.message, 'error')
+      return false
     } finally {
       progressLock.current = false
       setBusy(false)
@@ -430,47 +864,27 @@ export default function FlashcardStudy({ material, progress, saveResult, notify,
 
   function submitAnswer(value) {
     if (progressLock.current || draftAnswer || !current) return
-    const expected = mode === 'listen' ? current.front : current.back
+    const expected = mode === 'listen' ? current.front : answerOf(current, side)
     const correct = normalize(value) === normalize(expected)
     const feedback = { value, expected, correct }
     if (mode === 'test') {
       confirmCard(correct ? 'good' : 'again', feedback)
+      return
+    }
+    setDraftAnswer(feedback)
+    if (correct) {
+      setStreak(streak + 1)
+      setBestStreak(Math.max(bestStreak, streak + 1))
+      autoAdvance.current = window.setTimeout(() => confirmCard('good', feedback), AUTO_ADVANCE_MS)
     } else {
-      setDraftAnswer(feedback)
+      setStreak(0)
     }
   }
 
-  async function matchAnswer(card) {
-    if (progressLock.current || !selected || matched.includes(card.id)) return
-    if (normalize(card.back) !== normalize(selected.back)) {
-      setWrongPair(card.id)
-      return
-    }
-    progressLock.current = true
-    setBusy(true)
-    try {
-      if (!preview) await saveResult(selected.id, mode, 'good')
-      const nextMatched = [...matched, selected.id]
-      if (nextMatched.length % 5 === 0 || nextMatched.length === queue.length) {
-        await leaveMotion(cardStage.current, 'forward')
-        setCardDirection('forward')
-      }
-      if (card.id !== selected.id) {
-        setMatchOptions(matchOptions.map((other) => other.id === selected.id ? card : other.id === card.id ? selected : other))
-      }
-      setMatched(nextMatched)
-      setResults([...results, { card: selected, correct: true, answer: card.back }])
-      if (nextMatched.length % 5 === 0) {
-        setMatchOptions(shuffled(queue.slice(nextMatched.length, nextMatched.length + 5)))
-      }
-      setSelected(null)
-      setWrongPair(null)
-    } catch (error) {
-      notify(error.message, 'error')
-    } finally {
-      progressLock.current = false
-      setBusy(false)
-    }
+  function swipe(direction, fromX) {
+    if (!current || currentResult) return Promise.resolve(false)
+    const result = direction === 'know' ? 'good' : 'again'
+    return confirmCard(result, null, {direction, fromX})
   }
 
   useEffect(() => {
@@ -487,9 +901,13 @@ export default function FlashcardStudy({ material, progress, saveResult, notify,
         event.preventDefault()
         moveDirection(event.key === 'ArrowLeft' ? -1 : 1)
       }
-      if (flipMode && flipped && !currentRating && /^[1-4]$/.test(event.key)) {
+      if (mode === 'flip' && !currentResult && ['1', '2'].includes(event.key)) {
         event.preventDefault()
-        confirmCard(ratings[Number(event.key) - 1][0])
+        confirmCard(event.key === '1' ? 'again' : 'good', null)
+      }
+      if (mode === 'review' && flipped && !currentResult && /^[1-4]$/.test(event.key)) {
+        event.preventDefault()
+        confirmCard(ratings[Number(event.key) - 1][0], null)
       }
       if (mode === 'multiple' && !draftAnswer && /^[1-4]$/.test(event.key) && choices[Number(event.key) - 1] != null) {
         event.preventDefault()
@@ -497,7 +915,8 @@ export default function FlashcardStudy({ material, progress, saveResult, notify,
       }
       if ((flipMode || mode === 'listen') && event.code === 'KeyA') {
         event.preventDefault()
-        speakSide(current, showingBack, notify)
+        if (mode === 'listen') speakCard(current, notify)
+        else speakFace(current, visibleSide, notify)
       }
     }
     window.addEventListener('keydown', handleKey)
@@ -507,182 +926,286 @@ export default function FlashcardStudy({ material, progress, saveResult, notify,
   function exit() {
     if (mode === 'test' && !finished && !window.confirm('테스트를 중단할까요? 중단하면 테스트 점수는 기록되지 않습니다.')) return
     if ('speechSynthesis' in window) window.speechSynthesis.cancel()
-    transitionMode(mode ? null : 'exit')
+    window.clearTimeout(autoAdvance.current)
+    transitionMode(null)
+  }
+
+  async function recordMatch({cardIds, durationMs}) {
+    const {session} = await api(route + '/sessions', {method: 'POST', body: {id: crypto.randomUUID(), mode: 'match', cardIds, durationMs}})
+    setHistory(previous => {
+      const best = previous.matches.best.filter(item => item.total !== session.total)
+      const prior = previous.matches.best.find(item => item.total === session.total)
+      const keep = prior && prior.durationMs != null && prior.durationMs <= session.durationMs ? prior : session
+      return {...previous, matches: {recent: [session, ...previous.matches.recent].slice(0, 10), best: [...best, keep]}}
+    })
+    return session
   }
 
   const currentStarred = current && favorites.includes(current.id)
-  const canStar = personalApi && current && !finished && mode !== 'test' && mode !== 'match'
-  const scopeCounts = {all: cards.length, favorites: favoriteCards.length, weak: weakCards.length}
+  const canStar = personalApi && current && !finished && mode !== 'test'
+  const scopeCounts = {all: cards.length, favorites: favoriteCards.length, weak: weakCards.length, selected: selectedCards.length}
+  const scopes = preview ? ['all', ...(selectedCards.length ? ['selected'] : [])]
+    : ['all', 'favorites', 'weak', ...(selectedCards.length ? ['selected'] : [])]
+  const familyPercent = (family) => activeCards.length
+    ? Math.round(100 * activeCards.filter(card => familyByCard.get(card.id)?.[family]).length / activeCards.length) : 0
+  const pairCount = matchPairCount(activeCards)
+  const bestMatch = history.matches.best.find(record => record.total === pairCount)
+  const lastTest = history.sessions[0]
 
-  return (
-    <section className="qb-study" aria-label="암기카드 학습">
-      <div className="qb-section-actions">
-        <button type="button" className="qb-action" onClick={exit} disabled={busy || saveState === 'saving'}>
-          <ArrowLeft size={16} /> {mode ? '학습 모드' : '자료로 돌아가기'}
-        </button>
-        {preview && <span className="qb-small-tag">교사 미리보기</span>}
-      </div>
-      <div className="qb-fs-scene" ref={modeStage} key={mode ?? 'dashboard'}>
-        {!mode ? (
-          <>
-            <div className="qb-study-heading">
-              <div className="qb-study-emblem"><Brain size={26} /></div>
-              <div>
-                <h2>{material.title}</h2>
-                {material.description && <p>{material.description}</p>}
-                <span>{cards.length}개 카드 · 학습 {reviewed}개 · 복습 예정 {dueCount}개</span>
-              </div>
-            </div>
-            <CardGoal goal={material.studyGoal} mastered={mastered} preview={preview} />
-            {!!cards.length && <PracticeSettings value={preferences} onChange={changePreferences} />}
-            {!!cards.length && !preview && (
-              <div className="qb-fs-scopes" aria-label="학습할 카드">
-                {Object.entries(scopeLabels).map(([key, label]) => <button type="button" className="qb-action" key={key} aria-pressed={scope === key} onClick={() => setScope(key)}>
-                  {key === 'favorites' && <Star size={15} />} {label} <span>{scopeCounts[key]}</span>
-                </button>)}
-              </div>
-            )}
-            {!!activeCards.length && (
-              <div className="qb-study-modes">
-                {modes.map(([key, label, Icon, description]) => {
-                  const disabled = busy || (key === 'review' && !dueCards.length)
-                    || (key === 'multiple' && !supportsChoice(cards))
-                    || (key === 'match' && activeCards.length < 2)
-                  return <button type="button" key={key} onClick={() => key === 'test' ? transitionMode('test-setup') : start(key)} disabled={disabled}>
-                    <Icon size={20} />
+  function modeDisabled(key) {
+    if (busy || !activeCards.length) return true
+    if (key === 'review') return loading || !dueCards.length
+    if (key === 'multiple') return !choiceReady
+    if (key === 'match') return pairCount < 2
+    return false
+  }
+
+  function launch(key) {
+    if (key === 'test') transitionMode('test-setup')
+    else start(key)
+  }
+
+  // ---- Hub: the deck's own page ----
+  if (!mode) {
+    return <section className="qb-study" data-view="hub" aria-label="암기카드 학습">
+      {header}
+      <div className="qb-fs-scene qb-fs-hub" ref={modeStage}>
+        <div className="qb-fs-hub-main">
+          <Overview cards={activeCards} label={activeLabel} progressByCard={progressByCard} dueCount={dueCards.length}
+            goal={material.studyGoal} deckMastered={deckMastered} preview={preview} loading={loading} />
+          {!!cards.length && <div className="qb-fs-toolbar">
+            {scopes.length > 1 && <div className="qb-fs-scopes" role="group" aria-label="학습할 카드">
+              {scopes.map(key => <button type="button" className="qb-action" key={key} aria-pressed={scope === key} onClick={() => { setScope(key); setSection(null) }}>
+                {key === 'favorites' && <Star size={15} />} {scopeLabels[key]} <span>{scopeCounts[key]}</span>
+              </button>)}
+            </div>}
+            {sections.length > 0 && <div className="qb-fs-sections" role="group" aria-label="구간 학습">
+              <button type="button" aria-pressed={activeSection == null} onClick={() => setSection(null)}>전체</button>
+              {sections.map((group, place) => {
+                const mastered = group.filter(card => progressByCard.get(card.id)?.streak >= 3).length
+                return <button type="button" key={place} aria-pressed={activeSection === place} onClick={() => setSection(place)}
+                  title={`${place * preferences.sectionSize + 1}–${place * preferences.sectionSize + group.length}번 · 암기 완료 ${mastered}/${group.length}`}
+                  style={{'--qb-fill': mastered / group.length}}>
+                  {place + 1}구간
+                </button>
+              })}
+            </div>}
+            <PracticeSettings value={preferences} onChange={changePreferences} />
+          </div>}
+          {!cards.length && <p className="qb-empty">아직 학습할 카드가 없습니다.</p>}
+          {!!cards.length && !activeCards.length && <p className="qb-empty">{scope === 'favorites' ? '카드 목록이나 학습 중에 별표를 눌러 즐겨찾기에 담을 수 있습니다.' : '틀렸거나 어렵다고 표시한 카드가 여기에 모입니다.'}</p>}
+          {!!activeCards.length && <>
+            <section className="qb-fs-modes-group" aria-labelledby="qb-fs-learn-title">
+              <h3 id="qb-fs-learn-title">학습</h3>
+              <div className="qb-fs-learn">
+                {FAMILIES.map(([family, key], place) => {
+                  const {label, Icon, hint} = MODES[key]
+                  const percent = familyPercent(family)
+                  return <button type="button" key={key} className="qb-fs-learn-card" data-family={family} style={{'--i': place}} onClick={() => launch(key)} disabled={modeDisabled(key)}>
+                    <span className="qb-fs-learn-top">
+                      <span className="qb-fs-mode-icon"><Icon size={20} /></span>
+                      {!preview && <span className="qb-fs-ring-wrap"><Ring value={loading ? 0 : percent / 100} /><b>{loading ? '–' : percent}<small>%</small></b></span>}
+                    </span>
                     <strong>{label}</strong>
-                    <span>{description}</span>
+                    <span>{hint}</span>
                   </button>
                 })}
               </div>
-            )}
-            {!cards.length && <p className="qb-empty">아직 학습할 카드가 없습니다.</p>}
-            {!!cards.length && !activeCards.length && <p className="qb-empty">{scope === 'favorites' ? '카드를 학습할 때 별표를 눌러 즐겨찾기에 담을 수 있습니다.' : '틀렸거나 어렵다고 표시한 카드가 여기에 모입니다.'}</p>}
-            {personalApi && <TestHistory sessions={sessions} loading={loadingHistory} error={historyError} retry={() => {
-              setLoadingHistory(true)
-              setHistoryVersion(value => value + 1)
-            }} />}
-          </>
-        ) : mode === 'test-setup' ? (
+              <div className="qb-fs-mode-row">
+                {['spell', 'listen'].map(key => {
+                  const {label, Icon, hint} = MODES[key]
+                  return <button type="button" key={key} className="qb-fs-mode-chip" onClick={() => launch(key)} disabled={modeDisabled(key)}>
+                    <Icon size={18} /><span><strong>{label}</strong><small>{hint}</small></span>
+                  </button>
+                })}
+              </div>
+            </section>
+            <section className="qb-fs-modes-group" aria-labelledby="qb-fs-play-title">
+              <h3 id="qb-fs-play-title">게임 · 평가</h3>
+              <div className="qb-fs-play">
+                {['match', 'review', 'test'].map((key, place) => {
+                  const {label, Icon, hint} = MODES[key]
+                  const meta = key === 'match' ? (bestMatch ? `최고 ${recordText(bestMatch.durationMs ?? bestMatch.durationSeconds * 1000)}` : pairCount >= 2 ? `${pairCount}쌍` : '카드 2장 이상 필요')
+                    : key === 'review' ? (loading ? '' : preview ? '미리보기' : dueCards.length ? `${dueCards.length}개 복습 예정` : '지금 복습할 카드 없음')
+                    : lastTest ? `최근 ${Math.round(100 * lastTest.correct / lastTest.total)}점` : `${activeCards.length}문제`
+                  return <button type="button" key={key} className="qb-fs-play-card" data-mode={key} style={{'--i': place + 3}} onClick={() => launch(key)} disabled={modeDisabled(key)}>
+                    <span className="qb-fs-mode-icon"><Icon size={19} /></span>
+                    <span className="qb-fs-play-text"><strong>{label}</strong><small>{hint}</small></span>
+                    {meta && <span className="qb-fs-play-meta">{meta}</span>}
+                  </button>
+                })}
+              </div>
+            </section>
+          </>}
+        </div>
+        <aside className="qb-fs-hub-side">
+          {!!activeCards.length && <CardList cards={activeCards} title={scope === 'all' && activeSection == null ? '카드 목록' : activeLabel}
+            progressByCard={progressByCard} favorites={favorites} canStar={Boolean(personalApi)} starSaving={starSaving}
+            onStar={toggleFavorite} notify={notify} preview={preview} />}
+          {personalApi && <Records history={history} loading={loadingHistory} error={historyError} retry={() => {
+            setLoadingHistory(true)
+            setHistoryVersion(value => value + 1)
+          }} />}
+        </aside>
+      </div>
+      {footer}
+    </section>
+  }
+
+  // ---- A running mode ----
+  const quizSummary = quizMode || mode === 'test'
+  const firstTryCorrect = runCards.filter(card => answersByCard.get(card.id)?.[0]?.correct)
+  const mistakes = finished ? runCards.filter(card => !answersByCard.get(card.id)?.[0]?.correct) : []
+  const recovered = mistakes.filter(card => answersByCard.get(card.id)?.at(-1)?.correct)
+  const lastOf = (card) => answersByCard.get(card.id)?.at(-1)
+  const known = runCards.filter(card => lastOf(card)?.correct)
+  const unknown = runCards.filter(card => lastOf(card) && !lastOf(card).correct)
+  const skipped = runCards.filter(card => !lastOf(card))
+  const remaining = runCards.filter(card => !lastOf(card)?.correct)
+  const perfect = finished && (mode === 'flip' ? remaining.length === 0 && results.length > 0
+    : quizSummary ? runCards.length > 0 && mistakes.length === 0 : false)
+  const score = mode === 'test' && queue.length ? Math.round(100 * (recordedTest?.correct ?? firstTryCorrect.length) / queue.length) : null
+
+  return (
+    <section className="qb-study" data-view="run" aria-label={(activeMode?.label ?? '테스트') + ' 학습'}>
+      <div className="qb-fs-runbar">
+        <button type="button" className="qb-action" onClick={exit} disabled={busy || saveState === 'saving'}>
+          <ArrowLeft size={16} /> 학습 모드
+        </button>
+        {preview && <span className="qb-small-tag">교사 미리보기</span>}
+      </div>
+      <div className="qb-fs-scene" ref={modeStage} key={mode}>
+        {mode === 'test-setup' ? (
           <form className="qb-study-prompt qb-fs-test-setup" onSubmit={event => {event.preventDefault(); start('test')}}>
             <Clock3 size={24} />
             <h3>테스트 시작</h3>
-            <p>{scopeLabels[scope]} · 카드 {activeCards.length}개</p>
+            <p>{activeLabel} · 카드 {activeCards.length}개 · {side === 'back' ? '뒷면을 보고 앞면 입력' : '앞면을 보고 뒷면 입력'}</p>
             <label htmlFor={answerId}>제한 시간</label>
             <select id={answerId} className="qb-input" value={minutes} onChange={event => setMinutes(Number(event.target.value))}>
               {[1, 3, 5, 10, 15, 30].map(value => <option key={value} value={value}>{value}분</option>)}
             </select>
             <button type="submit" className="qb-action qb-primary" disabled={busy}>테스트 시작 <ArrowRight size={15} /></button>
           </form>
+        ) : mode === 'match' ? (
+          <>
+            <div className="qb-study-progress"><div><strong>{MODES.match.label}</strong><span>{activeLabel}</span></div></div>
+            <MatchGame key={matchPool.id} pool={matchPool.cards} records={history.matches} personal={Boolean(personalApi)}
+              onRecord={recordMatch} onDone={() => transitionMode(null)} />
+          </>
         ) : (
           <>
             <div className="qb-study-progress">
               <div>
-                <strong>{activeMode?.[1]}</strong>
+                <strong>{activeMode?.label}{mode === 'flip' && round > 1 && <span className="qb-fs-round">{round}라운드</span>}</strong>
                 <div className="qb-fs-top-actions">
+                  {quizMode && streak >= 2 && !finished && <span className="qb-fs-combo" key={streak} aria-label={streak + '문제 연속 정답'}><Flame size={15} /> {streak}연속</span>}
                   {mode === 'test' && !finished && <span className={'qb-fs-timer' + (testRemaining <= 15 ? ' qb-fs-timer-low' : '')} role="timer" aria-label={'남은 시간 ' + timeText(testRemaining ?? 0)}><Clock3 size={16} />{timeText(testRemaining ?? 0)}</span>}
-                  <span>{mode === 'match' ? matched.length : finished ? queue.length : Math.min(index + 1, queue.length)} / {queue.length}</span>
+                  <span className="qb-fs-count">{finished ? queue.length : Math.min(index + 1, queue.length)} / {queue.length}</span>
                   {canStar && <button type="button" className={'qb-action qb-fs-star' + (currentStarred ? ' qb-fs-starred' : '')} aria-label="즐겨찾기" aria-pressed={currentStarred} disabled={starSaving} onClick={() => toggleFavorite(current)}><Star size={18} /></button>}
                 </div>
               </div>
               <progress className="qb-visually-hidden" aria-label="학습 진도" max={queue.length || 1} value={position} />
               <div className="qb-fs-progress-track" aria-hidden="true"><span style={{width: 100 * position / (queue.length || 1) + '%'}} /></div>
             </div>
-            <div className="qb-fs-card-stage" key={finished ? 'complete' : mode === 'match' ? Math.floor(matched.length / 5) : index} ref={cardStage} data-direction={cardDirection} data-complete={finished}>
+            <div className="qb-fs-card-stage" key={finished ? 'complete' : index} ref={cardStage} data-direction={cardDirection} data-complete={finished}>
               {finished ? (
                 <div className="qb-study-result">
-                  <div className="qb-study-emblem"><Check size={28} /></div>
-                  <h2 ref={resultHeading} tabIndex="-1">{mode === 'test' ? '테스트 결과' : '학습 완료'}</h2>
-                  {mode === 'test' && <strong className="qb-fs-score">{Math.round(100 * (recordedTest?.correct ?? correctCount) / queue.length)}점</strong>}
-                  {flipMode ? <p>{results.length ? `평가한 카드 ${results.length}개 중 ${correctCount}개 기억함` : `카드 ${queue.length}개를 둘러봤습니다.`}{unratedCards.length > 0 && results.length > 0 ? ` · 미평가 ${unratedCards.length}개` : ''}</p> :
-                    <p>{recordedTest?.correct ?? correctCount} / {queue.length}개 정답{mode === 'test' && testFinishedAt === testRun.deadline && index < queue.length ? ' · 제한 시간 종료' : ''}</p>}
+                  {perfect && <Celebration />}
+                  <div className="qb-study-emblem">{perfect ? <Trophy size={28} /> : <Check size={28} />}</div>
+                  <h2 ref={resultHeading} tabIndex="-1">{mode === 'test' ? '테스트 결과'
+                    : mode === 'flip' ? (remaining.length ? `${round}라운드 완료` : '모든 카드를 외웠어요')
+                    : perfect ? '모두 맞혔어요' : '학습 완료'}</h2>
+                  {score != null && <strong className="qb-fs-score">{score}점</strong>}
+                  {mode === 'flip' ? <>
+                    <div className="qb-fs-tally">
+                      <span data-tone="good"><strong>{known.length}</strong>알아요</span>
+                      <span data-tone="bad"><strong>{unknown.length}</strong>모르겠어요</span>
+                      {skipped.length > 0 && <span><strong>{skipped.length}</strong>건너뜀</span>}
+                    </div>
+                    {!remaining.length && <p>{round > 1 ? `${round}라운드 만에 ` : ''}카드 {roundTotal || runCards.length}개를 모두 외웠어요.</p>}
+                  </> : mode === 'review' ? <p>{results.length ? `평가한 카드 ${results.length}개 중 ${known.length}개 기억함` : `카드 ${queue.length}개를 둘러봤습니다.`}</p>
+                    : mode === 'test' ? <p>{recordedTest?.correct ?? firstTryCorrect.length} / {queue.length}개 정답{testFinishedAt === testRun.deadline && index < queue.length ? ' · 제한 시간 종료' : ''}</p>
+                    : <div className="qb-fs-tally">
+                      <span data-tone="good"><strong>{firstTryCorrect.length}</strong>한 번에 정답</span>
+                      {recovered.length > 0 && <span><strong>{recovered.length}</strong>다시 풀어 정답</span>}
+                      {mistakes.length - recovered.length > 0 && <span data-tone="bad"><strong>{mistakes.length - recovered.length}</strong>오답</span>}
+                      {bestStreak >= 3 && <span data-tone="streak"><strong>{bestStreak}</strong>최대 연속</span>}
+                    </div>}
                   {mode === 'test' && !preview && saveState && <p className="qb-fs-save-state" role="status">
                     {saveState === 'saving' ? '점수를 저장하고 있습니다.' : saveState === 'saved' ? '테스트 기록에 저장되었습니다.' : <>점수를 저장하지 못했습니다. <button type="button" className="qb-action" onClick={() => setSaveRetry(value => value + 1)}>다시 저장</button></>}
                   </p>}
-                  {mistakes.length > 0 && (
+                  {(mode === 'flip' ? remaining : mode === 'review' ? unknown : mistakes).length > 0 && (
                     <ul>
-                      {mistakes.map(card => {
-                        const result = resultByCard.get(card.id)
-                        return <li key={card.id}><strong>{card.front}</strong><span>{card.back}{result?.answer ? ' · 내 답안 ' + result.answer : mode === 'test' ? ' · 미응답' : ''}</span></li>
+                      {(mode === 'flip' ? remaining : mode === 'review' ? unknown : mistakes).map(card => {
+                        const answer = answersByCard.get(card.id)?.find(item => !item.correct)?.answer
+                        return <li key={card.id}><strong>{card.front}</strong><span>{card.back}{answer ? ' · 내 답안 ' + answer : mode === 'test' && !lastOf(card) ? ' · 미응답' : ''}</span></li>
                       })}
                     </ul>
                   )}
                   <div className="qb-section-actions">
-                    <button type="button" className="qb-action" disabled={busy || saveState === 'saving'} onClick={() => transitionMode(null)}>모드 선택</button>
-                    {unratedCards.length > 0 && <button type="button" className="qb-action" disabled={busy} onClick={() => start(mode, unratedCards)}>미평가 카드 보기</button>}
-                    {mistakes.length > 0 && <button type="button" className="qb-action qb-primary" disabled={busy || saveState === 'saving'} onClick={() => start(mode === 'test' ? 'write' : mode, mistakes)}>{flipMode ? '어려운 카드 다시 보기' : '틀린 카드 다시 학습'}</button>}
+                    <button type="button" className="qb-action" disabled={busy || saveState === 'saving'} onClick={() => transitionMode(null)}>학습 모드</button>
+                    {mode === 'flip' && remaining.length > 0 && <button type="button" className="qb-action qb-primary" disabled={busy} onClick={() => start('flip', remaining, round + 1)}>
+                      모르는 카드 {remaining.length}개로 {round + 1}라운드 <ArrowRight size={15} /></button>}
+                    {mode === 'flip' && !remaining.length && <button type="button" className="qb-action qb-primary" disabled={busy} onClick={() => start('flip')}><RotateCcw size={15} /> 처음부터 다시</button>}
+                    {mode === 'review' && unknown.length > 0 && <button type="button" className="qb-action qb-primary" disabled={busy} onClick={() => start('review', unknown)}>어려운 카드 다시 보기</button>}
+                    {quizSummary && mistakes.length > 0 && <button type="button" className="qb-action qb-primary" disabled={busy || saveState === 'saving'} onClick={() => start(mode === 'test' ? 'write' : mode, mistakes)}>틀린 카드 다시 학습</button>}
+                    {quizSummary && !mistakes.length && mode !== 'test' && <button type="button" className="qb-action qb-primary" disabled={busy} onClick={() => start(mode)}><RotateCcw size={15} /> 한 번 더</button>}
                   </div>
-                </div>
-              ) : mode === 'match' ? (
-                <div className="qb-matching">
-                  <p>왼쪽에서 단어를 고르고 오른쪽에서 뜻을 골라 주세요.</p>
-                  <div className="qb-matching-board">
-                    <div>
-                      {queue.slice(Math.floor(matched.length / 5) * 5, Math.floor(matched.length / 5) * 5 + 5).map((card) => (
-                        <button type="button" key={card.id} disabled={busy || matched.includes(card.id)} aria-pressed={selected?.id === card.id} onClick={() => { setSelected(card); setWrongPair(null) }}>
-                          {card.front}
-                        </button>
-                      ))}
-                    </div>
-                    <div>
-                      {matchOptions.map((card) => (
-                        <button type="button" key={card.id} disabled={busy || !selected || matched.includes(card.id)} className={wrongPair === card.id ? 'qb-wrong-choice' : ''} onClick={() => matchAnswer(card)}>
-                          {card.back}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  {wrongPair && <p aria-live="polite">다른 뜻을 골라 보세요.</p>}
                 </div>
               ) : flipMode ? (
                 <>
-                  <button type="button" ref={cardFace} className={'qb-flashcard' + (showingBack ? ' qb-flashcard-back' : '')} aria-pressed={flipped} aria-disabled={busy} onClick={() => {
-                    if (!progressLock.current) setFlipped(!flipped)
-                  }}>
-                    <span className="qb-fs-card-content" data-flipped={flipped} key={String(flipped)}>
-                      <span>{showingBack ? '뒷면' : '앞면'}</span>
-                      <CardImage value={showingBack ? current.backImage : current.frontImage} alt={showingBack ? '뒷면 자료 이미지' : '앞면 자료 이미지'} />
-                      <strong>{showingBack ? current.back : current.front}</strong>
-                    </span>
-                    <small>클릭하거나 스페이스 키를 눌러 뒤집기</small>
-                  </button>
-                  <div className="qb-study-ratings">
-                    <button type="button" className="qb-action" title="A 키로 발음 듣기" aria-keyshortcuts="A" onClick={() => speakSide(current, showingBack, notify)}><Volume2 size={17} /> 발음</button>
+                  <SwipeCard card={current} side={side} flipped={flipped} disabled={busy}
+                    onFlip={() => { if (!progressLock.current) setFlipped(value => !value) }}
+                    onSwipe={currentResult || (mode === 'review' && !flipped) ? null : swipe}
+                    swipeLabels={mode === 'flip' ? ['모르겠어요', '알아요'] : ['다시', '기억함']}
+                    cardRef={cardFace} wrapRef={swipeWrap} />
+                  {mode === 'flip' ? <div className="qb-fs-know">
+                    <button type="button" className="qb-fs-know-button" data-tone="bad" aria-keyshortcuts="1" onClick={() => confirmCard('again', null)} disabled={busy || Boolean(currentResult)}><X size={18} /> 모르겠어요 <kbd aria-hidden="true">1</kbd></button>
+                    <button type="button" className="qb-action qb-fs-speak" title="A 키로 발음 듣기" aria-label="발음 듣기" aria-keyshortcuts="A" onClick={() => speakFace(current, visibleSide, notify)}><Volume2 size={18} /></button>
+                    <button type="button" className="qb-fs-know-button" data-tone="good" aria-keyshortcuts="2" onClick={() => confirmCard('good', null)} disabled={busy || Boolean(currentResult)}><Check size={18} /> 알아요 <kbd aria-hidden="true">2</kbd></button>
+                  </div> : <div className="qb-study-ratings">
+                    <button type="button" className="qb-action" title="A 키로 발음 듣기" aria-keyshortcuts="A" onClick={() => speakFace(current, visibleSide, notify)}><Volume2 size={17} /> 발음</button>
                     {ratings.map(([result, label], shortcut) => (
-                      <button type="button" className={'qb-action' + (result === 'good' ? ' qb-primary' : '')} key={result} aria-keyshortcuts={String(shortcut + 1)} onClick={() => confirmCard(result)} disabled={!flipped || busy || Boolean(currentRating)}><kbd aria-hidden="true">{shortcut + 1}</kbd>{label}</button>
+                      <button type="button" className={'qb-action' + (result === 'good' ? ' qb-primary' : '')} key={result} aria-keyshortcuts={String(shortcut + 1)} onClick={() => confirmCard(result, null)} disabled={!flipped || busy || Boolean(currentResult)}><kbd aria-hidden="true">{shortcut + 1}</kbd>{label}</button>
                     ))}
-                  </div>
+                  </div>}
                   <nav className="qb-fs-card-nav" aria-label="카드 이동">
-                    <button type="button" className="qb-action" onClick={() => moveDirection(-1)} aria-keyshortcuts="ArrowLeft" disabled={index === 0 || busy}><ChevronLeft size={17} /> 이전 카드</button>
-                    {currentRating && <span><Check size={15} /> {ratings.find(([name]) => name === currentRating)?.[1]}</span>}
-                    <button type="button" className="qb-action" onClick={() => moveDirection(1)} aria-keyshortcuts="ArrowRight" disabled={busy}>{index === queue.length - 1 ? '학습 요약' : '다음 카드'} <ChevronRight size={17} /></button>
+                    <button type="button" className="qb-action" onClick={() => moveDirection(-1)} aria-keyshortcuts="ArrowLeft" disabled={index === 0 || busy}><ChevronLeft size={17} /> 이전</button>
+                    {currentResult && <span><Check size={15} /> {mode === 'flip' ? (currentResult.correct ? '알아요' : '모르겠어요') : ratings.find(([name]) => name === currentResult.rating)?.[1]}로 표시함</span>}
+                    <button type="button" className="qb-action" onClick={() => moveDirection(1)} aria-keyshortcuts="ArrowRight" disabled={busy}>{index === queue.length - 1 ? '결과 보기' : '건너뛰기'} <ChevronRight size={17} /></button>
                   </nav>
                 </>
               ) : (
-                <form className="qb-study-prompt" onSubmit={(event) => { event.preventDefault(); submitAnswer(mode === 'spell' ? picked.map((letter) => letter.value).join('') : input) }}>
-                  {mode === 'listen' ? <button type="button" className="qb-action qb-primary" onClick={() => speakCard(current, notify)}><Volume2 size={18} /> 발음 듣기</button> : <>
-                    <CardImage value={current.frontImage} alt="문제 이미지" />
-                    <h3>{current.front}</h3>
+                <form className="qb-study-prompt" data-answered={draftAnswer ? (draftAnswer.correct ? 'right' : 'wrong') : undefined} onSubmit={(event) => { event.preventDefault(); submitAnswer(mode === 'spell' ? picked.map((letter) => letter.value).join('') : input) }}>
+                  {mode === 'listen' ? <button type="button" className="qb-action qb-primary qb-fs-listen" onClick={() => speakCard(current, notify)}><Volume2 size={20} /> 다시 듣기</button> : <>
+                    <span className="qb-fs-face-label">{side === 'back' ? '뒷면' : '앞면'}</span>
+                    <CardImage value={faceOf(current, side).image} alt="문제 이미지" />
+                    <h3>{faceOf(current, side).text}</h3>
                   </>}
                   {mode === 'multiple' ? <div className="qb-study-choices">
-                    {choices.map((choice, shortcut) => (
-                      <button key={choice} type="button" className="qb-action" aria-keyshortcuts={String(shortcut + 1)} aria-pressed={draftAnswer?.value === choice} onClick={() => submitAnswer(choice)} disabled={!!draftAnswer || busy}><kbd aria-hidden="true">{shortcut + 1}</kbd>{choice}</button>
-                    ))}
+                    {choices.map((choice, shortcut) => {
+                      const state = !draftAnswer ? undefined : normalize(choice) === normalize(draftAnswer.expected) ? 'right' : draftAnswer.value === choice ? 'wrong' : 'dim'
+                      return <button key={choice} type="button" className="qb-action" data-state={state} aria-keyshortcuts={String(shortcut + 1)} aria-pressed={draftAnswer?.value === choice} onClick={() => submitAnswer(choice)} disabled={!!draftAnswer || busy}>
+                        <kbd aria-hidden="true">{shortcut + 1}</kbd><span>{choice}</span>{state === 'right' && <Check size={17} aria-label="정답" />}{state === 'wrong' && <X size={17} aria-label="오답" />}
+                      </button>
+                    })}
                   </div> : mode === 'spell' ? <>
-                    <div className="qb-spell-answer" aria-live="polite">{picked.length ? picked.map(({ value }) => value).join('') : '글자를 차례대로 선택하세요'}</div>
+                    <div className="qb-spell-answer" aria-live="polite">{picked.length ? picked.map((letter) => <span key={letter.position}>{letter.value === ' ' ? ' ' : letter.value}</span>) : <small>글자를 차례대로 선택하세요</small>}</div>
                     <div className="qb-spell-letters">
                       {letters.map((letter) => <button key={letter.position} type="button" disabled={!!draftAnswer || busy || picked.includes(letter)} className="qb-action" onClick={() => setPicked([...picked, letter])}>{letter.value === ' ' ? '␣' : letter.value}</button>)}
-                      <button type="button" className="qb-action" disabled={!picked.length || !!draftAnswer || busy} onClick={() => setPicked(picked.slice(0, -1))}><CornerUpLeft size={15} /> 지우기</button>
+                      {!draftAnswer && <button type="button" className="qb-action qb-spell-erase" aria-label="마지막 글자 지우기" disabled={!picked.length || busy} onClick={() => setPicked(picked.slice(0, -1))}><CornerUpLeft size={15} /> 지우기</button>}
                     </div>
-                    <button type="submit" className="qb-action qb-primary" disabled={!picked.length || !!draftAnswer || busy}>채점</button>
+                    {!draftAnswer && <button type="submit" className="qb-action qb-primary" disabled={!picked.length || busy}>채점</button>}
                   </> : <>
                     <label className="qb-visually-hidden" htmlFor={answerId}>답안 입력</label>
-                    <input id={answerId} ref={answerField} key={current.id} className="qb-input" autoComplete="off" placeholder="답을 입력하세요" value={input} onChange={(event) => setInput(event.target.value)} disabled={!!draftAnswer || busy} />
-                    <button type="submit" className="qb-action qb-primary" disabled={!input.trim() || !!draftAnswer || busy}>{mode === 'test' ? '답안 제출' : '채점'}</button>
+                    <input id={answerId} ref={answerField} key={current.id + ':' + index} className="qb-input" autoComplete="off" autoCapitalize="off" spellCheck="false" placeholder={mode === 'listen' ? '들은 단어를 입력하세요' : '답을 입력하세요'} value={input} onChange={(event) => setInput(event.target.value)} disabled={!!draftAnswer || busy} data-state={draftAnswer ? (draftAnswer.correct ? 'right' : 'wrong') : undefined} />
+                    {!draftAnswer && <button type="submit" className="qb-action qb-primary" disabled={!input.trim() || busy}>{mode === 'test' ? '답안 제출' : '채점'}</button>}
                   </>}
                   {draftAnswer && <div className="qb-study-feedback" data-correct={draftAnswer.correct} aria-live="polite">
                     <p>{draftAnswer.correct ? <><Check size={16} /> 정답입니다.</> : <><X size={16} /> 정답 · {draftAnswer.expected}</>}</p>
-                    <button type="button" ref={nextAnswer} className="qb-action qb-primary" onClick={() => confirmCard(draftAnswer.correct ? 'good' : 'again')} disabled={busy}>{index + 1 === queue.length ? '결과 보기' : '다음 카드'} <ArrowRight size={15} /></button>
+                    <button type="button" ref={nextAnswer} className="qb-action qb-primary" data-auto={draftAnswer.correct || undefined} onClick={() => confirmCard(draftAnswer.correct ? 'good' : 'again')} disabled={busy}>
+                      {!draftAnswer.correct && preferences.retry && (answersByCard.get(current.id)?.length ?? 0) < 2 ? '나중에 다시' : index + 1 === queue.length ? '결과 보기' : '다음 카드'} <ArrowRight size={15} />
+                    </button>
                   </div>}
                 </form>
               )}

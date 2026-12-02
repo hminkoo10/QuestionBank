@@ -3,11 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, BookOpen, CalendarDays, ClipboardList, Copy, Download, ImagePlus,
-  FileText, GripVertical, KeyRound, Layers3, Link2, Megaphone, Pencil, Plus, Radio, Search, Target, Trash2, Undo2, Upload, Volume2, X,
+  FileText, GripVertical, KeyRound, Layers3, Link2, Megaphone, Pencil, Plus, Radio, Search, Target, Trash2, Undo2, Upload, X,
 } from 'lucide-react'
 import { isCardHeader, parseCardText } from '../lib/card-text.js'
 import { useUnsavedWarning } from './workspaceNavigation.js'
-import FlashcardStudy, { CardImage, speakCard } from './FlashcardStudy'
+import FlashcardStudy, { CardImage } from './FlashcardStudy'
 import CardDeckSheet from './CardDeckSheet.jsx'
 import ClassCopyDialog from "./ClassCopyDialog.jsx"
 import CardLive from './CardLive.jsx'
@@ -561,12 +561,15 @@ function Reports({ path, api, goal }) {
 
   const visible = students?.filter((student) => searchText(student.name + ' ' + student.username).includes(searchText(query)))
   const goalStatus = (student) => student.goalMet ? '달성' : '진행 중'
+  const families = [['memorize', '암기'], ['recall', '리콜'], ['spell', '스펠']]
+  const percent = (student, family) => student.total ? Math.round(100 * (student.modes?.[family] ?? 0) / student.total) : 0
 
   function downloadReport() {
-    const fields = ['학생', '아이디', '학습', '전체', '숙달', '복습 예정', '마지막 활동']
+    const fields = ['학생', '아이디', '학습', '전체', '숙달', '암기 %', '리콜 %', '스펠 %', '복습 예정', '마지막 활동']
     if (goal) fields.push('목표 상태')
     const rows = students.map((student) => {
-      const row = [student.name, student.username, student.reviewed, student.total, student.mastered, student.due, student.lastReviewedAt ?? '']
+      const row = [student.name, student.username, student.reviewed, student.total, student.mastered,
+        ...families.map(([family]) => percent(student, family)), student.due, student.lastReviewedAt ?? '']
       if (goal) row.push(goalStatus(student))
       return row
     })
@@ -594,11 +597,12 @@ function Reports({ path, api, goal }) {
     </div>
     {error ? <p role="alert">{error}</p> : !students ? <p aria-live="polite">현황 불러오는 중…</p> : !visible.length ? <p className="qb-hint">{query && students.length ? '검색어와 일치하는 학생이 없습니다.' : '클래스에 등록된 학생이 없습니다.'}</p> : (
       <div className="qb-table-scroll"><table className="qb-material-table">
-        <thead><tr><th scope="col">학생</th><th scope="col">학습</th><th scope="col">숙달</th><th scope="col">복습 예정</th>{goal && <th scope="col">목표</th>}<th scope="col">마지막 활동</th></tr></thead>
+        <thead><tr><th scope="col">학생</th><th scope="col">학습</th><th scope="col">숙달</th>{families.map(([family, label]) => <th scope="col" key={family}>{label}</th>)}<th scope="col">복습 예정</th>{goal && <th scope="col">목표</th>}<th scope="col">마지막 활동</th></tr></thead>
         <tbody>{visible.map((student) => <tr key={student.id}>
           <th scope="row">{student.name} <span className="qb-detail-type">{student.username}</span></th>
           <td>{student.reviewed} / {student.total}</td>
           <td>{student.mastered}</td>
+          {families.map(([family]) => <td key={family}><span className="qb-report-meter" style={{ '--qb-share': percent(student, family) / 100 }}>{percent(student, family)}%</span></td>)}
           <td>{student.due}</td>
           {goal && <td><span className={'qb-small-tag' + (student.goalMet ? ' qb-published' : '')}>{goalStatus(student)} · {student.mastered} / {goal.minMastered}</span></td>}
           <td>{formatDate(student.lastReviewedAt)}</td>
@@ -610,15 +614,29 @@ function Reports({ path, api, goal }) {
 
 function MaterialDetails({ material, route, api, notify, manage, user, onEdit, onClose, onSave, onDuplicate, onDelete }) {
   const [busy, setBusy] = useState(false)
-  const [studying, setStudying] = useState(false)
   const [studyIds, setStudyIds] = useState(null)
-  const [progress, setProgress] = useState([])
-  const [report, setReport] = useState(false)
-  const [live, setLive] = useState(false)
   const type = typeDetails[material.type]
   const isCards = material.type === 'cards'
+  const [study, setStudy] = useState({ progress: [], modes: [], loading: isCards && !manage })
+  const [favoritesVersion, setFavoritesVersion] = useState(0)
+  const [report, setReport] = useState(false)
+  const [live, setLive] = useState(false)
   const externalUrl = safeLink(material.url)
   const filePath = route + '/file'
+
+  // A learner's progress drives the deck page itself (stages, completion rates, due cards).
+  useEffect(() => {
+    if (!isCards || manage) return
+    let active = true
+    api(route + '/progress').then((data) => {
+      if (active) setStudy({ progress: data.progress, modes: data.modes ?? [], loading: false })
+    }).catch((error) => {
+      if (!active) return
+      setStudy((previous) => ({ ...previous, loading: false }))
+      notify(error.message, 'error')
+    })
+    return () => { active = false }
+  }, [api, isCards, manage, notify, route])
 
   async function togglePublish() {
     setBusy(true)
@@ -657,79 +675,76 @@ function MaterialDetails({ material, route, api, notify, manage, user, onEdit, o
     }
   }
 
-  async function startStudy(cardIds) {
-    setBusy(true)
-    try {
-      if (!manage) setProgress((await api(route + '/progress')).progress)
-      setStudyIds(Array.isArray(cardIds) && cardIds.length ? cardIds : null)
-      setStudying(true)
-      return true
-    } catch (error) {
-      notify(error.message, 'error')
-    } finally {
-      setBusy(false)
-    }
+  // The word list dialog hands over the cards it shows or that were ticked; the deck page
+  // then offers them as its own "고른 카드" scope.
+  function chooseCards(cardIds) {
+    const whole = Array.isArray(cardIds) && cardIds.length === (material.cards?.length ?? 0)
+    setStudyIds(Array.isArray(cardIds) && cardIds.length && !whole ? cardIds : null)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+    return true
   }
 
   async function saveResult(cardId, mode, result) {
     const data = await api(route + '/progress', { method: 'POST', body: { cardId, mode, result } })
-    setProgress((previous) => [...previous.filter((item) => item.cardId !== cardId), data.progress])
+    setStudy((previous) => ({
+      ...previous,
+      progress: [...previous.progress.filter((item) => item.cardId !== cardId), data.progress],
+      modes: data.mode ? [...previous.modes.filter((item) => item.cardId !== cardId || item.mode !== data.mode.mode), data.mode] : previous.modes,
+    }))
   }
 
   if (live) return <CardLive material={material} route={route} api={api} manage={manage} user={user} notify={notify} onExit={() => setLive(false)} />
-  if (studying) {
-    const byId = new Map((material.cards ?? []).map(card => [card.id, card]))
-    const chosen = studyIds?.map(id => byId.get(id)).filter(Boolean)
-    const deck = chosen?.length ? { ...material, cards: chosen, studyGoal: null } : material
-    return <FlashcardStudy material={deck} progress={progress} saveResult={saveResult} notify={notify} preview={manage} onExit={() => setStudying(false)} route={route} api={api} />
+
+  const detailBar = <div className="qb-detail-bar">
+    <Action onClick={onClose} disabled={busy}><ArrowLeft size={16} /> 자료 목록</Action>
+    {manage && <div className="qb-section-actions">
+      <span className={material.published ? 'qb-small-tag qb-published' : 'qb-small-tag'}>{publishText(material.published)}</span>
+      <Action onClick={onEdit} disabled={busy}><Pencil size={15} /> 편집</Action>
+      <Action onClick={duplicate} disabled={busy}><Copy size={15} /> 복제</Action>
+      <Action onClick={remove} disabled={busy} className="qb-danger" aria-label="자료 삭제"><Trash2 size={16} /></Action>
+      <Action strong onClick={togglePublish} disabled={busy}>{material.published ? '게시 내리기' : '게시'}</Action>
+    </div>}
+  </div>
+  const heading = <div className="qb-detail-heading">
+    <div className={'qb-material-icon qb-icon-' + material.type}><type.Icon size={23} /></div>
+    <div><span className="qb-detail-type">{type.label}{isCards && ' · ' + (material.cards?.length ?? 0) + '개'}</span><h2>{material.title}</h2>{material.description && <p>{material.description}</p>}</div>
+  </div>
+
+  if (isCards) {
+    return <div className="qb-material-detail qb-deck-detail">
+      <FlashcardStudy
+        material={material} progress={study.progress} modes={study.modes} loading={study.loading}
+        saveResult={saveResult} notify={notify} preview={manage} route={route} api={api}
+        selectedIds={studyIds} favoritesVersion={favoritesVersion}
+        header={<>
+          {detailBar}
+          {heading}
+          <div className="qb-section-actions qb-deck-actions">
+            {material.published && <Action onClick={() => setLive(true)} disabled={busy || material.cards?.length < 2}>
+              <Radio size={16} /> 라이브 퀴즈
+            </Action>}
+            <CardDeckSheet material={material} route={route} api={api} preview={manage} notify={notify} onStudy={chooseCards}
+              onFavoriteChange={() => setFavoritesVersion((value) => value + 1)} />
+            {manage && <ClassCopyDialog material={material} route={route} api={api} notify={notify} />}
+            {manage && <Action onClick={() => setReport(!report)} aria-expanded={report}><Target size={15} /> {report ? '현황 닫기' : '학습 현황'}</Action>}
+          </div>
+        </>}
+        footer={report && <Reports path={route + '/report'} api={api} goal={material.studyGoal} />}
+      />
+    </div>
   }
 
   return (
     <section className="qb-material-detail">
-      <div className="qb-detail-bar">
-        <Action onClick={onClose} disabled={busy}><ArrowLeft size={16} /> 자료 목록</Action>
-        {manage && <div className="qb-section-actions">
-          <span className={material.published ? 'qb-small-tag qb-published' : 'qb-small-tag'}>{publishText(material.published)}</span>
-          <Action onClick={onEdit} disabled={busy}><Pencil size={15} /> 편집</Action>
-          <Action onClick={duplicate} disabled={busy}><Copy size={15} /> 복제</Action>
-          <Action onClick={remove} disabled={busy} className="qb-danger" aria-label="자료 삭제"><Trash2 size={16} /></Action>
-          <Action strong onClick={togglePublish} disabled={busy}>{material.published ? '게시 내리기' : '게시'}</Action>
-        </div>}
-      </div>
-      <div className="qb-detail-heading">
-        <div className={'qb-material-icon qb-icon-' + material.type}><type.Icon size={23} /></div>
-        <div><span className="qb-detail-type">{type.label}</span><h2>{material.title}</h2>{material.description && <p>{material.description}</p>}</div>
-      </div>
-      {material.content && <div className="qb-form-panel"><p className="qb-material-text">{material.content}</p></div>}
+      {detailBar}
+      {heading}
+      {material.content && <div className="qb-form-panel"><p className="qb-material-text" data-type={material.type}>{material.content}</p></div>}
       {material.type === 'link' && externalUrl && <a className="qb-action qb-primary" href={externalUrl} target="_blank" rel="noreferrer"><ArrowUpRight size={16} /> 링크 열기</a>}
       {material.type === 'pdf' && (material.fileName ? <div className="qb-upload-box">
         <FileText size={21} /><div><strong>{material.fileName}</strong><span>{formatBytes(material.fileSize)}</span></div>
         <a className="qb-action" href={filePath} download={material.fileName}><Download size={16} /> 다운로드</a>
       </div> : <Empty title="첨부된 PDF가 없습니다." />)}
       {material.type === 'assignment' && <Assignment material={material} route={route} api={api} notify={notify} manage={manage} />}
-      {isCards && <>
-        <div className="qb-section-actions">
-          <Action strong onClick={startStudy} disabled={busy || !material.cards?.length}><Layers3 size={17} /> {manage ? '학습 미리보기' : '학습 시작'}</Action>
-          {material.published && <Action onClick={() => setLive(true)} disabled={busy || material.cards?.length < 2}>
-            <Radio size={16} /> 라이브 퀴즈
-          </Action>}
-          <CardDeckSheet material={material} route={route} api={api} preview={manage} notify={notify} onStudy={startStudy} />
-          {manage && <ClassCopyDialog material={material} route={route} api={api} notify={notify} />}
-          {manage && <Action onClick={() => setReport(!report)} aria-expanded={report}>{report ? '현황 닫기' : '학습 현황'}</Action>}
-        </div>
-        {material.studyGoal && <p className="qb-line-meta qb-study-goal-summary"><Target size={16} /> {material.studyGoal.minMastered}개 카드 숙달{material.studyGoal.dueAt ? ' · ' + formatDate(material.studyGoal.dueAt) + '까지' : ''}</p>}
-        {report && <Reports path={route + '/report'} api={api} goal={material.studyGoal} />}
-        {manage && material.cards?.length > 0 && <div className="qb-form-panel">
-          <div className="qb-panel-title"><h3>카드 목록 <span>{material.cards.length}개</span></h3></div>
-          <div className="qb-cards-preview">
-            {material.cards.map((card) => <div className="qb-cards-preview-row" key={card.id}>
-              <span><CardImage value={card.frontImage} alt="앞면 이미지" />{card.front}</span>
-              <span><CardImage value={card.backImage} alt="뒷면 이미지" />{card.back}</span>
-              <Action onClick={() => speakCard(card, notify)} aria-label={card.front + ' 발음'}><Volume2 size={16} /></Action>
-            </div>)}
-          </div>
-        </div>}
-      </>}
     </section>
   )
 }
