@@ -66,7 +66,7 @@ html[data-class-motion]::view-transition-new(qb-class-content) {
 @media (hover: hover) {
   .qb-app :is(.qb-class-card, .qb-exam-card, .qb-material-tile):hover {
     transform: translateY(-3px);
-    box-shadow: 0 9px 21px #263c2313;
+    box-shadow: 0 9px 21px #26344715;
   }
 }
 .qb-app :is(.qb-exam-card, .qb-material-tile):not(:disabled):active { transform: scale(.98); }
@@ -109,10 +109,10 @@ html[data-class-motion]::view-transition-new(qb-class-content) {
 .qb-skeleton-row > span:last-child { display: grid; gap: 7px; }
 .qb-skeleton-row i { display: block; width: min(75%, 220px); height: 10px; border-radius: 10px; }
 .qb-skeleton-row i + i { width: min(58%, 135px); }
-.qb-skeleton-row > span:first-child, .qb-skeleton-row i { background: #edf0e9; }
+.qb-skeleton-row > span:first-child, .qb-skeleton-row i { background: #edeef0; }
 @media (prefers-reduced-motion: no-preference) {
   .qb-skeleton-row > span:first-child, .qb-skeleton-row i {
-    background: linear-gradient(105deg, #edf0e9 35%, #f5f7f2 50%, #edf0e9 65%) 100% 0 / 280% 100%;
+    background: linear-gradient(105deg, #edeef0 35%, #f6f6f7 50%, #edeef0 65%) 100% 0 / 280% 100%;
     animation: qb-skeleton-sweep 1.45s ease-in-out infinite;
   }
   .qb-skeleton-row:nth-child(2) :is(span:first-child, i) { animation-delay: .1s; }

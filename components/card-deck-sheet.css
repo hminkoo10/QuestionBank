@@ -6,10 +6,10 @@
   border-radius: 14px;
   color: var(--ink);
   background: var(--paper);
-  box-shadow: 0 18px 54px #223c2e3d;
+  box-shadow: 0 18px 54px #25211a30;
 }
 .qb-deck-sheet[open] { display: flex; flex-direction: column; gap: 12px; }
-.qb-deck-sheet::backdrop { background: #1629216b; }
+.qb-deck-sheet::backdrop { background: #211d175f; }
 .qb-deck-sheet header, .qb-deck-sheet-actions { display: flex; align-items: start; gap: 10px; }
 .qb-deck-sheet header { justify-content: space-between; }
 .qb-deck-sheet header h2 { font-size: 20px; overflow-wrap: anywhere; }
