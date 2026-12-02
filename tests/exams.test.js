@@ -7,6 +7,7 @@ import { canSeeResults, gradeObjective, normalizeExam, presentContent, sanitizeA
 import { gradeCode } from "../lib/exam-code.js";
 import { examHtml, examPdf } from "../lib/exam-pdf.js";
 import { examPdfLimit, hasPdfSignature, parsePdfRange, readExamUpload } from "../lib/exam-documents.js";
+import { countChoiceMarks, parseExamMarkup, plainExamText } from "../lib/exam-markup.js";
 
 const examInput = {
   title: "수능형 모의고사",
@@ -63,6 +64,53 @@ test("PDF markup escapes user content, emits Korean layouts and math, and hides 
   assert.doesNotMatch(question, /<script|정답은 4입니다/);
   assert.match(question, /<math/);
   assert.match(examHtml(adversarial, "explanation"), /정답은 4입니다/);
+});
+
+test("exam markup parses underline, bold, <보기> boxes and keeps code and math verbatim", () => {
+  assert.deepEqual(parseExamMarkup("어법상 __틀린__ **것**은?"), [
+    {type:"text", value:"어법상 "}, {type:"underline", children:[{type:"text", value:"틀린"}]},
+    {type:"text", value:" "}, {type:"bold", children:[{type:"text", value:"것"}]}, {type:"text", value:"은?"},
+  ]);
+  assert.deepEqual(parseExamMarkup("앞\n```보기\nㄱ. __가__\n```\n뒤"), [
+    {type:"text", value:"앞"},
+    {type:"box", label:"보기", children:[{type:"text", value:"ㄱ. "}, {type:"underline", children:[{type:"text", value:"가"}]}]},
+    {type:"text", value:"뒤"},
+  ]);
+  assert.deepEqual(parseExamMarkup("`a__b__` $x__1$ __ __"), [
+    {type:"code", value:"a__b__"}, {type:"text", value:" "}, {type:"math", value:"x__1", display:false}, {type:"text", value:" __ __"},
+  ]);
+  assert.equal(plainExamText("$f(1)$의 __값__은?"), "f(1)의 값은?");
+  assert.equal(countChoiceMarks("①__is__ ②__that__", "③__to__"), 3);
+  assert.equal(countChoiceMarks("②만 있음"), 0);
+});
+
+test("questions carry their own passage and inline choices that are never shuffled", () => {
+  const input = {...examInput, settings:{...examInput.settings, shuffleChoices:true}, questions:[
+    {id:"inline", type:"single", prompt:"밑줄 친 부분 중 틀린 것은?", passage:"①__is__ ②__are__ ③__was__", inlineChoices:true, choices:["","",""], correct:[1], points:3},
+    {id:"plain", type:"single", prompt:"고르시오.", choices:["a","b","c"], correct:[0], points:1, inlineChoices:"yes"},
+  ]};
+  const normalized = normalizeExam(input, true);
+  assert.equal(normalized.questions[0].passage, "①__is__ ②__are__ ③__was__");
+  assert.equal(normalized.questions[0].inlineChoices, true);
+  assert.equal("inlineChoices" in normalized.questions[1], false);
+  assert.equal("passage" in normalized.questions[1], false);
+  assert.throws(() => normalizeExam({...input, questions:[{...input.questions[0], inlineChoices:false}]}, true), {status:400});
+  for (let round = 0; round < 20; round++) assert.deepEqual(buildLayout(normalized).choices.inline, [0, 1, 2]);
+});
+
+test("exam papers print underlines, <보기> boxes, page counts and a running header that cannot break out of CSS", () => {
+  const paper = examHtml({...exam, subjectLabel:'확률과 통계"</style><script>', questions:[
+    {...exam.questions[0], prompt:"__밑줄__과 $\\underline{x}$\n```보기\nㄱ. 내용\n```", passage:"①__is__", inlineChoices:true},
+  ]}, "question");
+  assert.match(paper, /<u>밑줄<\/u>/);
+  assert.match(paper, /class="math-underline"/);
+  assert.doesNotMatch(paper, /<mo stretchy="true">‾/);
+  assert.match(paper, /class="box"><span class="box-label">&lt;보기&gt;/);
+  assert.match(paper, /counter\(page\) " \/ " counter\(pages\)/);
+  assert.match(paper, /\[3점\]<\/span><div class="box">/);
+  assert.doesNotMatch(paper, /<ol class="choices"/);
+  assert.doesNotMatch(paper, /<\/style><script>/);
+  assert.equal(paper.match(/<\/style>/g).length, 1);
 });
 
 function uploadedPdf(label) {

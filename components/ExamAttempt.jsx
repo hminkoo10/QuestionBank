@@ -10,17 +10,18 @@ const hasAnswer = answer => Array.isArray(answer) ? answer.length > 0 : Boolean(
 
 function ChoiceInput({question, answer, setAnswer, pdf}) {
   const multiple = question.type === "multiple";
-  return <fieldset className="qb-exam-attempt-choices">
-    <legend>{multiple ? "해당하는 선택지를 모두 고르세요." : "답안 하나를 고르세요."}</legend>
+  const inline = Boolean(question.inlineChoices);
+  return <fieldset className={"qb-exam-attempt-choices" + (inline ? " qb-exam-attempt-choices-inline" : "")}>
+    <legend>{inline ? multiple ? "본문에 표시된 번호 중 해당하는 것을 모두 고르세요." : "본문에 표시된 번호 중 답을 고르세요." : multiple ? "해당하는 선택지를 모두 고르세요." : "답안 하나를 고르세요."}</legend>
     {question.choices.map((choice, index) => <label key={index} className={answer?.includes(index) ? "qb-exam-choice-selected" : ""}>
       <input
-        aria-label={`${index + 1}번 ${choice}`}
+        aria-label={inline || !choice ? `${index + 1}번` : `${index + 1}번 ${choice}`}
         type={multiple ? "checkbox" : "radio"}
         checked={Boolean(answer?.includes(index))}
         name={multiple ? undefined : `answer-${question.id}`}
         onChange={() => setAnswer(multiple ? answer?.includes(index) ? answer.filter(value => value !== index) : [...(answer ?? []), index].sort((a, b) => a - b) : [index])}
       />
-      <span>{NUMBERS[index] ?? index + 1}</span>{(!pdf || ![NUMBERS[index], String(index + 1), `${index + 1}번`].includes(choice)) && <ExamText>{choice}</ExamText>}
+      <span>{NUMBERS[index] ?? index + 1}</span>{!inline && choice && (!pdf || ![NUMBERS[index], String(index + 1), `${index + 1}번`].includes(choice)) && <ExamText>{choice}</ExamText>}
     </label>)}
   </fieldset>;
 }

@@ -3,6 +3,7 @@
 import {useEffect, useState} from "react";
 import katex from "katex";
 import ReadingPassage from "./ReadingPassage.jsx";
+import {CHOICE_MARKS, parseExamMarkup, plainExamText} from "../lib/exam-markup.js";
 
 export const SUBJECTS = ["국어", "영어", "수학", "사회", "과학", "프로그래밍"];
 export const TYPES = {
@@ -13,7 +14,7 @@ export const TYPES = {
   code: "코드 작성",
 };
 export const RELEASES = {immediate: "제출 직후", deadline: "시험 종료 후", manual: "교사가 공개할 때"};
-export const NUMBERS = ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩", "⑪", "⑫"];
+export const NUMBERS = CHOICE_MARKS;
 export const method = (method, body) => ({method, body});
 const dateFormat = new Intl.DateTimeFormat("ko-KR", {
   timeZone: "Asia/Seoul", year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
@@ -23,11 +24,9 @@ export function dateText(value) {
   return value ? dateFormat.format(new Date(value)) : "설정 없음";
 }
 
-// One-line preview of a prompt for lists: drops the $…$ / $$…$$ math and backtick code
-// delimiters so "$f(1)$의 값은?" reads as "f(1)의 값은?".
-export function plainPreview(value) {
-  return String(value ?? "").replace(/\${1,2}([^$]*?)\${1,2}/g, "$1").replace(/`{1,3}/g, "").replace(/\s+/g, " ").trim();
-}
+// One-line preview of a prompt for lists: drops math, code, underline and bold markers
+// so "$f(1)$의 __값__은?" reads as "f(1)의 값은?".
+export const plainPreview = plainExamText;
 
 const shortDateFormat = new Intl.DateTimeFormat("ko-KR", {
   timeZone: "Asia/Seoul", month: "long", day: "numeric", hour: "numeric", minute: "2-digit",
@@ -45,23 +44,31 @@ function MathText({value, displayMode}) {
   }
 }
 
+function markupNodes(tokens) {
+  return tokens.map((token, index) => {
+    switch (token.type) {
+      case "pre": return <pre key={index}><code>{token.value}</code></pre>;
+      case "box": return <div className="qb-exam-box" key={index}><span className="qb-exam-box-label">&lt;{token.label}&gt;</span><div>{markupNodes(token.children)}</div></div>;
+      case "math": return <MathText key={index} value={token.value} displayMode={token.display} />;
+      case "code": return <code key={index}>{token.value}</code>;
+      case "underline": return <u key={index}>{markupNodes(token.children)}</u>;
+      case "bold": return <strong key={index}>{markupNodes(token.children)}</strong>;
+      default: return <span key={index}>{token.value}</span>;
+    }
+  });
+}
+
 export function ExamText({children}) {
-  const sections = String(children ?? "").split(/(```[^\n]*\n[\s\S]*?```|\$\$[\s\S]+?\$\$|\$[^$\n]+?\$|`[^`\n]+`)/g);
-  return <div className="qb-exam-text">{sections.map((part, index) => {
-    if (part.startsWith("```") && part.endsWith("```") && part.includes("\n")) {
-      return <pre key={index}><code>{part.slice(part.indexOf("\n") + 1, -3)}</code></pre>;
-    }
-    if (part.startsWith("$$") && part.endsWith("$$") && part.length > 4) {
-      return <MathText key={index} value={part.slice(2, -2)} displayMode />;
-    }
-    if (part.startsWith("$") && part.endsWith("$") && part.length > 2) {
-      return <MathText key={index} value={part.slice(1, -1)} />;
-    }
-    if (part.length > 2 && part.startsWith("`") && part.endsWith("`") && !part.startsWith("``")) {
-      return <code key={index}>{part.slice(1, -1)}</code>;
-    }
-    return <span key={index}>{part}</span>;
-  })}</div>;
+  return <div className="qb-exam-text">{markupNodes(parseExamMarkup(children))}</div>;
+}
+
+// The choices under a question; inline choices are only numbers, since their text sits in the passage.
+export function ChoiceList({question}) {
+  if (!["single", "multiple"].includes(question.type)) return null;
+  if (question.inlineChoices) return <p className="qb-exam-inline-choices-preview">{question.choices.map((_, index) => <span key={index}>{NUMBERS[index] ?? index + 1}</span>)}</p>;
+  return <ol className="qb-exam-preview-choices">
+    {question.choices.map((choice, index) => <li key={index}><span>{NUMBERS[index] ?? index + 1}</span><ExamText>{choice}</ExamText></li>)}
+  </ol>;
 }
 
 // A submitted answer or answer key: code stays verbatim, everything else renders math and inline code.
@@ -98,6 +105,9 @@ export function QuestionBody({question, passage, annotationKey}) {
       <ExamText>{passage.content}</ExamText>
     </ReadingPassage>}
     <ExamText>{question.prompt}</ExamText>
+    {question.passage && <ReadingPassage key={question.id} title="지문" storageKey={annotationKey && `${annotationKey}:question:${question.id}`}>
+      <ExamText>{question.passage}</ExamText>
+    </ReadingPassage>}
     {question.imageUrl && <div className="qb-exam-figure"><img src={question.imageUrl} alt="문항 참고 자료" /></div>}
     {question.table?.length > 0 && <div className="qb-exam-table-wrap">
       <table aria-label="문항 참고 표"><tbody>{question.table.map((row, index) =>

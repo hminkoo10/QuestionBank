@@ -1,9 +1,10 @@
 "use client";
 
 import {cloneElement, useEffect, useEffectEvent, useId, useRef, useState} from "react";
-import {ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Copy, Eye, Plus, RotateCcw, Trash2, X} from "lucide-react";
+import {ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bold, Copy, Eye, Plus, RotateCcw, Trash2, Underline, X} from "lucide-react";
 import {useUnsavedWarning} from "./workspaceNavigation.js";
-import {ExamText, NUMBERS, QuestionBody, RELEASES, SUBJECTS, TYPES, method, plainPreview} from "./examPresentation";
+import {ChoiceList, NUMBERS, QuestionBody, RELEASES, SUBJECTS, TYPES, method, plainPreview} from "./examPresentation";
+import {countChoiceMarks} from "../lib/exam-markup.js";
 import {ExamDocuments, ExamMarkingMap, nextPdfNumber} from "./ExamDocumentEditor";
 import {newPdfQuestion} from "./pdfAnswerKey";
 
@@ -29,6 +30,59 @@ function Field({label, details, children, className = ""}) {
 
 function IconButton({label, icon: Icon, ...props}) {
   return <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label={label} title={label} {...props}><Icon size={15} aria-hidden="true" /></button>;
+}
+
+// A textarea with buttons for the exam text markup. Edits go through insertText so the browser's undo still works.
+function MarkupArea({value, onChange, marks = false, ...props}) {
+  const area = useRef(null);
+  function apply(edit) {
+    const textarea = area.current;
+    if (!textarea) return;
+    const {selectionStart: start, selectionEnd: end} = textarea;
+    const text = textarea.value;
+    const {insert, select} = edit(text.slice(start, end), text.slice(0, start));
+    textarea.focus();
+    textarea.setSelectionRange(start, end);
+    if (!document.execCommand?.("insertText", false, insert)) onChange(text.slice(0, start) + insert + text.slice(end));
+    requestAnimationFrame(() => textarea.setSelectionRange(start + select[0], start + select[1]));
+  }
+  // Spaces at the edges of a selection stay outside the markers, which need text right inside them.
+  const wrap = (marker, fallback) => apply(selected => {
+    const lead = selected.match(/^\s*/)[0];
+    const trail = selected.slice(lead.length).match(/\s*$/)[0];
+    const inner = selected.trim() || fallback;
+    const from = lead.length + marker.length;
+    const after = from + inner.length + marker.length;
+    // Wrapped text keeps the caret after it; the placeholder word is selected so typing replaces it.
+    return {insert: lead + marker + inner + marker + trail, select: selected.trim() ? [after, after] : [from, from + inner.length]};
+  });
+  const choice = () => apply((selected, before) => {
+    const mark = NUMBERS[Math.min(countChoiceMarks(before), NUMBERS.length - 1)];
+    if (!selected.trim()) return {insert: mark, select: [mark.length, mark.length]};
+    const lead = selected.match(/^\s*/)[0];
+    const insert = `${lead}${mark}__${selected.trim()}__${selected.slice(lead.length).match(/\s*$/)[0]}`;
+    return {insert, select: [insert.length, insert.length]};
+  });
+  const box = () => apply((selected, before) => {
+    const open = (before && !before.endsWith("\n") ? "\n" : "") + "```보기\n";
+    const inner = selected || "보기 내용";
+    return {insert: `${open}${inner}\n\`\`\``, select: [open.length, open.length + inner.length]};
+  });
+  const keep = event => event.preventDefault();
+  return <div className="qb-markup-area">
+    <div className="qb-markup-tools" role="toolbar" aria-label="서식">
+      <button type="button" onPointerDown={keep} onClick={() => wrap("__", "밑줄")} title="밑줄 (Ctrl+U) · __글자__"><Underline size={14} aria-hidden="true" /><span>밑줄</span></button>
+      <button type="button" onPointerDown={keep} onClick={() => wrap("**", "굵게")} title="굵게 (Ctrl+B) · **글자**"><Bold size={14} aria-hidden="true" /><span>굵게</span></button>
+      {marks && <button type="button" onPointerDown={keep} onClick={choice} title="선택한 부분 앞에 다음 번호를 붙이고 밑줄을 긋습니다">① 선지</button>}
+      <button type="button" onPointerDown={keep} onClick={box} title="<보기> 상자">&lt;보기&gt;</button>
+    </div>
+    <textarea ref={area} value={value} onChange={event => onChange(event.target.value)} onKeyDown={event => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+      const key = event.key.toLowerCase();
+      if (key === "u") { event.preventDefault(); wrap("__", "밑줄"); }
+      if (key === "b") { event.preventDefault(); wrap("**", "굵게"); }
+    }} {...props} />
+  </div>;
 }
 
 function reorder(items, index, direction) {
@@ -63,12 +117,44 @@ function Settings({settings, change, pdf}) {
   </div>;
 }
 
-function Options({question, update, remember}) {
+function Options({question, update, remember, found}) {
   const multiple = question.type === "multiple";
+  const inline = Boolean(question.inlineChoices);
   function toggle(index) {
     const current = [...question.correct];
     update({correct: multiple ? current.includes(index) ? current.filter(value => value !== index) : [...current, index] : [index]});
   }
+
+  function resize(count) {
+    update({choices: Array.from({length: count}, (_, index) => question.choices[index] ?? ""), correct: question.correct.filter(index => index < count)});
+  }
+
+  function setInline(on) {
+    if (!on) {
+      update({inlineChoices: false});
+      return;
+    }
+    if (question.choices.some(choice => choice.trim())) remember?.("선택지 내용을 비우고 번호만 남겼습니다.");
+    const count = found >= 2 ? found : Math.max(question.choices.length, 5);
+    update({inlineChoices: true, choices: Array(count).fill(""), correct: question.correct.filter(index => index < count)});
+  }
+
+  if (inline) return <fieldset className="qb-exam-option-editor">
+    <legend>선택지와 정답</legend>
+    <label className="qb-exam-check"><input type="checkbox" checked onChange={() => setInline(false)} /> 선지를 문제·지문 안에 넣기</label>
+    <p>문제나 지문에서 선지로 쓸 부분을 고르고 <strong>① 선지</strong> 버튼을 누르면 번호와 밑줄이 함께 들어갑니다. 학생은 번호만 고릅니다.</p>
+    <div className="qb-exam-inline-choice-editor" role="group" aria-label={multiple ? "정답 번호 (여러 개)" : "정답 번호"}>
+      {question.choices.map((_, index) => <button type="button" key={index} aria-pressed={question.correct.includes(index)} aria-label={`${index + 1}번을 정답으로 ${question.correct.includes(index) ? "지정됨" : "지정"}`} onClick={() => toggle(index)}>{NUMBERS[index]}</button>)}
+    </div>
+    <div className="qb-exam-inline-actions">
+      <label className="qb-exam-inline-count">선지 개수
+        <select value={question.choices.length} onChange={event => resize(Number(event.target.value))}>
+          {Array.from({length: 11}, (_, index) => index + 2).map(count => <option key={count} value={count}>{count}개</option>)}
+        </select>
+      </label>
+      {found >= 2 && found !== question.choices.length && <button type="button" className="qb-exam-button" onClick={() => resize(found)}>본문의 ①~{NUMBERS[found - 1]}에 맞추기</button>}
+    </div>
+  </fieldset>;
 
   function remove(index) {
     remember?.(`${index + 1}번 선택지를 삭제했습니다.`);
@@ -80,6 +166,7 @@ function Options({question, update, remember}) {
 
   return <fieldset className="qb-exam-option-editor">
     <legend>선택지와 정답</legend>
+    <label className="qb-exam-check"><input type="checkbox" checked={false} onChange={() => setInline(true)} /> 선지를 문제·지문 안에 넣기</label>
     <p>정답인 선택지의 번호를 표시하세요.</p>
     {question.choices.map((choice, index) => <div className="qb-exam-input-row" key={index}>
       <label className="qb-exam-choice-mark">
@@ -127,6 +214,7 @@ function TableEditor({rows, update}) {
 
 function QuestionEditor({question, passages, update, showError, remember}) {
   const [preview, setPreview] = useState(false);
+  const choiceType = ["single", "multiple"].includes(question.type);
   const [imageError, setImageError] = useState("");
   function changeType(type) {
     update({type, correct: [], choices: ["single", "multiple"].includes(type) && question.choices.length < 2 ? ["", "", "", "", ""] : question.choices});
@@ -149,9 +237,7 @@ function QuestionEditor({question, passages, update, showError, remember}) {
     <button type="button" className="qb-exam-button qb-exam-preview-toggle" onClick={() => setPreview(!preview)}><Eye size={16} /> {preview ? "편집으로 돌아가기" : "미리보기"}</button>
     {preview ? <div className="qb-exam-preview">
       <QuestionBody question={question} passage={passages.find(passage => passage.id === question.passageId)} />
-      {["single", "multiple"].includes(question.type) && <ol className="qb-exam-preview-choices">
-        {question.choices.map((choice, index) => <li key={index}><span>{NUMBERS[index] ?? index + 1}</span><ExamText>{choice}</ExamText></li>)}
-      </ol>}
+      <ChoiceList question={question} />
     </div> : <>
       <div className="qb-exam-form-grid">
         <Field label="문항 유형"><select value={question.type} onChange={e => changeType(e.target.value)}>
@@ -162,11 +248,14 @@ function QuestionEditor({question, passages, update, showError, remember}) {
           <option value="">연결된 지문 없음</option>
           {passages.map((passage, index) => <option key={passage.id} value={passage.id}>{passage.title || `지문 ${index + 1}`}</option>)}
         </select></Field>
-        <Field label="문제" details="인라인 수식은 $…$, 독립 수식은 $$…$$, 코드 블록은 백틱 3개로 감싸세요." className="qb-exam-wide">
-          <textarea rows="6" placeholder="문제를 입력하세요" value={question.prompt} onChange={e => update({prompt: e.target.value})} />
+        <Field label="문제" details="수식은 $…$·$$…$$, 밑줄은 __글자__, 굵게는 **글자**, 코드 블록은 백틱 3개로 감싸세요." className="qb-exam-wide">
+          <MarkupArea marks={choiceType} rows="4" placeholder="예) 다음 글의 밑줄 친 부분 중, 어법상 틀린 것은?" value={question.prompt} onChange={prompt => update({prompt})} />
+        </Field>
+        <Field label="문항 지문" details="이 문항에만 쓰는 지문입니다. 여러 문항이 함께 보는 지문은 '공통 지문'에서 만드세요." className="qb-exam-wide">
+          <MarkupArea marks={choiceType} rows={question.passage ? 8 : 3} placeholder="지문이 필요하면 입력하세요" value={question.passage ?? ""} onChange={passage => update({passage})} />
         </Field>
       </div>
-      {["single", "multiple"].includes(question.type) && <Options question={question} update={update} remember={remember} />}
+      {choiceType && <Options question={question} update={update} remember={remember} found={countChoiceMarks(question.prompt, question.passage ?? "", passages.find(passage => passage.id === question.passageId)?.content ?? "")} />}
       {question.type === "short" && <Field label="허용 정답" details="정답으로 인정할 표현을 한 줄에 하나씩 입력하세요.">
         <textarea rows="3" value={question.correct.join("\n")} onChange={e => update({correct: e.target.value.split("\n")})} />
       </Field>}
@@ -184,7 +273,7 @@ function QuestionEditor({question, passages, update, showError, remember}) {
         </div>
       </details>
       <Field label={question.type === "essay" ? "모범 답안 또는 채점 기준" : "정답 해설"}>
-        <textarea rows="3" placeholder="정답 근거 또는 풀이를 입력하세요" value={question.explanation} onChange={e => update({explanation: e.target.value})} />
+        <MarkupArea rows="3" placeholder="정답 근거 또는 풀이를 입력하세요" value={question.explanation} onChange={explanation => update({explanation})} />
       </Field>
     </>}
   </div>;
@@ -196,7 +285,7 @@ function PassageEditor({passages, update, remove}) {
     {passages.map((passage, index) => <div className="qb-exam-edit-passage" key={passage.id}>
       <div className="qb-exam-subhead"><h4>지문 {index + 1}</h4><IconButton label={`지문 ${index + 1} 삭제`} icon={Trash2} onClick={() => remove(passage.id)} /></div>
       <Field label="지문 제목"><input value={passage.title} onChange={e => update(passages.map(item => item.id === passage.id ? {...item, title: e.target.value} : item))} /></Field>
-      <Field label="지문 내용"><textarea rows="7" value={passage.content} onChange={e => update(passages.map(item => item.id === passage.id ? {...item, content: e.target.value} : item))} /></Field>
+      <Field label="지문 내용"><MarkupArea marks rows="7" value={passage.content} onChange={content => update(passages.map(item => item.id === passage.id ? {...item, content} : item))} /></Field>
     </div>)}
     <button type="button" className="qb-exam-button" disabled={passages.length >= 100} onClick={() => update([...passages, {id: crypto.randomUUID(), title: "", content: ""}])}><Plus size={15} /> 지문 추가</button>
   </div>;
