@@ -1,0 +1,49 @@
+.qb-exam-pdf-view { display: grid; min-width: 0; gap: 10px; }
+.qb-exam-pdf-toolbar, .qb-exam-pdf-controls { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.qb-exam-pdf-toolbar h3 { display: inline-flex; align-items: center; gap: 7px; }
+.qb-exam-pdf-toolbar h3 svg { color: var(--accent); }
+.qb-exam-pdf-page { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.qb-exam-pdf-page input { width: 47px; height: 35px; padding: 3px; border: 1px solid var(--line); border-radius: 6px; text-align: center; }
+.qb-exam-pdf-viewport { min-width: 0; height: clamp(320px, 72vh, 980px); overflow: auto; border: 1px solid var(--line); border-radius: 7px; background: var(--canvas); overscroll-behavior: contain; scrollbar-gutter: stable; }
+.qb-exam-pdf-canvas { display: flex; justify-content: center; min-width: min-content; padding: 8px; }
+.qb-exam-pdf-canvas[hidden] { display: none; }
+.qb-exam-pdf-canvas canvas { display: block; flex: 0 0 auto; background: white; box-shadow: 0 2px 8px #1e232c16; }
+.qb-exam-pdf-message { max-width: 380px; padding: 18px; }
+.qb-exam-pdf-responses { display: grid; min-width: 0; gap: 12px; }
+.qb-exam-attempt-layout.qb-exam-pdf-layout { grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); }
+.qb-exam-pdf-layout .qb-exam-attempt-choices label { min-height: 38px; }
+@media (max-width: 1160px) {
+  .qb-exam-attempt-layout.qb-exam-pdf-layout { grid-template-columns: minmax(0, 1fr); }
+}
+.qb-exam-omr-list button strong { overflow-wrap: anywhere; }
+.qb-exam-pdf-sheet { flex: 0 0 auto; isolation: isolate; position: relative; }
+.qb-exam-pdf-sheet[data-pan="true"] { cursor: grab; }
+.qb-exam-pdf-sheet[data-pan="true"]:active { cursor: grabbing; }
+.qb-exam-pdf-note-toolbar {
+  align-items: center;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  justify-content: space-between;
+  padding-top: 8px;
+}
+.qb-exam-pdf-note-toolbar small { font-size: 11px; }
+.qb-exam .qb-exam-note-tool[aria-pressed="true"],
+.qb-exam .qb-exam-pdf-page-fit[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 27%, var(--paper));
+  color: var(--accent);
+}
+.qb-exam-pdf-notes {
+  display: block;
+  height: 100%;
+  inset: 0;
+  mix-blend-mode: multiply;
+  position: absolute;
+  width: 100%;
+}
+.qb-exam-pdf-notes[data-tool="pan"] { pointer-events: none; }
+.qb-exam-pdf-notes:not([data-tool="pan"]) { cursor: crosshair; touch-action: none; }
+.qb-exam-pdf-notes [data-note-type="pen"] { stroke: #23396e; }
+.qb-exam-pdf-notes [data-note-type="highlight"] { stroke: #ffd336; stroke-opacity: .5; }

@@ -2,16 +2,22 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import dynamic from 'next/dynamic';
 import {
   ArrowLeft, ArrowRight, BookOpen, Check, ChevronRight, CircleHelp, ClipboardList,
   Compass, Keyboard, Layers3, LockKeyhole, LogOut, Plus, Search, Settings,
   ShieldCheck, SquareStack, Users, Workflow, X,
 } from 'lucide-react';
-import ExamWorkspace from './ExamWorkspace.jsx';
-import MaterialsWorkspace, { McpWorkspace } from './MaterialsWorkspace.jsx';
-import { AccountPanel, ClassPeople, ClassSettings } from './PeopleWorkspace.jsx';
 import MotionSkeleton from './MotionSkeleton.jsx';
 import { mayLeaveWorkspace } from './workspaceNavigation.js';
+
+const loadingWorkspace = () => <MotionSkeleton label="화면을 불러오는 중입니다." rows={2} />;
+const ExamWorkspace = dynamic(() => import('./ExamWorkspace.jsx'), { loading: loadingWorkspace });
+const MaterialsWorkspace = dynamic(() => import('./MaterialsWorkspace.jsx'), { loading: loadingWorkspace });
+const McpWorkspace = dynamic(() => import('./MaterialsWorkspace.jsx').then(module => module.McpWorkspace), { loading: loadingWorkspace });
+const AccountPanel = dynamic(() => import('./PeopleWorkspace.jsx').then(module => module.AccountPanel), { loading: loadingWorkspace });
+const ClassPeople = dynamic(() => import('./PeopleWorkspace.jsx').then(module => module.ClassPeople), { loading: loadingWorkspace });
+const ClassSettings = dynamic(() => import('./PeopleWorkspace.jsx').then(module => module.ClassSettings), { loading: loadingWorkspace });
 
 const roleNames = { admin: '관리자', teacher: '선생님', student: '학생', owner: '클래스 소유자' };
 const initialSignup = { username: '', password: '', name: '', role: 'student' };
@@ -411,8 +417,8 @@ function ClassPage({ classroom, user, notify, updateClass, goBack }) {
   );
 }
 
-export default function Workspace() {
-  const [user, setUser] = useState(undefined);
+export default function Workspace({ initialUser }) {
+  const [user, setUser] = useState(initialUser);
   const [page, setPage] = useState('classes');
   const [classroom, setClassroom] = useState(null);
   const [toast, setToast] = useState(null);
@@ -431,13 +437,14 @@ export default function Workspace() {
   useEffect(() => {
     const { hash, search: query } = window.location;
     setInvite(new URLSearchParams(hash.slice(1)).get('invite') || new URLSearchParams(query).get('invite') || '');
+    if (initialUser !== undefined) return;
     api('/api/auth/me').then(({ user: current }) => {
       setUser(current);
     }).catch(error => {
       setUser(null);
       notify(error.message, 'error');
     });
-  }, [notify]);
+  }, [initialUser, notify]);
 
   useEffect(() => {
     if (!user || user.mustChangePassword) return;

@@ -4,8 +4,9 @@ import {useCallback, useEffect, useState} from "react";
 import {ArrowLeft, ArrowRight, CalendarDays, ClipboardList, Clock3, Copy, Download, FileText, Plus, RefreshCw, Search, Trash2} from "lucide-react";
 import ExamAttempt, {AttemptReview} from "./ExamAttempt";
 import ExamEditor from "./ExamEditor";
+import ExamPdfViewer from "./ExamPdfViewer.jsx";
 import MotionSkeleton from "./MotionSkeleton.jsx";
-import {ExamText, PdfLinks, QuestionBody, RELEASES, SUBJECTS, TYPES, answerText, dateText, method} from "./examPresentation";
+import {ExamText, PdfLinks, QuestionBody, RELEASES, SUBJECTS, TYPES, answerText, dateText, examPdfUrl, method, questionNumber} from "./examPresentation";
 import "./exams.css";
 
 const classBase = classroom => `/api/classes/${classroom.id}/exams`;
@@ -28,7 +29,7 @@ function ExamCard({exam, onClick}) {
   return <button type="button" className="qb-exam-card" onClick={onClick}>
     <div className="qb-exam-card-icon"><FileText size={20} strokeWidth="1.75" /></div>
     <div><div className="qb-exam-card-title"><h3>{exam.title}</h3><span className={`qb-exam-tag qb-exam-state-${state}`}>{label}</span></div>
-      <p>{exam.subject}{Number.isFinite(count) ? ` · ${count}문항` : ""}{exam.settings.durationMinutes ? ` · ${exam.settings.durationMinutes}분` : ""}</p>
+      <p>{exam.subjectLabel || exam.subject}{Number.isFinite(count) ? ` · ${count}문항` : ""}{exam.settings.durationMinutes ? ` · ${exam.settings.durationMinutes}분` : ""}</p>
     </div>
     <span className="qb-exam-card-date">{exam.settings.closesAt ? `마감 ${dateText(exam.settings.closesAt)}` : ""}</span><ArrowRight className="qb-exam-card-arrow" size={18} aria-hidden="true" />
   </button>;
@@ -63,7 +64,7 @@ function ManualGrade({exam, attempt, api, endpoint, onSaved, onBack}) {
   const [grades, setGrades] = useState(attempt.grades ?? {});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const manual = exam.questions.filter(question => question.type === "essay" || question.type === "code");
+  const manual = exam.questions.filter(question => question.type === "essay" || question.type === "code" || (exam.format === "pdf" && !question.correct?.length));
   function edit(id, field, value) {
     setGrades(current => ({...current, [id]: {...current[id], [field]: value}}));
   }
@@ -87,11 +88,11 @@ function ManualGrade({exam, attempt, api, endpoint, onSaved, onBack}) {
     {error && <p className="qb-exam-error" role="alert">{error}</p>}
     {!manual.length && <p className="qb-exam-muted">모든 문항이 자동 채점되었습니다.</p>}
     {exam.questions.map((question, index) => <section className="qb-exam-panel qb-exam-stack" key={question.id}>
-      <div className="qb-exam-subhead"><h4>문항 {index + 1}</h4><span className="qb-exam-tag">{TYPES[question.type]} · {question.points}점</span></div>
+      <div className="qb-exam-subhead"><h4>문항 {questionNumber(question, index)}</h4><span className="qb-exam-tag">{TYPES[question.type]} · {question.points}점</span></div>
       <QuestionBody question={question} passage={exam.passages.find(item => item.id === question.passageId)} />
       <div className="qb-exam-grade-answer"><strong>학생 답안</strong><div className={question.type === "code" ? "qb-exam-code-input" : ""}>{answerText(question, attempt.answers?.[question.id])}</div></div>
       {manual.includes(question) ? <div className="qb-exam-form-grid">
-        <label className="qb-exam-field"><span>획득 점수 · 최대 {question.points}점</span><input type="number" min="0" max={question.points} step="0.1" value={grades[question.id]?.score ?? ""} onChange={event => edit(question.id, "score", event.target.value)} /></label>
+        <label className="qb-exam-field"><span>획득 점수 · 최대 {question.points}점</span><input type="number" min="0" max={question.points} step="0.01" value={grades[question.id]?.score ?? ""} onChange={event => edit(question.id, "score", event.target.value)} /></label>
         <label className="qb-exam-field"><span>피드백</span><textarea rows="3" value={grades[question.id]?.feedback ?? ""} onChange={event => edit(question.id, "feedback", event.target.value)} /></label>
       </div> : <p>자동 채점 <strong>{grades[question.id]?.score ?? "—"} / {question.points}점</strong></p>}
     </section>)}
@@ -163,6 +164,7 @@ function Results({exam, api, endpoint, notify}) {
 function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOpen, onRemoved, onBegin, onView}) {
   const {exam, attempts} = detail;
   const [active, setActive] = useState("info");
+  const [preview, setPreview] = useState(false);
   const [pending, setPending] = useState("");
   const [error, setError] = useState("");
   const [state, stateLabel] = examState(exam);
@@ -202,7 +204,7 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
 
   return <div className="qb-exam-workspace">
     <header className="qb-exam-page-heading">
-      <div><button type="button" className="qb-exam-back" onClick={onBack}><ArrowLeft size={16} /> 시험 목록</button><div className="qb-exam-card-title"><h2>{exam.title}</h2><span className={`qb-exam-tag qb-exam-state-${state}`}>{stateLabel}</span></div><p>{exam.subject} · {classroom.name}</p></div>
+      <div><button type="button" className="qb-exam-back" onClick={onBack}><ArrowLeft size={16} /> 시험 목록</button><div className="qb-exam-card-title"><h2>{exam.title}</h2><span className={`qb-exam-tag qb-exam-state-${state}`}>{stateLabel}</span></div><p>{exam.subjectLabel || exam.subject} · {classroom.name}</p></div>
       <div className="qb-exam-inline-actions">
         {canManage && <button type="button" className="qb-exam-button qb-exam-primary" onClick={onEdit}>시험 편집</button>}
         {!canManage && Boolean(running) && <button type="button" className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} onClick={() => perform("resume", "", () => onView(running.id))}>이어서 응시 <ArrowRight size={16} /></button>}
@@ -217,8 +219,14 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
     {active === "results" && <Results exam={exam} api={api} endpoint={endpoint} notify={notify} />}
     {active === "info" && <>
       <section className="qb-exam-panel qb-exam-stack">
-        <div className="qb-exam-subhead"><h3>시험 정보</h3>{(canManage || (state === "open" && running)) && <PdfLinks endpoint={endpoint} teacher={canManage} attemptId={canManage ? undefined : running.id} />}</div>
+        <div className="qb-exam-subhead"><h3>시험 정보</h3>{(canManage || (state === "open" && running)) && <PdfLinks endpoint={endpoint} exam={exam} teacher={canManage} attemptId={canManage ? undefined : running.id} />}</div>
         {exam.description && <ExamText>{exam.description}</ExamText>}
+        {canManage && exam.format === "pdf" && exam.documents?.question && <>
+          <button type="button" className="qb-exam-button" aria-expanded={preview} onClick={() => setPreview(value => !value)}>
+            <FileText size={16} /> {preview ? "원본 미리보기 닫기" : "원본 미리보기"}
+          </button>
+          {preview && <ExamPdfViewer url={examPdfUrl(endpoint, "question")} />}
+        </>}
         <dl className="qb-exam-stats">
           {Number.isFinite(numberQuestions) && <Stat label="문항">{numberQuestions}개</Stat>}
           <Stat label="제한 시간"><Clock3 size={14} /> {exam.settings.durationMinutes ? `${exam.settings.durationMinutes}분` : "없음"}</Stat>
@@ -312,7 +320,7 @@ function ClassExams({classroom, api, notify}) {
         view.name === "edit" ? <ExamEditor key={view.exam?.id ?? "new"} base={base} exam={view.exam} api={api} onBack={view.exam?.id ? () => open(view.exam.id) : back} onSaved={saved} /> :
           view.name === "detail" ? <Details key={view.detail.exam.id} detail={view.detail} classroom={classroom} api={api} endpoint={`${base}/${view.detail.exam.id}`} notify={notify} onBack={back} onEdit={() => setView({name: "edit", exam: view.detail.exam})} onOpen={open} onRemoved={back} onBegin={() => loadAttempt(view.detail.exam.id)} onView={id => loadAttempt(view.detail.exam.id, id)} /> :
             view.attempt.status === "active" ? <ExamAttempt key={view.attempt.id} exam={view.exam} attempt={view.attempt} api={api} endpoint={`${base}/${view.exam.id}`} onBack={() => open(view.exam.id)} /> :
-              <AttemptReview key={view.attempt.id} exam={view.exam} attempt={view.attempt} onBack={() => open(view.exam.id)} />}
+              <AttemptReview key={view.attempt.id} exam={view.exam} attempt={view.attempt} endpoint={`${base}/${view.exam.id}`} onBack={() => open(view.exam.id)} />}
   </section>;
 }
 

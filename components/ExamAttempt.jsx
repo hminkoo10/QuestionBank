@@ -3,11 +3,12 @@
 import {useCallback, useEffect, useRef, useState} from "react";
 import {ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, Clock3, Flag, RotateCcw} from "lucide-react";
 import {useUnsavedWarning} from "./workspaceNavigation.js";
-import {ExamText, NUMBERS, PdfLinks, QuestionBody, TYPES, answerText, method} from "./examPresentation";
+import ExamPdfViewer from "./ExamPdfViewer.jsx";
+import {ExamText, NUMBERS, PdfLinks, QuestionBody, TYPES, answerText, examPdfUrl, method, questionNumber} from "./examPresentation";
 
 const hasAnswer = answer => Array.isArray(answer) ? answer.length > 0 : Boolean(answer?.trim());
 
-function ChoiceInput({question, answer, setAnswer}) {
+function ChoiceInput({question, answer, setAnswer, pdf}) {
   const multiple = question.type === "multiple";
   return <fieldset className="qb-exam-attempt-choices">
     <legend>{multiple ? "해당하는 선택지를 모두 고르세요." : "답안 하나를 고르세요."}</legend>
@@ -19,16 +20,16 @@ function ChoiceInput({question, answer, setAnswer}) {
         name={multiple ? undefined : `answer-${question.id}`}
         onChange={() => setAnswer(multiple ? answer?.includes(index) ? answer.filter(value => value !== index) : [...(answer ?? []), index].sort((a, b) => a - b) : [index])}
       />
-      <span>{NUMBERS[index] ?? index + 1}</span><ExamText>{choice}</ExamText>
+      <span>{NUMBERS[index] ?? index + 1}</span>{(!pdf || ![NUMBERS[index], String(index + 1), `${index + 1}번`].includes(choice)) && <ExamText>{choice}</ExamText>}
     </label>)}
   </fieldset>;
 }
 
-function AnswerInput({question, answer, setAnswer}) {
-  if (["single", "multiple"].includes(question.type)) return <ChoiceInput question={question} answer={answer} setAnswer={setAnswer} />;
+function AnswerInput({question, answer, setAnswer, pdf}) {
+  if (["single", "multiple"].includes(question.type)) return <ChoiceInput question={question} answer={answer} setAnswer={setAnswer} pdf={pdf} />;
   if (question.type === "short") return <label className="qb-exam-field">답안<input autoComplete="off" placeholder="답을 입력하세요" value={answer ?? ""} onChange={e => setAnswer(e.target.value)} /></label>;
-  if (question.type === "code") return <label className="qb-exam-field">JavaScript 답안
-    <textarea className="qb-exam-code-input" spellCheck="false" rows="12" placeholder="function solve(input) {\n  \n}" value={answer ?? ""} onChange={e => setAnswer(e.target.value)} />
+  if (question.type === "code") return <label className="qb-exam-field">{pdf ? "코드 답안" : "JavaScript 답안"}
+    <textarea className="qb-exam-code-input" spellCheck="false" rows="12" placeholder={pdf ? "원본 문항의 언어로 코드를 입력하세요." : "function solve(input) {\n  \n}"} value={answer ?? ""} onChange={e => setAnswer(e.target.value)} />
   </label>;
   return <label className="qb-exam-field">서술형 답안<textarea rows="9" placeholder="답과 풀이를 작성하세요" value={answer ?? ""} onChange={e => setAnswer(e.target.value)} /></label>;
 }
@@ -47,15 +48,16 @@ function ScanSheet({questions, answers, flags, current, navigate}) {
     <p><kbd>←</kbd> <kbd>→</kbd> 문항 이동 · <kbd>1</kbd>–<kbd>9</kbd> 보기 선택 · <kbd>F</kbd> 표시</p>
     <div className="qb-exam-omr-list">
       {questions.map((question, index) => <button type="button" key={question.id} className={index === current ? "qb-exam-omr-current" : ""} aria-current={index === current ? "step" : undefined} onClick={() => navigate(index)}>
-        <strong>{String(index + 1).padStart(2, "0")}{flags.includes(question.id) && <Flag size={13} className="qb-exam-flag" aria-label="다시 볼 문항" />}</strong>
+        <strong>{questionNumber(question, index)}{flags.includes(question.id) && <Flag size={13} className="qb-exam-flag" aria-label="다시 볼 문항" />}</strong>
         {["single", "multiple"].includes(question.type) ? <span className="qb-exam-bubbles">{question.choices.map((_, choice) => <span className={answers[question.id]?.includes(choice) ? "qb-exam-bubble-on" : ""} key={choice}>{choice + 1}</span>)}</span> : <span className="qb-exam-written-indicator">{hasAnswer(answers[question.id]) ? <><Check size={14} /> 작성함</> : "미작성"}</span>}
       </button>)}
     </div>
   </section>;
 }
 
-export function AttemptReview({exam, attempt, onBack}) {
+export function AttemptReview({exam, attempt, endpoint, onBack}) {
   const [mistakes, setMistakes] = useState(false);
+  const [showOriginal, setShowOriginal] = useState(false);
   const grades = attempt.grades ?? {};
   const visible = attempt.resultsVisible;
   const isMissed = question => Number.isFinite(grades[question.id]?.score) && grades[question.id].score < question.points;
@@ -64,8 +66,17 @@ export function AttemptReview({exam, attempt, onBack}) {
   return <div className="qb-exam-workspace">
     <header className="qb-exam-page-heading">
       <div><button type="button" className="qb-exam-back" onClick={onBack}><ArrowLeft size={16} /> 시험 상세</button><h2>{exam.title}</h2><p>{visible ? "응시 결과" : "답안이 제출되었습니다"}</p></div>
-      {visible && scored && <div className="qb-exam-score"><strong>{attempt.score}</strong><span>/ {attempt.maxScore}점</span></div>}
+      <div className="qb-exam-stack">
+        {visible && scored && <div className="qb-exam-score"><strong>{attempt.score}</strong><span>/ {attempt.maxScore}점</span></div>}
+        {visible && exam.format === "pdf" && endpoint && <PdfLinks exam={exam} results endpoint={endpoint} attemptId={attempt.id} />}
+      </div>
     </header>
+    {visible && exam.format === "pdf" && endpoint && exam.documents?.question && <>
+      <button type="button" className="qb-exam-button" aria-expanded={showOriginal} onClick={() => setShowOriginal(value => !value)}>
+        {showOriginal ? "문제지와 필기 닫기" : "문제지와 필기 보기"}
+      </button>
+      {showOriginal && <ExamPdfViewer url={examPdfUrl(endpoint, "question", attempt.id)} annotationKey={attempt.id} />}
+    </>}
     {!visible ? <section className="qb-exam-panel qb-exam-empty"><h3>결과 공개 대기 중</h3><p>선생님이 설정한 공개 시점에 정답과 해설을 볼 수 있습니다.</p></section> : <>
       <div className="qb-exam-tabs" aria-label="결과 보기">
         <button type="button" aria-pressed={!mistakes} onClick={() => setMistakes(false)}>전체 문항</button>
@@ -77,7 +88,7 @@ export function AttemptReview({exam, attempt, onBack}) {
           const grade = grades[question.id];
           const completed = Number.isFinite(grade?.score);
           return <article className="qb-exam-panel qb-exam-review" key={question.id}>
-            <div className="qb-exam-subhead"><h3>문항 {index + 1}</h3><span className={isMissed(question) ? "qb-exam-tag qb-exam-tag-danger" : "qb-exam-tag"}>{completed ? `${grade.score} / ${question.points}점` : "채점 대기"}</span></div>
+            <div className="qb-exam-subhead"><h3>문항 {questionNumber(question, index)}</h3><span className={isMissed(question) ? "qb-exam-tag qb-exam-tag-danger" : "qb-exam-tag"}>{completed ? `${grade.score} / ${question.points}점` : "채점 대기"}</span></div>
             <QuestionBody question={question} passage={exam.passages.find(passage => passage.id === question.passageId)} />
             <dl>
               <div><dt>내 답안</dt><dd>{answerText(question, attempt.answers?.[question.id])}</dd></div>
@@ -229,7 +240,7 @@ export default function ExamAttempt({exam, attempt, api, endpoint, onBack}) {
   }
 
   function keyboard(event) {
-    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat || confirm || submitting) return;
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat || confirm || submitting || event.target.closest?.(".qb-exam-pdf-view")) return;
     if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "s") {
       event.preventDefault();
       persist();
@@ -257,36 +268,23 @@ export default function ExamAttempt({exam, attempt, api, endpoint, onBack}) {
     if (savedRevision.current === revision.current || window.confirm("저장되지 않은 답안이 있습니다. 시험 화면을 나갈까요?")) onBack();
   }
 
-  if (review) return <AttemptReview exam={review.exam} attempt={review.attempt} onBack={onBack} />;
+  if (review) return <AttemptReview exam={review.exam} attempt={review.attempt} endpoint={endpoint} onBack={onBack} />;
   if (!question) return <div className="qb-exam-panel"><p>시험에 문항이 없습니다.</p><button type="button" className="qb-exam-button" onClick={onBack}>시험 상세로 돌아가기</button></div>;
 
-  return <div className="qb-exam-workspace" onKeyDown={keyboard}>
-    <header className="qb-exam-page-heading">
-      <div><button type="button" className="qb-exam-back" onClick={back} disabled={submitting}><ArrowLeft size={16} /> 시험 상세</button><h2>{exam.title}</h2><p>{exam.subject} · {exam.questions.length}문항</p></div>
-      <div className="qb-exam-attempt-header-actions">
-        <span className={`qb-exam-timer${seconds !== null && seconds <= 60 ? " qb-exam-timer-low" : ""}`}><Clock3 size={17} /> {seconds === null ? attempt.expiresAt ? "남은 시간 확인 중" : "제한 없음" : elapsedText(seconds)}</span>
-        <PdfLinks endpoint={endpoint} attemptId={attempt.id} />
-        <button type="button" className="qb-exam-button qb-exam-primary" disabled={submitting} onClick={() => setConfirm(true)}>답안 제출</button>
-      </div>
-    </header>
-    {error && <p role="alert" className="qb-exam-error">{error}</p>}
-    {confirm && <section className="qb-exam-confirm qb-exam-panel" role="alertdialog" aria-labelledby="exam-submit-title" aria-describedby="exam-submit-description">
-      <div><h3 id="exam-submit-title">답안을 제출할까요?</h3><p id="exam-submit-description">{unanswered ? `미응답 문항이 ${unanswered}개 있습니다.` : "모든 문항에 답했습니다."} 제출 후에는 답안을 변경할 수 없습니다.</p></div>
-      <div className="qb-exam-inline-actions"><button type="button" className="qb-exam-button" disabled={submitting} onClick={() => setConfirm(false)}>계속 풀기</button><button type="button" className="qb-exam-button qb-exam-primary" disabled={submitting} onClick={submit}>{submitting ? "제출 중…" : "제출하기"}</button></div>
-    </section>}
-    <div className="qb-exam-attempt-layout">
+  const pdf = exam.format === "pdf";
+  const responses = <>
       <section className="qb-exam-panel qb-exam-attempt-paper">
         <div className="qb-exam-subhead">
-          <h3 tabIndex="-1" ref={heading}>문항 {current + 1}</h3>
+          <h3 tabIndex="-1" ref={heading}>문항 {questionNumber(question, current)}</h3>
           <div className="qb-exam-inline-actions">
             <span className="qb-exam-tag">{TYPES[question.type]} · {question.points}점</span>
             <button type="button" className="qb-exam-button qb-exam-flag-button" aria-pressed={flags.includes(question.id)}
               aria-keyshortcuts="F" onClick={toggleFlag}><Flag size={15} /> 다시 볼 문항</button>
           </div>
         </div>
-        <QuestionBody question={question} passage={exam.passages.find(passage => passage.id === question.passageId)} />
+        <QuestionBody question={question} passage={exam.passages.find(passage => passage.id === question.passageId)} annotationKey={attempt.id} />
         <fieldset className="qb-exam-answer-field" disabled={submitting}>
-          <AnswerInput question={question} answer={answers[question.id]} setAnswer={setAnswer} />
+          <AnswerInput question={question} answer={answers[question.id]} setAnswer={setAnswer} pdf={pdf} />
           {hasAnswer(answers[question.id]) && <button type="button" className="qb-exam-back" onClick={() => setAnswer(["single", "multiple"].includes(question.type) ? [] : "")}><RotateCcw size={14} /> 답안 지우기</button>}
         </fieldset>
         <div className="qb-exam-attempt-nav">
@@ -300,6 +298,27 @@ export default function ExamAttempt({exam, attempt, api, endpoint, onBack}) {
         <ScanSheet questions={exam.questions} answers={answers} flags={flags} current={current} navigate={navigate} />
         <div className="qb-exam-save-line"><span role="status">{status}</span>{status === "저장 실패" && <button type="button" className="qb-exam-back" onClick={persist}>다시 저장</button>}</div>
       </aside>
+  </>;
+
+  return <div className="qb-exam-workspace" onKeyDown={keyboard}>
+    <header className="qb-exam-page-heading">
+      <div><button type="button" className="qb-exam-back" onClick={back} disabled={submitting}><ArrowLeft size={16} /> 시험 상세</button><h2>{exam.title}</h2><p>{exam.subjectLabel || exam.subject} · {exam.questions.length}문항</p></div>
+      <div className="qb-exam-attempt-header-actions">
+        <span className={`qb-exam-timer${seconds !== null && seconds <= 60 ? " qb-exam-timer-low" : ""}`}><Clock3 size={17} /> {seconds === null ? attempt.expiresAt ? "남은 시간 확인 중" : "제한 없음" : elapsedText(seconds)}</span>
+        {!pdf && <PdfLinks endpoint={endpoint} attemptId={attempt.id} />}
+        <button type="button" className="qb-exam-button qb-exam-primary" disabled={submitting} onClick={() => setConfirm(true)}>답안 제출</button>
+      </div>
+    </header>
+    {error && <p role="alert" className="qb-exam-error">{error}</p>}
+    {confirm && <section className="qb-exam-confirm qb-exam-panel" role="alertdialog" aria-labelledby="exam-submit-title" aria-describedby="exam-submit-description">
+      <div><h3 id="exam-submit-title">답안을 제출할까요?</h3><p id="exam-submit-description">{unanswered ? `미응답 문항이 ${unanswered}개 있습니다.` : "모든 문항에 답했습니다."} 제출 후에는 답안을 변경할 수 없습니다.</p></div>
+      <div className="qb-exam-inline-actions"><button type="button" className="qb-exam-button" disabled={submitting} onClick={() => setConfirm(false)}>계속 풀기</button><button type="button" className="qb-exam-button qb-exam-primary" disabled={submitting} onClick={submit}>{submitting ? "제출 중…" : "제출하기"}</button></div>
+    </section>}
+    <div className={`qb-exam-attempt-layout${pdf ? " qb-exam-pdf-layout" : ""}`}>
+      {pdf ? <>
+        <ExamPdfViewer url={examPdfUrl(endpoint, "question", attempt.id)} requestedPage={question.page} jumpKey={question.id} annotationKey={attempt.id} />
+        <div className="qb-exam-pdf-responses">{responses}</div>
+      </> : responses}
     </div>
   </div>;
 }

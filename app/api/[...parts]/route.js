@@ -15,7 +15,8 @@ async function handle(request, context) {
       const { rows: [status] } = await query(
         `SELECT to_regclass('public.users') IS NOT NULL
           AND to_regclass('public.exam_attempts') IS NOT NULL
-          AND to_regclass('public.class_materials') IS NOT NULL AS configured`
+          AND to_regclass('public.class_materials') IS NOT NULL
+          AND to_regclass('public.exam_documents') IS NOT NULL AS configured`
       );
       return Response.json({ ok: status.configured, release: process.env.QB_RELEASE ?? 'development' }, {
         status: status.configured ? 200 : 503,

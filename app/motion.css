@@ -31,6 +31,19 @@ html[data-class-motion] .qb-tab-panel:not([hidden]) {
   animation: none;
   view-transition-name: qb-class-content;
 }
+/* Give the marker its own transition snapshot so the tab rail's
+   screenshot cannot freeze its transform at the previous tab. */
+html[data-class-motion] .qb-tab-indicator {
+  transition: none;
+  view-transition-name: qb-class-marker;
+}
+html[data-class-motion]::view-transition-group(qb-class-marker) {
+  animation-duration: .36s;
+  animation-timing-function: var(--qb-ease-spring);
+}
+html[data-class-motion]::view-transition-old(qb-class-marker),
+html[data-class-motion]::view-transition-new(qb-class-marker) { animation: none; }
+html[data-class-motion]::view-transition-old(qb-class-marker) { opacity: 0; }
 html[data-class-motion]::view-transition { pointer-events: none; }
 html[data-class-motion]::view-transition-old(root),
 html[data-class-motion]::view-transition-new(root) { animation: none; }
@@ -80,6 +93,7 @@ html[data-class-motion]::view-transition-new(qb-class-content) {
 @media (prefers-reduced-motion: reduce) {
   .qb-app .qb-tab-panel,
   .qb-toast,
+  html[data-class-motion]::view-transition-group(qb-class-marker),
   html[data-class-motion]::view-transition-group(qb-class-content),
   html[data-class-motion]::view-transition-old(qb-class-content),
   html[data-class-motion]::view-transition-new(qb-class-content) { animation: none !important; }

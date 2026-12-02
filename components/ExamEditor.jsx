@@ -1,12 +1,15 @@
 "use client";
 
 import {cloneElement, useEffect, useEffectEvent, useId, useRef, useState} from "react";
-import {ArrowDown, ArrowLeft, ArrowUp, Copy, Eye, Plus, Trash2} from "lucide-react";
+import {ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Copy, Eye, Plus, Trash2} from "lucide-react";
 import {useUnsavedWarning} from "./workspaceNavigation.js";
 import {ExamText, NUMBERS, QuestionBody, RELEASES, SUBJECTS, TYPES, method} from "./examPresentation";
+import {ExamDocuments, ExamMarkingMap, nextPdfNumber} from "./ExamDocumentEditor";
+import {newPdfQuestion} from "./pdfAnswerKey";
 
 const emptySettings = {durationMinutes: 50, opensAt: null, closesAt: null, maxAttempts: 1, shuffleQuestions: false, shuffleChoices: false, release: "manual"};
-const defaultExam = {title: "", subject: "국어", description: "", settings: emptySettings, passages: [], questions: []};
+const defaultExam = {title: "", subject: "국어", subjectLabel: "", format: "authored", description: "", settings: emptySettings, passages: [], questions: []};
+const maxPdfBytes = 16 * 1024 * 1024;
 const newQuestion = () => ({
   id: crypto.randomUUID(), type: "single", prompt: "", choices: ["", "", "", "", ""],
   correct: [], points: 1, explanation: "", passageId: null, imageUrl: "", table: [], language: "javascript", testCases: [],
@@ -34,7 +37,7 @@ function reorder(items, index, direction) {
   return updated;
 }
 
-function Settings({settings, change}) {
+function Settings({settings, change, pdf}) {
   return <div className="qb-exam-form-grid">
     <Field label="제한 시간 (분)" details="0은 시간 제한 없음">
       <input type="number" min="0" max="720" value={settings.durationMinutes} onChange={e => change("durationMinutes", Number(e.target.value))} />
@@ -53,8 +56,10 @@ function Settings({settings, change}) {
         {Object.entries(RELEASES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select>
     </Field>
-    <label className="qb-exam-check"><input type="checkbox" checked={settings.shuffleQuestions} onChange={e => change("shuffleQuestions", e.target.checked)} /> 문항 순서 섞기</label>
-    <label className="qb-exam-check"><input type="checkbox" checked={settings.shuffleChoices} onChange={e => change("shuffleChoices", e.target.checked)} /> 선택지 순서 섞기</label>
+    {pdf ? <p className="qb-exam-muted qb-exam-wide">PDF 시험은 원본의 문항과 선택지 순서를 유지합니다.</p> : <>
+      <label className="qb-exam-check"><input type="checkbox" checked={settings.shuffleQuestions} onChange={e => change("shuffleQuestions", e.target.checked)} /> 문항 순서 섞기</label>
+      <label className="qb-exam-check"><input type="checkbox" checked={settings.shuffleChoices} onChange={e => change("shuffleChoices", e.target.checked)} /> 선택지 순서 섞기</label>
+    </>}
   </div>;
 }
 
@@ -151,7 +156,7 @@ function QuestionEditor({question, passages, update, showError}) {
         <Field label="문항 유형"><select value={question.type} onChange={e => changeType(e.target.value)}>
           {Object.entries(TYPES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></Field>
-        <Field label="배점"><input type="number" min="1" max="100" value={question.points} onChange={e => update({points: Number(e.target.value)})} /></Field>
+        <Field label="배점"><input type="number" min="0.01" max="100" step="0.01" value={question.points} onChange={e => update({points: Number(e.target.value)})} /></Field>
         <Field label="공통 지문" className="qb-exam-wide"><select value={question.passageId || ""} onChange={e => update({passageId: e.target.value || null})}>
           <option value="">연결된 지문 없음</option>
           {passages.map((passage, index) => <option key={passage.id} value={passage.id}>{passage.title || `지문 ${index + 1}`}</option>)}
@@ -197,17 +202,21 @@ function PassageEditor({passages, update, remove}) {
 }
 
 export default function ExamEditor({exam, base, api, onBack, onSaved}) {
-  const [draft, setDraft] = useState(exam ? {...exam, settings: {...emptySettings, ...exam.settings}} : defaultExam);
+  const [draft, setDraft] = useState(exam ? {...defaultExam, ...exam, settings: {...emptySettings, ...exam.settings}} : defaultExam);
   const [tab, setTab] = useState(exam ? "questions" : "details");
   const [selected, setSelected] = useState(exam?.questions[0]?.id ?? "");
   const [dirty, setDirty] = useState(false);
   const [pending, setPending] = useState("");
   const [error, setError] = useState("");
+  const [status, setStatus] = useState("");
+  const pdf = draft.format === "pdf";
   const questionIndex = draft.questions.findIndex(question => question.id === selected);
   const question = draft.questions[questionIndex];
 
   const questionPanel = useRef(null);
   const titleInput = useRef(null);
+  const operationLock = useRef(false);
+  const alternateDrafts = useRef({});
   useUnsavedWarning("저장하지 않은 시험 변경사항이 있습니다. 나갈까요?", dirty || Boolean(pending));
 
   function focusQuestion() {
@@ -245,6 +254,13 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
   }
 
   function newItem() {
+    if (operationLock.current || draft.questions.length >= 100) return;
+    if (pdf) {
+      change({questions: [...draft.questions, newPdfQuestion(nextPdfNumber(draft.questions))]});
+      setTab("questions");
+      requestAnimationFrame(() => questionPanel.current?.querySelector("tbody tr:last-child input")?.focus());
+      return;
+    }
     const item = newQuestion();
     change({questions: [...draft.questions, item]});
     setSelected(item.id);
@@ -265,38 +281,123 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
     focusQuestion();
   }
 
-  async function save(publish) {
-    if (pending) return;
+  function chooseFormat(format) {
+    if (draft.id || draft.format === format) return;
+    alternateDrafts.current[draft.format] = {
+      questions: draft.questions, passages: draft.passages,
+      shuffleQuestions: draft.settings.shuffleQuestions, shuffleChoices: draft.settings.shuffleChoices,
+    };
+    const alternate = alternateDrafts.current[format];
+    change({
+      format, questions: alternate?.questions ?? [], passages: alternate?.passages ?? [],
+      settings: {...draft.settings, shuffleQuestions: Boolean(alternate?.shuffleQuestions), shuffleChoices: Boolean(alternate?.shuffleChoices)},
+    });
+  }
+
+  function requireTitle(candidate) {
+    if (candidate.title.trim()) return true;
+    setTab("details");
+    setError("시험 이름을 입력하세요.");
+    requestAnimationFrame(() => titleInput.current?.focus());
+    return false;
+  }
+
+  async function runOperation(label, action) {
+    if (operationLock.current) return;
+    operationLock.current = true;
     setError("");
-    if (!draft.title.trim()) {
-      setTab("details");
-      setError("시험 이름을 입력하세요.");
-      requestAnimationFrame(() => titleInput.current?.focus());
-      return;
-    }
-    setPending(publish ? "게시 중…" : "저장 중…");
+    setStatus("");
+    setPending(label);
     try {
-      const body = {...draft, questions: draft.questions.map(item => ({...item, correct: item.type === "short" ? item.correct.map(value => value.trim()).filter(Boolean) : item.correct}))};
-      const result = draft.id ? await api(`${base}/${draft.id}`, method("PUT", body)) : await api(base, method("POST", body));
-      setDraft(result.exam);
-      setDirty(false);
-      if (publish) {
-        const published = await api(`${base}/${result.exam.id}/publish`, method("POST"));
-        onSaved(published.exam, exam?.publishedAt ? "시험 변경사항을 게시했습니다." : "시험을 게시했습니다.");
-      } else {
-        onSaved(result.exam, "초안을 저장했습니다.");
-      }
+      await action();
     } catch (failure) {
       setError(failure.message || "시험을 저장하지 못했습니다.");
     } finally {
+      operationLock.current = false;
       setPending("");
     }
+  }
+
+  async function persist(candidate) {
+    const {documents: ignoredDocuments, ...body} = candidate;
+    body.questions = candidate.questions.map(item => ({
+      ...item, correct: item.type === "short" ? item.correct.map(value => value.trim()).filter(Boolean) : item.correct,
+    }));
+    const {exam: saved} = candidate.id ? await api(`${base}/${candidate.id}`, method("PUT", body)) : await api(base, method("POST", body));
+    return saved;
+  }
+
+  async function save(publish) {
+    if (operationLock.current || !requireTitle(draft)) return;
+    if (pdf) {
+      const numbers = draft.questions.map((item, index) => item.number?.trim() || String(index + 1));
+      if (new Set(numbers).size !== numbers.length) {
+        setTab("questions");
+        setError("채점표의 문항 번호가 겹칩니다. PDF의 문항 번호를 확인하세요.");
+        return;
+      }
+      if (publish && !draft.documents?.question) {
+        setTab("documents");
+        setError("게시하기 전에 시험지 PDF를 올려 주세요.");
+        return;
+      }
+    }
+    runOperation(publish ? "게시 중…" : "저장 중…", async () => {
+      const saved = await persist(draft);
+      setDraft(saved);
+      setDirty(false);
+      if (publish) {
+        const published = await api(`${base}/${saved.id}/publish`, method("POST"));
+        onSaved(published.exam, exam?.publishedAt ? "시험 변경사항을 게시했습니다." : "시험을 게시했습니다.");
+      } else {
+        onSaved(saved, "초안을 저장했습니다.");
+      }
+    });
+  }
+
+  function uploadDocument(kind, file) {
+    if (operationLock.current) return;
+    if (!/\.pdf$/i.test(file.name) || !file.size || file.size > maxPdfBytes) {
+      setError("16 MB 이하의 PDF 파일을 선택하세요.");
+      return;
+    }
+    const candidate = !draft.title.trim() && kind === "question"
+      ? {...draft, title: file.name.replace(/\.pdf$/i, "").trim().slice(0, 160)}
+      : draft;
+    if (!requireTitle(candidate)) return;
+    runOperation("PDF 업로드 중…", async () => {
+      let id = draft.id;
+      if (!id) {
+        const saved = await persist(candidate);
+        id = saved.id;
+        setDraft(saved);
+        setDirty(false);
+      }
+      const response = await fetch(`${base}/${id}/documents/${kind}`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {"Content-Type": "application/pdf", "X-QB-File-Name": encodeURIComponent(file.name)},
+        body: file,
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data?.exam) throw new Error(data?.error || "PDF를 올리지 못했습니다.");
+      setDraft(current => ({...current, documents: data.exam.documents}));
+      setStatus("PDF를 저장했습니다.");
+    });
+  }
+
+  function deleteDocument(kind) {
+    runOperation("PDF 삭제 중…", async () => {
+      const {exam: saved} = await api(`${base}/${draft.id}/documents/${kind}`, method("DELETE"));
+      setDraft(current => ({...current, documents: saved.documents}));
+      setStatus("PDF 첨부를 제거했습니다.");
+    });
   }
 
   return <div className="qb-exam-workspace">
     <header className="qb-exam-page-heading">
       <div>
-        <button type="button" className="qb-exam-back" onClick={() => (!dirty || window.confirm("저장하지 않은 변경사항이 있습니다. 나갈까요?")) && onBack()}><ArrowLeft size={16} /> 시험 목록</button>
+        <button type="button" className="qb-exam-back" disabled={Boolean(pending)} onClick={() => (!dirty || window.confirm("저장하지 않은 변경사항이 있습니다. 나갈까요?")) && onBack()}><ArrowLeft size={16} /> 시험 목록</button>
         <h2>{draft.title || "새 시험 만들기"}</h2>
         <p>{exam?.publishedAt ? "기존에 시작한 응시에는 게시 당시의 문항과 채점 기준이 유지됩니다." : "시험 설정을 정하고 클래스 학생에게 게시하세요."}</p>
       </div>
@@ -306,49 +407,70 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
       </div>
     </header>
     {error && <p role="alert" className="qb-exam-error">{error}</p>}
-    <div className="qb-exam-tabs" aria-label="시험 편집 항목">
-      {[["details", "시험 설정"], ["questions", `문항 ${draft.questions.length}`], ["passages", `공통 지문 ${draft.passages.length}`]].map(([id, label]) =>
-        <button type="button" aria-pressed={tab === id} key={id} onClick={() => setTab(id)}>{label}</button>
-      )}
-    </div>
-    {tab === "details" && <section className="qb-exam-panel qb-exam-stack">
-      <div className="qb-exam-form-grid">
-        <Field label="시험 이름"><input ref={titleInput} autoComplete="off" value={draft.title} onChange={e => change({title: e.target.value})} placeholder="예: 12월 수학 모의고사" /></Field>
-        <Field label="과목"><select value={draft.subject} onChange={e => change({subject: e.target.value})}>
-          {SUBJECTS.map(subject => <option key={subject}>{subject}</option>)}
-        </select></Field>
-        <Field label="시험 안내" className="qb-exam-wide"><textarea rows="3" value={draft.description} onChange={e => change({description: e.target.value})} placeholder="학생이 응시 전에 읽을 안내를 작성하세요" /></Field>
+    {status && <p role="status" className="qb-pdf-editor-status">{status}</p>}
+    <fieldset className="qb-exam-editor-body" disabled={Boolean(pending)}>
+      <div className="qb-exam-tabs" aria-label="시험 편집 항목">
+        {(pdf ? [["details", "시험 설정"], ["documents", "PDF 첨부"], ["questions", `채점표 ${draft.questions.length}`]]
+          : [["details", "시험 설정"], ["questions", `문항 ${draft.questions.length}`], ["passages", `공통 지문 ${draft.passages.length}`]]).map(([id, label]) =>
+          <button type="button" aria-pressed={tab === id} key={id} onClick={() => setTab(id)}>{label}</button>
+        )}
       </div>
-      <hr />
-      <Settings settings={draft.settings} change={(key, value) => change({settings: {...draft.settings, [key]: value}})} />
-    </section>}
-    {tab === "passages" && <section className="qb-exam-panel">
-      <PassageEditor passages={draft.passages} update={passages => change({passages})} remove={id => change({
-        passages: draft.passages.filter(item => item.id !== id),
-        questions: draft.questions.map(item => item.passageId === id ? {...item, passageId: null} : item),
-      })} />
-    </section>}
-    {tab === "questions" && <div className="qb-exam-two-column">
-      <aside className="qb-exam-panel qb-exam-question-list">
-        <button type="button" className="qb-exam-button qb-exam-primary" disabled={draft.questions.length >= 100} onClick={newItem} aria-keyshortcuts="Alt+n" title="Alt + N"><Plus size={16} /> 문항 추가</button>
-        {draft.questions.map((item, index) => <button type="button" key={item.id} aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}>
-          <span>{String(index + 1).padStart(2, "0")}</span><span>{item.prompt.trim().split("\n")[0] || TYPES[item.type]}<small>{TYPES[item.type]} · {item.points}점</small></span>
-        </button>)}
-      </aside>
-      <section className="qb-exam-panel" ref={questionPanel}>
-        {question ? <>
-          <div className="qb-exam-subhead">
-            <h3>문항 {questionIndex + 1}</h3>
-            <div className="qb-exam-inline-actions">
-              <IconButton label="문항 위로 이동" icon={ArrowUp} disabled={questionIndex === 0} onClick={() => change({questions: reorder(draft.questions, questionIndex, -1)})} />
-              <IconButton label="문항 아래로 이동" icon={ArrowDown} disabled={questionIndex === draft.questions.length - 1} onClick={() => change({questions: reorder(draft.questions, questionIndex, 1)})} />
-              <IconButton label="문항 복제" icon={Copy} disabled={draft.questions.length >= 100} onClick={duplicateItem} />
-              <IconButton label="문항 삭제" icon={Trash2} onClick={deleteItem} />
+      {tab === "details" && <section className="qb-exam-panel qb-exam-stack">
+        <fieldset className="qb-pdf-format-switch">
+          <legend>시험 제작 방식</legend>
+          {draft.id ? <p>{pdf ? "PDF 시험지" : "직접 출제"}</p> : <div>
+            <label><input type="radio" name="exam-format" checked={!pdf} onChange={() => chooseFormat("authored")} /> 직접 출제</label>
+            <label><input type="radio" name="exam-format" checked={pdf} onChange={() => chooseFormat("pdf")} /> PDF 시험지</label>
+          </div>}
+          {pdf && <div className="qb-exam-subhead">
+            <p className="qb-exam-muted">PDF를 올리고 문항 번호에 맞춰 온라인 답안표를 구성합니다.</p>
+            <button type="button" className="qb-exam-button" onClick={() => setTab("documents")}>PDF 첨부 <ArrowRight size={16} /></button>
+          </div>}
+        </fieldset>
+        <hr />
+        <div className="qb-exam-form-grid">
+          <Field label="시험 이름" className="qb-exam-wide"><input ref={titleInput} autoComplete="off" value={draft.title} onChange={e => change({title: e.target.value})} placeholder="예: 12월 수학 모의고사" /></Field>
+          <Field label="과목"><select value={draft.subject} onChange={e => change({subject: e.target.value})}>
+            {SUBJECTS.map(subject => <option key={subject}>{subject}</option>)}
+          </select></Field>
+          <Field label="상세 과목 이름" details="선택 입력"><input maxLength="80" value={draft.subjectLabel ?? ""} onChange={e => change({subjectLabel: e.target.value})} placeholder="예: 미적분" /></Field>
+          <Field label="시험 안내" className="qb-exam-wide"><textarea rows="3" value={draft.description} onChange={e => change({description: e.target.value})} placeholder="학생이 응시 전에 읽을 안내를 작성하세요" /></Field>
+        </div>
+        <hr />
+        <Settings pdf={pdf} settings={draft.settings} change={(key, value) => change({settings: {...draft.settings, [key]: value}})} />
+      </section>}
+      {pdf && tab === "documents" && <ExamDocuments draft={draft} endpoint={`${base}/${draft.id}`} pending={pending} onUpload={uploadDocument} onDelete={deleteDocument} onMarking={() => setTab("questions")} />}
+      {pdf && <div ref={questionPanel} hidden={tab !== "questions"}>
+        <ExamMarkingMap questions={draft.questions} onChange={questions => change({questions})} onAdd={newItem} CodeCases={CodeCases} />
+      </div>}
+      {!pdf && tab === "passages" && <section className="qb-exam-panel">
+        <PassageEditor passages={draft.passages} update={passages => change({passages})} remove={id => change({
+          passages: draft.passages.filter(item => item.id !== id),
+          questions: draft.questions.map(item => item.passageId === id ? {...item, passageId: null} : item),
+        })} />
+      </section>}
+      {!pdf && tab === "questions" && <div className="qb-exam-two-column">
+        <aside className="qb-exam-panel qb-exam-question-list">
+          <button type="button" className="qb-exam-button qb-exam-primary" disabled={draft.questions.length >= 100} onClick={newItem} aria-keyshortcuts="Alt+n" title="Alt + N"><Plus size={16} /> 문항 추가</button>
+          {draft.questions.map((item, index) => <button type="button" key={item.id} aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}>
+            <span>{String(index + 1).padStart(2, "0")}</span><span>{item.prompt.trim().split("\n")[0] || TYPES[item.type]}<small>{TYPES[item.type]} · {item.points}점</small></span>
+          </button>)}
+        </aside>
+        <section className="qb-exam-panel" ref={questionPanel}>
+          {question ? <>
+            <div className="qb-exam-subhead">
+              <h3>문항 {questionIndex + 1}</h3>
+              <div className="qb-exam-inline-actions">
+                <IconButton label="문항 위로 이동" icon={ArrowUp} disabled={questionIndex === 0} onClick={() => change({questions: reorder(draft.questions, questionIndex, -1)})} />
+                <IconButton label="문항 아래로 이동" icon={ArrowDown} disabled={questionIndex === draft.questions.length - 1} onClick={() => change({questions: reorder(draft.questions, questionIndex, 1)})} />
+                <IconButton label="문항 복제" icon={Copy} disabled={draft.questions.length >= 100} onClick={duplicateItem} />
+                <IconButton label="문항 삭제" icon={Trash2} onClick={deleteItem} />
+              </div>
             </div>
-          </div>
-          <QuestionEditor key={selected} question={question} passages={draft.passages} update={updateQuestion} showError={setError} />
-        </> : <div className="qb-exam-empty"><h3>아직 문항이 없습니다</h3><p>문항을 추가해 시험지를 구성하세요.</p><button type="button" className="qb-exam-button" onClick={newItem}><Plus size={16} /> 첫 문항 추가</button></div>}
-      </section>
-    </div>}
+            <QuestionEditor key={selected} question={question} passages={draft.passages} update={updateQuestion} showError={setError} />
+          </> : <div className="qb-exam-empty"><h3>아직 문항이 없습니다</h3><p>문항을 추가해 시험지를 구성하세요.</p><button type="button" className="qb-exam-button" onClick={newItem}><Plus size={16} /> 첫 문항 추가</button></div>}
+        </section>
+      </div>}
+    </fieldset>
   </div>;
 }

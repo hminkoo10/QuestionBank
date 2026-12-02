@@ -2,6 +2,7 @@
 
 import {useState} from "react";
 import katex from "katex";
+import ReadingPassage from "./ReadingPassage.jsx";
 
 export const SUBJECTS = ["국어", "영어", "수학", "사회", "과학", "프로그래밍"];
 export const TYPES = {
@@ -46,12 +47,11 @@ export function ExamText({children}) {
   })}</div>;
 }
 
-export function QuestionBody({question, passage}) {
+export function QuestionBody({question, passage, annotationKey}) {
   return <>
-    {passage && <aside className="qb-exam-passage">
-      <h4>{passage.title || "공통 지문"}</h4>
+    {passage && <ReadingPassage key={passage.id} title={passage.title || "공통 지문"} storageKey={annotationKey && `${annotationKey}:${passage.id}`}>
       <ExamText>{passage.content}</ExamText>
-    </aside>}
+    </ReadingPassage>}
     <ExamText>{question.prompt}</ExamText>
     {question.imageUrl && <div className="qb-exam-figure"><img src={question.imageUrl} alt="문항 참고 자료" /></div>}
     {question.table?.length > 0 && <div className="qb-exam-table-wrap">
@@ -64,22 +64,36 @@ export function QuestionBody({question, passage}) {
 
 export function answerText(question, answer) {
   if (Array.isArray(answer)) {
-    return answer.map(index => `${NUMBERS[index] ?? index + 1} ${question.choices?.[index] ?? ""}`).join(" · ") || "미응답";
+    return answer.map(index => {
+      const label = NUMBERS[index] ?? index + 1;
+      const choice = question.choices?.[index];
+      return choice && ![label, String(index + 1), `${index + 1}번`].includes(choice) ? `${label} ${choice}` : label;
+    }).join(" · ") || "미응답";
   }
   return answer?.trim() || "미응답";
 }
 
-export function PdfLinks({endpoint, teacher, attemptId}) {
+export function examPdfUrl(endpoint, type, attemptId) {
+  const query = new URLSearchParams({type});
+  if (attemptId) query.set("attemptId", attemptId);
+  return `${endpoint}/pdf?${query}`;
+}
+
+export function questionNumber(question, index) {
+  return question.number || String(index + 1);
+}
+
+export function PdfLinks({endpoint, teacher, attemptId, exam, results}) {
   const [pending, setPending] = useState("");
   const [error, setError] = useState("");
-  const suffix = attemptId ? `&attemptId=${encodeURIComponent(attemptId)}` : "";
-  const types = teacher ? [["question", "시험지 PDF"], ["answer", "정답지 PDF"], ["explanation", "해설지 PDF"]] : [["question", "시험지 PDF"]];
+  const allTypes = [["question", "시험지 PDF"], ["answer", "정답지 PDF"], ["explanation", "해설지 PDF"]];
+  const types = (teacher || results ? allTypes : allTypes.slice(0, 1)).filter(([type]) => exam?.format !== "pdf" || exam.documents?.[type]);
 
   async function download(type) {
     setPending(type);
     setError("");
     try {
-      const response = await fetch(`${endpoint}/pdf?type=${type}${suffix}`);
+      const response = await fetch(examPdfUrl(endpoint, type, attemptId), { signal: AbortSignal.timeout(40_000) });
       if (!response.ok) throw new Error((await response.json().catch(() => null))?.error || "PDF를 내려받지 못했습니다.");
       if (!response.headers.get("content-type")?.startsWith("application/pdf")) throw new Error("PDF 파일을 받지 못했습니다.");
       const disposition = response.headers.get("content-disposition") || "";
@@ -93,14 +107,16 @@ export function PdfLinks({endpoint, teacher, attemptId}) {
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (failure) {
-      setError(failure.message || "PDF를 내려받지 못했습니다.");
+      setError(failure.name === "TimeoutError" ? "PDF 생성 시간이 초과됐습니다. 다시 시도해 주세요." : failure.message || "PDF를 내려받지 못했습니다.");
     } finally {
       setPending("");
     }
   }
 
   return <div className="qb-exam-pdf-links">
-    {types.map(([type, label]) => <button type="button" className="qb-exam-button" key={type} disabled={Boolean(pending)} onClick={() => download(type)}>{pending === type ? "준비 중…" : label}<span aria-hidden="true">↓</span></button>)}
+    {types.map(([type, label]) => exam?.format === "pdf"
+      ? <a className="qb-exam-button" key={type} href={examPdfUrl(endpoint, type, attemptId)} download>{label}<span aria-hidden="true">↓</span></a>
+      : <button type="button" className="qb-exam-button" key={type} disabled={Boolean(pending)} onClick={() => download(type)}>{pending === type ? "PDF 만드는 중…" : label}<span aria-hidden="true">↓</span></button>)}
     {error && <span className="qb-exam-text-danger" role="alert">{error}</span>}
   </div>;
 }

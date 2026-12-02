@@ -6,6 +6,7 @@ import pg from "pg";
 import { canSeeResults, gradeObjective, normalizeExam, presentContent, sanitizeAnswers, buildLayout } from "../lib/exam-domain.js";
 import { gradeCode } from "../lib/exam-code.js";
 import { examHtml, examPdf } from "../lib/exam-pdf.js";
+import { examPdfLimit, hasPdfSignature, parsePdfRange, readExamUpload } from "../lib/exam-documents.js";
 
 const examInput = {
   title: "수능형 모의고사",
@@ -64,6 +65,51 @@ test("PDF markup escapes user content, emits Korean layouts and math, and hides 
   assert.match(examHtml(adversarial, "explanation"), /정답은 4입니다/);
 });
 
+function uploadedPdf(label) {
+  const pdf = ["%PDF-1.4\n", "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n", "2 0 obj\n<< /Type /Pages /Count 0 /Kids [] >>\nendobj\n"];
+  const offset = pdf.join("").length;
+  return Buffer.from(pdf.join("") + `xref\n0 3\n0000000000 65535 f \n0000000009 00000 n \n${String(pdf[0].length + pdf[1].length).padStart(10,"0")} 00000 n \ntrailer\n<< /Size 3 /Root 1 0 R >>\n% ${label}\nstartxref\n${offset}\n%%EOF\n`);
+}
+
+test("uploaded exam PDFs enforce MIME, size, filename and PDF structure", async () => {
+  const pdf = uploadedPdf("test");
+  assert.equal(hasPdfSignature(pdf), true);
+  assert.equal(hasPdfSignature(Buffer.from("%PDF-1.4\nnot a complete PDF\n%%EOF\n")), false);
+  assert.equal(hasPdfSignature(Buffer.concat([pdf, Buffer.from("<html>") ])), false);
+  const upload = (body, headers) => readExamUpload(new Request("https://example.test/upload", {method: "POST", body, headers}));
+  assert.deepEqual(await upload(pdf, {"Content-Type":"application/pdf","X-QB-File-Name":encodeURIComponent("시험지.pdf")}), {name:"시험지.pdf",size:pdf.length,bytes:pdf});
+  await assert.rejects(() => upload(pdf, {"Content-Type":"image/png"}), {status:415});
+  await assert.rejects(() => upload(pdf, {"Content-Type":"application/pdf","Content-Length":String(examPdfLimit + 1)}), {status:413});
+  await assert.rejects(() => upload(pdf, {"Content-Type":"application/pdf","X-QB-File-Name":"..%2Fexam.pdf"}), {status:400});
+
+  const chunk = new Uint8Array(1024 * 1024);
+  let sent = 0;
+  const oversize = new ReadableStream({ pull(controller) {
+    if (sent++ < 17) controller.enqueue(chunk);
+    else controller.close();
+  } });
+  await assert.rejects(() => readExamUpload(new Request("https://example.test/upload", {
+    method:"POST", body:oversize, headers:{"Content-Type":"application/pdf"}, duplex:"half",
+  })), {status:413});
+});
+
+test("single PDF byte ranges accept closed, open and suffix forms without overflowing", () => {
+  const size = 100;
+  assert.deepEqual(parsePdfRange("bytes=49-50", size), {start:49,end:50,size});
+  assert.deepEqual(parsePdfRange("Bytes=49-", size), {start:49,end:99,size});
+  assert.deepEqual(parsePdfRange("bytes=-20", size), {start:80,end:99,size});
+  assert.deepEqual(parsePdfRange("bytes=0-" + "9".repeat(350), size), {start:0,end:99,size});
+  assert.deepEqual(parsePdfRange("bytes=-" + "9".repeat(350), size), {start:0,end:99,size});
+  assert.equal(parsePdfRange("bytes=100-", size), false);
+  assert.equal(parsePdfRange("bytes=50-49", size), false);
+  assert.equal(parsePdfRange("bytes=-0", size), false);
+  assert.equal(parsePdfRange("bytes=garbage", size), false);
+  assert.equal(parsePdfRange("bytes=-", size), false);
+  assert.equal(parsePdfRange("bytes=0-1, 20-30", size), null);
+  assert.equal(parsePdfRange("items=0-99", size), null);
+  assert.equal(parsePdfRange(null, size), null);
+});
+
 test("production PDF rendering creates all three downloadable papers", {
   skip: !process.env.QB_CHROMIUM_PATH,
   timeout: 45000,
@@ -75,6 +121,28 @@ test("production PDF rendering creates all three downloadable papers", {
   }
 });
 
+test("generated PDFs reuse completed and in-flight renders and retry a failed render", {
+  skip: !process.env.QB_CHROMIUM_PATH,
+  timeout: 30000,
+}, async () => {
+  const uncached = {...exam, title: "동시 요청 시험지"};
+  const [first, second] = await Promise.all([examPdf(uncached, "question"), examPdf(structuredClone(uncached), "question")]);
+  assert.strictEqual(first, second);
+  assert.strictEqual(await examPdf(uncached, "question"), first);
+
+  const changed = {...uncached, description: "서로 다른 시험지 문구"};
+  const chromiumPath = process.env.QB_CHROMIUM_PATH;
+  try {
+    process.env.QB_CHROMIUM_PATH = "/missing/qbank-test-chromium";
+    await assert.rejects(() => examPdf(changed, "question"), /executable/i);
+  } finally {
+    process.env.QB_CHROMIUM_PATH = chromiumPath;
+  }
+  const retried = await examPdf(changed, "question");
+  assert.notStrictEqual(retried, first);
+  assert.equal(retried.subarray(0, 5).toString("ascii"), "%PDF-");
+});
+
 test("isolated code grader scores JavaScript test cases and terminates loops", async () => {
   const graded = await gradeCode(exam, {code:"const factor = 2; function solve(input) { return factor * Number(input); }"});
   assert.equal(graded.code.score, 2);
@@ -84,7 +152,7 @@ test("isolated code grader scores JavaScript test cases and terminates loops", a
   assert.equal((await gradeCode(noHost, {code:"function solve() { return typeof process; }"})).code.score, 2);
 });
 
-test("exam routes enforce timing, class scope, versioning, grading, manual release, and exports", {skip: !process.env.TEST_DATABASE_URL}, async () => {
+test("exam routes enforce timing, class scope, versioning, grading, manual release, and exports", {skip: !process.env.TEST_DATABASE_URL}, async (t) => {
   const database = process.env.TEST_DATABASE_URL;
   const schema = "exam_test_" + randomUUID().replaceAll("-", "");
   const setup = new pg.Pool({connectionString: database});
@@ -114,7 +182,7 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
   const fails = (fn, status) => assert.rejects(fn, {status});
 
   try {
-    for (const name of ["001-accounts", "002-exams", "004-credential-epoch"]) {
+    for (const name of ["001-accounts", "002-exams", "004-credential-epoch", "008-exam-documents"]) {
       await query(await readFile(new URL("../db/" + name + ".sql", import.meta.url), "utf8"));
     }
     await query("INSERT INTO classes(id,name,visibility) VALUES ($1,'모의고사 클래스','private')", [classId]);
@@ -173,6 +241,111 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
     const late = await call(student, retryPath, "PUT", {answers:{word:"bar baz"}});
     assert.equal(late.attempt.status, "graded");
     assert.deepEqual(late.attempt.answers, {});
+
+    await t.test("PDF attachments are private, immutable per attempt, and released separately from the problem paper", async () => {
+      const upload = (viewer, route, bytes, fileName) => {
+        const path = base + route;
+        const request = new Request("https://test.example/api/" + path, {
+          method:"POST", body:bytes, headers:{cookie:viewer.cookie, "content-type":"application/pdf", "x-qb-file-name":encodeURIComponent(fileName)},
+        });
+        return routes({request}, path.split("/"));
+      };
+      const download = (viewer, route, headers = {}) => {
+        const path = base + route;
+        return routes({request:new Request("https://test.example/api/" + path, {headers:{cookie:viewer.cookie, ...headers}})}, path.split("?")[0].split("/"));
+      };
+      const pdfInput = {
+        format:"pdf", title:"컴퓨터구조 모의고사", subject:"프로그래밍", subjectLabel:"컴퓨터구조",
+        settings:{release:"manual",maxAttempts:2,shuffleChoices:true,shuffleQuestions:true},
+        questions:[{id:"selected",type:"single",number:"1",page:2,correct:[2],points:2},{id:"manual",type:"short",number:"서술형 1",page:3,points:3}],
+        documents:{question:{id:randomUUID(),name:"untrusted.pdf",size:1234}},
+      };
+      const pdfDraft = (await call(teacher, "", "POST", pdfInput)).exam;
+      const pdfPath = "/" + pdfDraft.id;
+      assert.equal(pdfDraft.format, "pdf");
+      assert.equal(pdfDraft.subjectLabel, "컴퓨터구조");
+      assert.equal(pdfDraft.settings.shuffleChoices, false);
+      assert.deepEqual(pdfDraft.documents, {});
+      await fails(() => call(teacher, pdfPath + "/publish", "POST"), 400);
+      await fails(() => call(teacher, pdfPath, "PUT", {...pdfInput, format:"authored"}), 409);
+
+      const question = uploadedPdf("original problem");
+      const answer = uploadedPdf("original answer");
+      const explanation = uploadedPdf("original explanation");
+      await fails(() => upload(student, pdfPath + "/documents/answer", answer, "정답.pdf"), 403);
+      const uploadResult = await upload(teacher, pdfPath + "/documents/question", question, "원본 문제.pdf");
+      assert.equal(uploadResult.status, 201);
+      const {document:originalQuestion} = await uploadResult.json();
+      await upload(teacher, pdfPath + "/documents/answer", answer, "정답.pdf");
+      await upload(teacher, pdfPath + "/documents/explanation", explanation, "해설.pdf");
+      assert.equal((await call(teacher, pdfPath, "PUT", {...pdfInput, title:"수정된 제목"})).exam.documents.question.id, originalQuestion.id);
+      const postedPdf = (await call(teacher, pdfPath + "/publish", "POST")).exam;
+      assert.equal(postedPdf.documents.question.id, originalQuestion.id);
+      assert.equal((await call(student, pdfPath)).exam.documents, undefined);
+      await fails(() => download(student, pdfPath + "/pdf"), 409);
+      const started = await call(student, pdfPath + "/attempts", "POST");
+      const pdfAttempt = pdfPath + "/attempts/" + started.attempt.id;
+      const attemptQuery = "&attemptId=" + started.attempt.id;
+      assert.deepEqual(Object.keys(started.exam.documents), ["question"]);
+      assert.equal(started.exam.questions[1].number, "서술형 1");
+      assert.equal(started.exam.questions[0].page, 2);
+      assert.deepEqual(started.exam.questions[0].choices, ["①","②","③","④","⑤"]);
+      await fails(() => download(classmate, pdfPath + "/pdf?type=question" + attemptQuery), 404);
+      await fails(() => download(student, pdfPath + "/pdf?type=answer" + attemptQuery), 404);
+      const original = await download(student, pdfPath + "/pdf?type=question" + attemptQuery);
+      assert.match(original.headers.get("content-disposition"), /attachment/);
+      assert.deepEqual(Buffer.from(await original.arrayBuffer()), question);
+      assert.equal(original.headers.get("accept-ranges"), "bytes");
+      assert.equal(original.headers.get("content-length"), String(question.length));
+      const pdfRoute = pdfPath + "/pdf?type=question" + attemptQuery;
+      const partial = await download(student, pdfRoute, {Range:"bytes=4-14"});
+      assert.equal(partial.status, 206);
+      assert.equal(partial.headers.get("content-range"), `bytes 4-14/${question.length}`);
+      assert.equal(partial.headers.get("content-length"), "11");
+      assert.equal(partial.headers.get("accept-ranges"), "bytes");
+      assert.equal(partial.headers.get("cache-control"), "no-store");
+      assert.deepEqual(Buffer.from(await partial.arrayBuffer()), question.subarray(4, 15));
+      const suffix = await download(student, pdfRoute, {Range:"bytes=-9"});
+      assert.deepEqual(Buffer.from(await suffix.arrayBuffer()), question.subarray(-9));
+      const unsatisfiable = await download(student, pdfRoute, {Range:`bytes=${question.length}-`});
+      assert.equal(unsatisfiable.status, 416);
+      assert.equal(unsatisfiable.headers.get("content-range"), `bytes */${question.length}`);
+      assert.equal(unsatisfiable.headers.get("content-length"), "0");
+      const nonmatching = await download(student, pdfRoute, {Range:"bytes=4-14","If-Range":'"never-matches"'});
+      assert.equal(nonmatching.status, 200);
+      assert.deepEqual(Buffer.from(await nonmatching.arrayBuffer()), question);
+      await fails(() => download(student, pdfPath + "/pdf?type=answer" + attemptQuery, {Range:"bytes=0-9"}), 404);
+      await fails(() => download(classmate, pdfRoute, {Range:"bytes=0-9"}), 404);
+
+      const replacement = uploadedPdf("replacement problem");
+      const replaced = await upload(teacher, pdfPath + "/documents/question", replacement, "교체.pdf");
+      const {document:newQuestion} = await replaced.json();
+      assert.notEqual(newQuestion.id, originalQuestion.id);
+      const detached = await call(teacher, pdfPath + "/documents/explanation", "DELETE");
+      assert.equal(detached.exam.documents.explanation, undefined);
+      const duplicate = (await call(teacher, pdfPath + "/duplicate", "POST")).exam;
+      assert.notEqual(duplicate.documents.question.id, newQuestion.id);
+      assert.deepEqual(Buffer.from(await (await download(teacher, "/" + duplicate.id + "/pdf")).arrayBuffer()), replacement);
+      await call(teacher, "/" + duplicate.id, "DELETE");
+      await call(teacher, pdfPath + "/publish", "POST");
+      assert.deepEqual(Buffer.from(await (await download(student, pdfPath + "/pdf?type=question" + attemptQuery)).arrayBuffer()), question);
+
+      const submitted = await call(student, pdfAttempt + "/submit", "POST", {answers:{selected:[2],manual:"수동 채점 응답"}});
+      assert.equal(submitted.attempt.status, "submitted");
+      assert.deepEqual(submitted.exam.documents, {});
+      await fails(() => download(student, pdfPath + "/pdf?type=question" + attemptQuery), 404);
+      await fails(() => download(student, pdfPath + "/pdf?type=explanation" + attemptQuery), 404);
+      const graded = await call(teacher, pdfAttempt + "/grade", "PUT", {grades:{manual:{score:2}}});
+      assert.equal(graded.attempt.score, 4);
+      await call(teacher, pdfPath + "/release", "POST");
+      const released = await call(student, pdfAttempt);
+      assert.deepEqual(Object.keys(released.exam.documents), ["question","answer","explanation"]);
+      assert.deepEqual(Buffer.from(await (await download(student, pdfPath + "/pdf?type=explanation" + attemptQuery)).arrayBuffer()), explanation);
+      assert.deepEqual(Buffer.from(await (await download(student, pdfPath + "/pdf?type=answer" + attemptQuery)).arrayBuffer()), answer);
+      const answerPartial = await download(student, pdfPath + "/pdf?type=answer" + attemptQuery, {Range:"bytes=25-"});
+      assert.equal(answerPartial.status, 206);
+      assert.deepEqual(Buffer.from(await answerPartial.arrayBuffer()), answer.subarray(25));
+    });
   } finally {
     await getPool().end();
     await setup.query("DROP SCHEMA " + schema + " CASCADE");

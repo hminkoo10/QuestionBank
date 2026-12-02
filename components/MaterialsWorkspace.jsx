@@ -611,6 +611,7 @@ function Reports({ path, api, goal }) {
 function MaterialDetails({ material, route, api, notify, manage, user, onEdit, onClose, onSave, onDuplicate, onDelete }) {
   const [busy, setBusy] = useState(false)
   const [studying, setStudying] = useState(false)
+  const [studyIds, setStudyIds] = useState(null)
   const [progress, setProgress] = useState([])
   const [report, setReport] = useState(false)
   const [live, setLive] = useState(false)
@@ -656,11 +657,13 @@ function MaterialDetails({ material, route, api, notify, manage, user, onEdit, o
     }
   }
 
-  async function startStudy() {
+  async function startStudy(cardIds) {
     setBusy(true)
     try {
       if (!manage) setProgress((await api(route + '/progress')).progress)
+      setStudyIds(Array.isArray(cardIds) && cardIds.length ? cardIds : null)
       setStudying(true)
+      return true
     } catch (error) {
       notify(error.message, 'error')
     } finally {
@@ -674,7 +677,12 @@ function MaterialDetails({ material, route, api, notify, manage, user, onEdit, o
   }
 
   if (live) return <CardLive material={material} route={route} api={api} manage={manage} user={user} notify={notify} onExit={() => setLive(false)} />
-  if (studying) return <FlashcardStudy material={material} progress={progress} saveResult={saveResult} notify={notify} preview={manage} onExit={() => setStudying(false)} route={route} api={api} />
+  if (studying) {
+    const byId = new Map((material.cards ?? []).map(card => [card.id, card]))
+    const chosen = studyIds?.map(id => byId.get(id)).filter(Boolean)
+    const deck = chosen?.length ? { ...material, cards: chosen, studyGoal: null } : material
+    return <FlashcardStudy material={deck} progress={progress} saveResult={saveResult} notify={notify} preview={manage} onExit={() => setStudying(false)} route={route} api={api} />
+  }
 
   return (
     <section className="qb-material-detail">
@@ -705,7 +713,7 @@ function MaterialDetails({ material, route, api, notify, manage, user, onEdit, o
           {material.published && <Action onClick={() => setLive(true)} disabled={busy || material.cards?.length < 2}>
             <Radio size={16} /> 라이브 퀴즈
           </Action>}
-          <CardDeckSheet material={material} />
+          <CardDeckSheet material={material} route={route} api={api} preview={manage} notify={notify} onStudy={startStudy} />
           {manage && <ClassCopyDialog material={material} route={route} api={api} notify={notify} />}
           {manage && <Action onClick={() => setReport(!report)} aria-expanded={report}>{report ? '현황 닫기' : '학습 현황'}</Action>}
         </div>
