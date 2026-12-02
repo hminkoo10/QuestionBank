@@ -1,6 +1,7 @@
 import '@fontsource-variable/noto-sans-kr';
 import 'katex/dist/katex.min.css';
 import './styles.css';
+import './motion.css';
 
 export const metadata = {
   title: 'QuestionBank · 클래스 학습실',

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Copy, Link2, Plus, UserRoundCheck } from 'lucide-react';
 
 const roles = { admin: '관리자', owner: '소유자', teacher: '선생님', student: '학생' };
@@ -35,12 +35,33 @@ function ResetPassword({ item, onSave, onCancel, busy }) {
   </form>;
 }
 
+function ConfirmAccountDeletion({ item, onDelete, onCancel, busy }) {
+  const dialog = useRef(null);
+  useEffect(() => {
+    if (!dialog.current.open) dialog.current.showModal();
+  }, []);
+  return (
+    <dialog ref={dialog} className="qb-panel qb-people-panel qb-delete-dialog" aria-labelledby="qb-delete-account-title"
+      onCancel={event => { event.preventDefault(); if (!busy) onCancel(); }}>
+      <header><h2 id="qb-delete-account-title">{item.name}님 계정 삭제</h2></header>
+      <div className="qb-form">
+        <p>계정과 개인 응시 기록, 과제 제출, 학습 진도가 영구 삭제됩니다. 클래스의 시험 및 학습 자료는 보관됩니다.</p>
+        <div className="qb-actions">
+          <button type="button" className="qb-button" onClick={onCancel} disabled={busy} autoFocus>취소</button>
+          <button type="button" className="qb-button qb-danger-button" onClick={onDelete} disabled={busy}>영구 삭제</button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
 export function AccountPanel({ api, notify }) {
   const [users, setUsers] = useState(null);
   const [accounts, setAccounts] = useState([blankAccount()]);
   const [bulk, setBulk] = useState('');
   const [creating, setCreating] = useState(false);
   const [reset, setReset] = useState(null);
+  const [deletion, setDeletion] = useState(null);
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState('all');
   const refresh = useCallback(async () => {
@@ -96,6 +117,22 @@ export function AccountPanel({ api, notify }) {
     }
   }
 
+  async function remove(item) {
+    setBusy(true);
+    try {
+      await api(`/api/admin/users/${item.id}`, { method: 'DELETE' });
+      if (reset?.id === item.id) setReset(null);
+      setDeletion(null);
+      notify('계정을 삭제했습니다.');
+      await refresh();
+    } catch (error) {
+      setDeletion(null);
+      notify(error.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const rows = users?.filter(user => filter === 'all' || user.status === filter);
   return (
     <div className="qb-people-stack">
@@ -123,10 +160,12 @@ export function AccountPanel({ api, notify }) {
               {item.status !== 'active' && <button className="qb-button small" disabled={busy} onClick={() => change(item, { status: 'active' })}>{item.status === 'pending' ? '승인' : '사용 허용'}</button>}
               {item.status === 'pending' && <button className="qb-button small" disabled={busy} onClick={() => change(item, { status: 'rejected' })}>반려</button>}
               {item.status === 'active' && <><button className="qb-button small" disabled={busy} onClick={() => setReset(item)}>비밀번호 초기화</button><button className="qb-button small" disabled={busy} onClick={() => change(item, { status: 'disabled' })}>사용 중지</button></>}
+              <button className="qb-button small" disabled={busy} onClick={() => setDeletion(item)}>계정 삭제</button>
             </div>}</td>
           </tr>)}</tbody>
         </table></div> : <p role="status">{rows ? '해당하는 계정이 없습니다.' : '계정을 불러오는 중입니다.'}</p>}
         {reset && <ResetPassword key={reset.id} item={reset} onSave={temporaryPassword => change(reset, { temporaryPassword })} onCancel={() => setReset(null)} busy={busy} />}
+        {deletion && <ConfirmAccountDeletion item={deletion} onDelete={() => remove(deletion)} onCancel={() => setDeletion(null)} busy={busy} />}
       </Panel>
     </div>
   );

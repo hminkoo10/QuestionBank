@@ -74,7 +74,7 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
   }
 
   try {
-    for (const file of ['001-accounts.sql', '002-exams.sql', '003-materials.sql', '004-credential-epoch.sql']) {
+    for (const file of ['001-accounts.sql', '002-exams.sql', '003-materials.sql', '004-credential-epoch.sql', '006-card-study.sql']) {
       await query(await readFile(new URL(`../db/${file}`, import.meta.url), 'utf8'));
     }
     const teacher = await actor('teacher');
@@ -85,7 +85,8 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
       [classId, teacher.id, student.id]);
     const path = `classes/${classId}/materials`;
     const { material: deck } = await call(path, {
-      method: 'POST', cookie: teacher.cookie, input: { type: 'cards', title: '단어장' }, status: 201,
+      method: 'POST', cookie: teacher.cookie,
+      input: { type: 'cards', title: '단어장', studyGoal: { minMastered: 1, dueAt: '2027-01-15T00:00:00Z' } }, status: 201,
     });
     const deckPath = `${path}/${deck.id}`;
     assert.deepEqual((await call(path, { cookie: student.cookie })).materials, []);
@@ -100,15 +101,51 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
     const summary = (await call(path, { cookie: student.cookie })).materials[0];
     assert.equal(summary.cardCount, 2);
     assert.equal(summary.cards.length, 0);
+    assert.deepEqual(summary.studyGoal, { minMastered: 1, dueAt: '2027-01-15T00:00:00.000Z' });
     assert.equal((await call(deckPath, { cookie: student.cookie })).material.cards.length, 2);
     await fails(() => call(`${deckPath}/report`, { cookie: student.cookie }), 403);
     await fails(() => call(deckPath, { cookie: outsider.cookie }), 404);
-    await call(`${deckPath}/progress`, {
-      method: 'POST', cookie: student.cookie, input: { cardId: imported.material.cards[0].id, mode: 'write', result: 'easy' },
-    });
+    const { id: cardId } = imported.material.cards[0];
+    for (let review = 0; review < 3; review += 1) {
+      await call(`${deckPath}/progress`, {
+        method: 'POST', cookie: student.cookie, input: { cardId, mode: 'write', result: 'easy' },
+      });
+    }
     const report = (await call(`${deckPath}/report`, { cookie: teacher.cookie })).students;
     assert.equal(report[0].reviewed, 1);
     assert.equal(report[0].total, 2);
+    assert.equal(report[0].goalMet, true);
+    const favorite = await call(`${deckPath}/favorites/${cardId}`, {
+      method: 'PUT', cookie: student.cookie, input: { starred: true },
+    });
+    assert.deepEqual(favorite, { cardId, starred: true });
+    assert.deepEqual((await call(`${deckPath}/favorites`, { cookie: student.cookie })).favorites, [cardId]);
+    assert.deepEqual((await call(`${deckPath}/favorites`, { cookie: teacher.cookie })).favorites, []);
+    const testSession = {
+      id: randomUUID(), mode: 'timed-test', correct: 2, total: 2, durationSeconds: 18, limitSeconds: 30,
+      answers: [{ cardId, answer: '숲' }, { cardId: imported.material.cards[1].id, answer: '틀린 답' }],
+    };
+    await call(`${deckPath}/sessions`, { method: 'POST', cookie: student.cookie, input: testSession, status: 201 });
+    await call(`${deckPath}/sessions`, { method: 'POST', cookie: student.cookie, input: testSession });
+    const { sessions } = await call(`${deckPath}/sessions`, { cookie: student.cookie });
+    assert.equal(sessions.length, 1);
+    assert.equal(sessions[0].durationSeconds, 18);
+    assert.equal(sessions[0].correct, 1);
+    assert.equal((await call(`${deckPath}/sessions`, { cookie: teacher.cookie })).sessions.length, 0);
+    const copy = await call(`${deckPath}/duplicate`, { method: 'POST', cookie: teacher.cookie, status: 201 });
+    assert.equal(copy.material.published, false);
+    assert.notEqual(copy.material.cards[0].id, cardId);
+    assert.deepEqual(copy.material.studyGoal, { minMastered: 1, dueAt: null });
+    const { rows: [{ id: destinationClassId }] } = await query("INSERT INTO classes (name) VALUES ('복사 대상') RETURNING id");
+    const crossClassInput = { method: 'POST', cookie: teacher.cookie, input: { destinationClassId } };
+    await fails(() => call(`${deckPath}/duplicate`, crossClassInput), 404);
+    await query("INSERT INTO class_members (class_id,user_id,role) VALUES ($1,$2,'teacher')", [destinationClassId, teacher.id]);
+    const { material: crossClassCopy } = await call(`${deckPath}/duplicate`, { ...crossClassInput, status: 201 });
+    assert.equal(crossClassCopy.classId, destinationClassId);
+    assert.equal(crossClassCopy.title, '단어장');
+    assert.equal(crossClassCopy.published, false);
+    assert.notEqual(crossClassCopy.cards[0].id, cardId);
+    assert.equal((await query('SELECT COUNT(*)::int AS n FROM card_progress WHERE material_id=$1', [crossClassCopy.id])).rows[0].n, 0);
 
     const { material: pdf } = await call(path, {
       method: 'POST', cookie: teacher.cookie, input: { type: 'pdf', title: '자료' }, status: 201,
@@ -123,6 +160,9 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
     const download = await call(`${pdfPath}/file`, { cookie: student.cookie, binary: true });
     assert.equal(download.headers.get('content-type'), 'application/pdf');
     assert.equal(await download.text(), '%PDF-1.7\n%%EOF');
+    const duplicatedPdf = await call(`${pdfPath}/duplicate`, { method: 'POST', cookie: teacher.cookie, status: 201 });
+    const duplicateDownload = await call(`${path}/${duplicatedPdf.material.id}/file`, { cookie: teacher.cookie, binary: true });
+    assert.equal(await duplicateDownload.text(), '%PDF-1.7\n%%EOF');
 
     const { material: assignment } = await call(path, {
       method: 'POST', cookie: teacher.cookie, input: { type: 'assignment', title: '과제', points: 5 }, status: 201,

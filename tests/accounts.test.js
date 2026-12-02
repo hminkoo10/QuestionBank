@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
 import pg from 'pg';
 
 const database = process.env.TEST_DATABASE_URL;
 
-test('account approval, session rotation, class ownership, requests, and invitations', { skip: !database }, async () => {
+test('account lifecycle, class access, ownership, requests, and invitations', { skip: !database }, async () => {
   const schema = `account_test_${randomUUID().replaceAll('-', '')}`;
   const control = new pg.Pool({ connectionString: database });
   await control.query(`CREATE SCHEMA ${schema}`);
@@ -39,12 +39,14 @@ test('account approval, session rotation, class ownership, requests, and invitat
   }
 
   try {
-    await query(await readFile(new URL('../db/001-accounts.sql', import.meta.url), 'utf8'));
-    await query(await readFile(new URL('../db/004-credential-epoch.sql', import.meta.url), 'utf8'));
+    const migrationDirectory = new URL('../db/', import.meta.url);
+    const migrationFiles = (await readdir(migrationDirectory)).filter(name => /^\d+-.+\.sql$/.test(name)).sort();
+    for (const file of migrationFiles) await query(await readFile(new URL(file, migrationDirectory), 'utf8'));
     const admin = { username: 'root-user', password: 'temporary-test-admin-pass', name: '관리자' };
     assert.equal(await bootstrapAdmin(admin), true);
     assert.equal(await bootstrapAdmin(admin), false);
     const { cookie: adminCookie } = await login(admin.username, admin.password);
+    const adminUser = await requireUser(new Request('https://qbank.test', { headers: { cookie: adminCookie } }));
     assert.match(adminCookie, /HttpOnly; SameSite=Lax/);
     assert.match(adminCookie, /; Secure$/);
 
@@ -132,6 +134,59 @@ test('account approval, session rotation, class ownership, requests, and invitat
     await call(`admin/users/${studentId}`, { cookie: adminCookie, method: 'PATCH', input: { status: 'disabled' } });
     assert.equal((await call('auth/me', { cookie: studentCookie })).body.user, null);
     await mustFail(() => login(student.username, student.password), 403);
+
+    await mustFail(() => call(`admin/users/${studentId}`, { cookie: teacherCookie, method: 'DELETE' }), 403);
+    await mustFail(() => call(`admin/users/${adminUser.id}`, { cookie: adminCookie, method: 'DELETE' }), 403);
+    await mustFail(() => call(`admin/users/${teacherUser.id}`, { cookie: adminCookie, method: 'DELETE' }), 409);
+    assert.equal((await call('auth/me', { cookie: teacherCookie })).body.user.id, teacherUser.id);
+
+    const replacement = { username: 'new.owner', password: 'test-new-owner-password', name: '정선생', role: 'teacher' };
+    const { body: { user: { id: replacementId } } } = await call('auth/signup', { method: 'POST', input: replacement, status: 201 });
+    await call(`admin/users/${replacementId}`, { cookie: adminCookie, method: 'PATCH', input: { status: 'active' } });
+    const { cookie: replacementCookie } = await login(replacement.username, replacement.password);
+    const { body: { invite: replacementInvite } } = await call(`classes/${privateClass.id}/invites`, {
+      method: 'POST', cookie: teacherCookie, input: { role: 'teacher', username: replacement.username }, status: 201,
+    });
+    await call(`auth/invitations/${replacementInvite.id}`, { cookie: replacementCookie, method: 'POST' });
+    await call(`classes/${privateClass.id}/members/${replacementId}`, {
+      method: 'PATCH', cookie: adminCookie, input: { role: 'owner' },
+    });
+
+    const examId = randomUUID();
+    const assignmentId = randomUUID();
+    const mcpTokenId = randomUUID();
+    await query("INSERT INTO exams (id, class_id, author_id, draft) VALUES ($1, $2, $3, '{}')", [examId, privateClass.id, teacherUser.id]);
+    await query("INSERT INTO exam_versions (exam_id, version, content) VALUES ($1, 1, '{}')", [examId]);
+    await query(
+      "INSERT INTO exam_attempts (id, exam_id, exam_version, user_id, started_at, status, layout) VALUES ($1, $2, 1, $3, now(), 'graded', '{}')",
+      [randomUUID(), examId, studentId],
+    );
+    await query(
+      "INSERT INTO class_materials (id, class_id, created_by, type, title) VALUES ($1, $2, $3, 'assignment', '공유 과제')",
+      [assignmentId, privateClass.id, teacherUser.id],
+    );
+    await query(
+      "INSERT INTO assignment_submissions (material_id, student_id, content, graded_by) VALUES ($1, $2, '과제 답안', $3)",
+      [assignmentId, studentId, teacherUser.id],
+    );
+    await query(
+      "INSERT INTO mcp_tokens (id, user_id, digest, label, credential_epoch) VALUES ($1, $2, $3, 'Test token', $4)",
+      [mcpTokenId, teacherUser.id, Buffer.alloc(32), teacherUser.credentialEpoch],
+    );
+
+    await call(`admin/users/${teacherUser.id}`, { cookie: adminCookie, method: 'DELETE' });
+    assert.equal((await call('auth/me', { cookie: teacherCookie })).body.user, null);
+    assert.equal((await query('SELECT 1 FROM mcp_tokens WHERE id = $1', [mcpTokenId])).rowCount, 0);
+    assert.equal((await call(`classes/${privateClass.id}`, { cookie: replacementCookie })).body.class.role, 'owner');
+    assert.deepEqual((await query('SELECT author_id FROM exams WHERE id = $1', [examId])).rows, [{ author_id: null }]);
+    assert.deepEqual((await query('SELECT created_by FROM class_materials WHERE id = $1', [assignmentId])).rows, [{ created_by: null }]);
+    assert.deepEqual((await query('SELECT graded_by FROM assignment_submissions WHERE material_id = $1', [assignmentId])).rows, [{ graded_by: null }]);
+
+    await call(`admin/users/${studentId}`, { cookie: adminCookie, method: 'DELETE' });
+    const { body: { users } } = await call('admin/users', { cookie: adminCookie });
+    assert.equal(users.some(account => [studentId, teacherUser.id].includes(account.id)), false);
+    assert.equal((await query('SELECT 1 FROM exam_attempts WHERE user_id = $1', [studentId])).rowCount, 0);
+    assert.equal((await query('SELECT 1 FROM assignment_submissions WHERE student_id = $1', [studentId])).rowCount, 0);
   } finally {
     await getPool().end();
     await control.query(`DROP SCHEMA ${schema} CASCADE`);

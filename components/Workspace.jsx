@@ -1,14 +1,17 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   ArrowLeft, ArrowRight, BookOpen, Check, ChevronRight, CircleHelp, ClipboardList,
-  Compass, Layers3, LockKeyhole, LogOut, Plus, Search, Settings,
+  Compass, Keyboard, Layers3, LockKeyhole, LogOut, Plus, Search, Settings,
   ShieldCheck, SquareStack, Users, Workflow, X,
 } from 'lucide-react';
 import ExamWorkspace from './ExamWorkspace.jsx';
 import MaterialsWorkspace, { McpWorkspace } from './MaterialsWorkspace.jsx';
 import { AccountPanel, ClassPeople, ClassSettings } from './PeopleWorkspace.jsx';
+import MotionSkeleton from './MotionSkeleton.jsx';
+import { mayLeaveWorkspace } from './workspaceNavigation.js';
 
 const roleNames = { admin: '관리자', teacher: '선생님', student: '학생', owner: '클래스 소유자' };
 const initialSignup = { username: '', password: '', name: '', role: 'student' };
@@ -202,25 +205,41 @@ function InviteSection({ invite, invitations, accept }) {
 }
 
 function useClassrooms(user, search, revision, notify) {
-  const [state, setState] = useState(null);
+  const userId = user && !user.mustChangePassword ? user.id : null;
+  const [listing, setListing] = useState(null);
+  const [received, setReceived] = useState(null);
+
   useEffect(() => {
-    if (!user || user.mustChangePassword) return;
+    if (!userId) return;
     const controller = new AbortController();
-    const signal = controller.signal;
-    Promise.all([
-      api(`/api/classes?search=${encodeURIComponent(search)}`, { signal }),
-      api('/api/auth/invitations', { signal }),
-    ]).then(([{ classes }, { invites }]) => {
-      setState({ userId: user.id, classes, invitations: invites, loading: false });
-    }).catch(error => {
-      if (error.name !== 'AbortError') {
-        setState({ userId: user.id, classes: [], invitations: [], loading: false });
-        notify(error.message, 'error');
-      }
-    });
+    api(`/api/classes?search=${encodeURIComponent(search)}`, { signal: controller.signal })
+      .then(({ classes }) => setListing({ userId, classes }))
+      .catch(error => {
+        if (error.name !== 'AbortError') {
+          setListing({ userId, classes: [] });
+          notify(error.message, 'error');
+        }
+      });
     return () => controller.abort();
-  }, [user, search, revision, notify]);
-  return state?.userId === user?.id && state ? state : { classes: [], invitations: [], loading: true };
+  }, [userId, search, revision, notify]);
+
+  useEffect(() => {
+    if (!userId) return;
+    const controller = new AbortController();
+    api('/api/auth/invitations', { signal: controller.signal })
+      .then(({ invites }) => setReceived({ userId, invites }))
+      .catch(error => {
+        if (error.name !== 'AbortError') notify(error.message, 'error');
+      });
+    return () => controller.abort();
+  }, [userId, revision, notify]);
+
+  const loaded = listing?.userId === userId;
+  return {
+    classes: loaded ? listing.classes : [],
+    invitations: received?.userId === userId ? received.invites : [],
+    loading: !loaded,
+  };
 }
 
 const classTabs = [
@@ -230,11 +249,135 @@ const classTabs = [
   { id: 'settings', label: '클래스 설정', icon: Settings },
 ];
 
+function ignoresShortcut(event) {
+  return event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat ||
+    Boolean(event.target.closest?.('input, textarea, select, [contenteditable], dialog, [role="dialog"]'));
+}
+
+function KeyboardHelp({ dialog, classroom, classSearch }) {
+  return (
+    <dialog ref={dialog} className="qb-keyboard-dialog" aria-labelledby="qb-keyboard-title">
+      <header><h2 id="qb-keyboard-title">키보드 단축키</h2><button className="qb-icon-button" type="button" aria-label="단축키 닫기" onClick={() => dialog.current.close()}><X size={19} /></button></header>
+      <dl>
+        <div><dt>단축키 보기</dt><dd><kbd>?</kbd></dd></div>
+        {classroom ? <>
+          <div><dt>클래스 메뉴 열기</dt><dd><kbd>Alt</kbd> + <kbd>1</kbd>–<kbd>{classroom.canAdminister ? 4 : classroom.canManage ? 3 : 2}</kbd></dd></div>
+          <div><dt>메뉴에 초점이 있을 때 이동</dt><dd><kbd>←</kbd> <kbd>→</kbd></dd></div>
+        </> : classSearch && <div><dt>클래스 검색창으로 이동</dt><dd><kbd>/</kbd></dd></div>}
+        <div><dt>이 창 닫기</dt><dd><kbd>Esc</kbd></dd></div>
+      </dl>
+    </dialog>
+  );
+}
+
 function ClassPage({ classroom, user, notify, updateClass, goBack }) {
-  const [tab, setTab] = useState('exams');
+  const [selected, setSelected] = useState(() => new URLSearchParams(window.location.search).get('tab') || 'exams');
+  const tabButtons = useRef(new Map());
+  const tabList = useRef(null);
+  const indicator = useRef(null);
+  const swap = useRef(null);
+  const pendingTab = useRef(null);
+  const swapSequence = useRef(0);
   const visibleTabs = classTabs.filter(({ id }) => (
     id === 'people' ? classroom.canManage : id === 'settings' ? classroom.canAdminister : true
   ));
+  const tab = visibleTabs.find(item => item.id === selected)?.id ?? visibleTabs[0].id;
+  useLayoutEffect(() => {
+    const list = tabList.current;
+    const selected = tabButtons.current.get(tab);
+    const line = indicator.current;
+    if (!list || !selected || !line) return;
+
+    function position() {
+      // offsetLeft is measured within the tab rail, so horizontal scrolling
+      // never changes the line's position relative to its button.
+      line.style.setProperty('--tab-offset', `${selected.offsetLeft}px`);
+      line.style.setProperty('--tab-size', `${selected.offsetWidth}px`);
+      line.dataset.positioned = 'true';
+    }
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(list);
+    for (const button of tabButtons.current.values()) observer.observe(button);
+    return () => observer.disconnect();
+  }, [tab]);
+
+  const chooseTab = useCallback(id => {
+    if (id === tab) {
+      if (pendingTab.current && pendingTab.current !== tab) {
+        swapSequence.current++;
+        swap.current?.skipTransition();
+      }
+      return true;
+    }
+    if (!mayLeaveWorkspace()) return false;
+    const sequence = ++swapSequence.current;
+    swap.current?.skipTransition();
+
+    function applyTab() {
+      setSelected(id);
+      const url = new URL(window.location.href);
+      if (id === 'exams') url.searchParams.delete('tab');
+      else url.searchParams.set('tab', id);
+      window.history.replaceState(window.history.state, '', url);
+    }
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!document.startViewTransition || reduce) {
+      applyTab();
+      return true;
+    }
+
+    const root = document.documentElement;
+    const forward = classTabs.findIndex(item => item.id === id) > classTabs.findIndex(item => item.id === tab);
+    root.dataset.classMotion = forward ? 'forward' : 'back';
+    const transition = document.startViewTransition(() => {
+      if (swapSequence.current === sequence) flushSync(applyTab);
+    });
+    swap.current = transition;
+    pendingTab.current = id;
+    function finish() {
+      if (swap.current !== transition) return;
+      swap.current = null;
+      pendingTab.current = null;
+      delete root.dataset.classMotion;
+    }
+    transition.finished.then(finish, finish);
+    return true;
+  }, [tab]);
+
+  useEffect(() => () => {
+    swapSequence.current++;
+    swap.current?.skipTransition();
+    delete document.documentElement.dataset.classMotion;
+  }, []);
+
+  useEffect(() => {
+    function shortcut(event) {
+      if (ignoresShortcut(event) || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const ordinal = /^Digit[1-4]$/.test(event.code) ? Number(event.code.slice(-1)) : Number(event.key);
+      const destination = visibleTabs[ordinal - 1];
+      if (!destination) return;
+      event.preventDefault();
+      if (chooseTab(destination.id)) tabButtons.current.get(destination.id)?.focus({ preventScroll: true });
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [visibleTabs, chooseTab]);
+
+  function navigateTabs(event) {
+    const index = visibleTabs.findIndex(item => item.id === tab);
+    const next = {
+      ArrowRight: (index + 1) % visibleTabs.length,
+      ArrowLeft: (index - 1 + visibleTabs.length) % visibleTabs.length,
+      Home: 0,
+      End: visibleTabs.length - 1,
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    const id = visibleTabs[next].id;
+    if (chooseTab(id)) tabButtons.current.get(id)?.focus();
+  }
+
   return (
     <>
       <div className="qb-breadcrumb"><button className="qb-link" onClick={goBack}><ArrowLeft size={14} /> 내 클래스</button><ChevronRight size={14} /><span>{classroom.name}</span></div>
@@ -242,15 +385,28 @@ function ClassPage({ classroom, user, notify, updateClass, goBack }) {
         <div className="qb-heading-icon"><BookOpen size={29} strokeWidth={1.6} /></div>
         <div><h1>{classroom.name}</h1>{classroom.description && <p>{classroom.description}</p>}</div>
       </header>
-      <nav className="qb-tabs" aria-label="클래스 메뉴">
-        {visibleTabs.map(({ id, label, icon: Icon }) => (
-          <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}><Icon size={16} />{label}</button>
+      <div className="qb-tabs" ref={tabList} role="tablist" aria-label="클래스 메뉴" onKeyDown={navigateTabs}>
+        {visibleTabs.map(({ id, label, icon: Icon }, index) => (
+          <button type="button" key={id} ref={node => {
+            if (node) tabButtons.current.set(id, node);
+            else tabButtons.current.delete(id);
+          }} id={`qb-tab-${id}`} role="tab" aria-selected={tab === id} aria-controls={`qb-panel-${id}`}
+            tabIndex={tab === id ? 0 : -1} aria-keyshortcuts={`Alt+${index + 1}`} onClick={() => chooseTab(id)}>
+            <Icon size={16} />{label}
+          </button>
         ))}
-      </nav>
-      {tab === 'exams' && <ExamWorkspace classroom={classroom} user={user} api={api} notify={notify} />}
-      {tab === 'materials' && <MaterialsWorkspace classroom={classroom} user={user} api={api} notify={notify} />}
-      {tab === 'people' && <ClassPeople classroom={classroom} user={user} api={api} notify={notify} />}
-      {tab === 'settings' && <ClassSettings classroom={classroom} api={api} notify={notify} onSave={updateClass} />}
+        <span className="qb-tab-indicator" ref={indicator} aria-hidden="true" />
+      </div>
+      {visibleTabs.map(({ id }) => (
+        <div key={id} className="qb-tab-panel" id={`qb-panel-${id}`} role="tabpanel" aria-labelledby={`qb-tab-${id}`} hidden={tab !== id} tabIndex={0}>
+          {tab === id && <>
+            {id === 'exams' && <ExamWorkspace classroom={classroom} user={user} api={api} notify={notify} />}
+            {id === 'materials' && <MaterialsWorkspace classroom={classroom} user={user} api={api} notify={notify} />}
+            {id === 'people' && <ClassPeople classroom={classroom} user={user} api={api} notify={notify} />}
+            {id === 'settings' && <ClassSettings classroom={classroom} api={api} notify={notify} onSave={updateClass} />}
+          </>}
+        </div>
+      ))}
     </>
   );
 }
@@ -260,13 +416,16 @@ export default function Workspace() {
   const [page, setPage] = useState('classes');
   const [classroom, setClassroom] = useState(null);
   const [toast, setToast] = useState(null);
+  const toastSequence = useRef(0);
   const [invite, setInvite] = useState('');
   const [search, setSearch] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [revision, setRevision] = useState(0);
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
-  const notify = useCallback((message, type = 'success') => setToast({ message, type }), []);
+  const searchField = useRef(null);
+  const helpDialog = useRef(null);
+  const notify = useCallback((message, type = 'success') => setToast({ message, type, id: ++toastSequence.current }), []);
   const { classes, invitations, loading } = useClassrooms(user, search, revision, notify);
 
   useEffect(() => {
@@ -274,13 +433,6 @@ export default function Workspace() {
     setInvite(new URLSearchParams(hash.slice(1)).get('invite') || new URLSearchParams(query).get('invite') || '');
     api('/api/auth/me').then(({ user: current }) => {
       setUser(current);
-      if (!current) return;
-      const classId = new URLSearchParams(query).get('class');
-      if (classId) {
-        api(`/api/classes/${encodeURIComponent(classId)}`).then(({ class: item }) => {
-          if (item.role || item.canManage) setClassroom(item);
-        }).catch(error => notify(error.message, 'error'));
-      }
     }).catch(error => {
       setUser(null);
       notify(error.message, 'error');
@@ -288,12 +440,48 @@ export default function Workspace() {
   }, [notify]);
 
   useEffect(() => {
+    if (!user || user.mustChangePassword) return;
+    const classId = new URLSearchParams(window.location.search).get('class');
+    if (!classId) return;
+    const controller = new AbortController();
+    api(`/api/classes/${encodeURIComponent(classId)}`, { signal: controller.signal }).then(({ class: item }) => {
+      const stillOpen = new URLSearchParams(window.location.search).get('class') === classId;
+      if (stillOpen && (item.role || item.canManage)) setClassroom(item);
+    }).catch(error => {
+      if (error.name !== 'AbortError') notify(error.message, 'error');
+    });
+    return () => controller.abort();
+  }, [user, notify]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(searchInput.trim()), 220);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
+  useEffect(() => {
+    if (!user || user.mustChangePassword) return;
+    function shortcut(event) {
+      if (ignoresShortcut(event) || event.altKey || event.ctrlKey || event.metaKey || helpDialog.current?.open) return;
+      if (event.key === '?' || (event.shiftKey && event.code === 'Slash')) {
+        event.preventDefault();
+        helpDialog.current?.showModal();
+      } else if (event.key === '/' && searchField.current) {
+        event.preventDefault();
+        searchField.current.focus();
+      }
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [user]);
+
+  useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(null), 6500);
     return () => clearTimeout(timer);
   }, [toast]);
 
-  function navigate(next, item = null) {
+  function navigate(next, item = null, confirmed = false) {
+    if (!confirmed && !mayLeaveWorkspace()) return;
     setPage(next);
     setClassroom(item);
     setSearch('');
@@ -301,14 +489,16 @@ export default function Workspace() {
     const url = new URL(window.location.href);
     if (item) url.searchParams.set('class', item.id);
     else url.searchParams.delete('class');
+    url.searchParams.delete('tab');
     window.history.replaceState(null, '', url);
     window.scrollTo(0, 0);
   }
 
   async function logout() {
+    if (!mayLeaveWorkspace()) return;
     try {
       await api('/api/auth/logout', { method: 'POST' });
-      navigate('classes');
+      navigate('classes', null, true);
       setUser(null);
     } catch (error) {
       notify(error.message, 'error');
@@ -378,6 +568,7 @@ export default function Workspace() {
   } else {
     content = (
       <div className="qb-app">
+        <KeyboardHelp dialog={helpDialog} classroom={classroom} classSearch={page === 'classes' || page === 'discover'} />
         <a className="qb-skip" href="#workspace" onClick={event => { event.preventDefault(); document.getElementById('workspace')?.focus(); }}>본문으로 건너뛰기</a>
         <aside className="qb-sidebar">
           <Wordmark onClick={() => navigate('classes')} />
@@ -392,6 +583,7 @@ export default function Workspace() {
               <span><b>{user.name}</b><small>{roleNames[user.role]}</small></span>
               <Settings size={16} />
             </button>
+            <button className="qb-sign-out qb-keyboard-trigger" onClick={() => helpDialog.current?.showModal()} aria-keyshortcuts="?"><Keyboard size={17} /><span>단축키</span></button>
             <button className="qb-sign-out" onClick={logout}><LogOut size={17} />로그아웃</button>
           </div>
         </aside>
@@ -414,11 +606,11 @@ export default function Workspace() {
                   </form>
                 </section>}
                 <form className="qb-search" onSubmit={event => { event.preventDefault(); setSearch(searchInput.trim()); }}>
-                  <Search size={17} aria-hidden="true" /><input aria-label="클래스 검색" value={searchInput} onChange={event => setSearchInput(event.target.value)} placeholder="클래스 이름 또는 설명" maxLength={120} />
+                  <Search size={17} aria-hidden="true" /><input ref={searchField} aria-keyshortcuts="/" aria-label="클래스 검색" value={searchInput} onChange={event => setSearchInput(event.target.value)} placeholder="클래스 이름 또는 설명" maxLength={120} />
                   <button className="qb-button" type="submit">검색</button>
-                  {search && <button className="qb-link" type="button" onClick={() => { setSearch(''); setSearchInput(''); }}>초기화</button>}
+                  {searchInput && <button className="qb-link" type="button" onClick={() => { setSearch(''); setSearchInput(''); searchField.current?.focus(); }}>초기화</button>}
                 </form>
-                {loading ? <p className="qb-empty" role="status">클래스를 불러오는 중입니다.</p> : listed.length ? (
+                {loading ? <MotionSkeleton label="클래스를 불러오는 중입니다." /> : listed.length ? (
                   <div className="qb-class-grid">{listed.map(item => <ClassCard key={item.id} classroom={item} onOpen={item => navigate('classes', item)} onJoin={join} />)}</div>
                 ) : (
                   <div className="qb-empty"><BookOpen size={25} /><h2>{search ? '검색 결과가 없습니다' : page === 'discover' ? '공개 클래스가 없습니다' : '참여 중인 클래스가 없습니다'}</h2>
@@ -437,7 +629,7 @@ export default function Workspace() {
   }
   return <>
     {content}
-    {toast && <div className={`qb-toast ${toast.type === 'error' ? 'qb-toast-error' : ''}`} role={toast.type === 'error' ? 'alert' : 'status'}>
+    {toast && <div key={toast.id} className={`qb-toast ${toast.type === 'error' ? 'qb-toast-error' : ''}`} role={toast.type === 'error' ? 'alert' : 'status'}>
       {toast.type === 'error' ? <CircleHelp size={18} /> : <Check size={18} />}
       <span>{toast.message}</span><button aria-label="알림 닫기" onClick={() => setToast(null)}><X size={17} /></button>
     </div>}

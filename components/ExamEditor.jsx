@@ -1,7 +1,8 @@
 "use client";
 
-import {cloneElement, useEffect, useId, useState} from "react";
+import {cloneElement, useEffect, useEffectEvent, useId, useRef, useState} from "react";
 import {ArrowDown, ArrowLeft, ArrowUp, Copy, Eye, Plus, Trash2} from "lucide-react";
+import {useUnsavedWarning} from "./workspaceNavigation.js";
 import {ExamText, NUMBERS, QuestionBody, RELEASES, SUBJECTS, TYPES, method} from "./examPresentation";
 
 const emptySettings = {durationMinutes: 50, opensAt: null, closesAt: null, maxAttempts: 1, shuffleQuestions: false, shuffleChoices: false, release: "manual"};
@@ -205,15 +206,33 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
   const questionIndex = draft.questions.findIndex(question => question.id === selected);
   const question = draft.questions[questionIndex];
 
-  useEffect(() => {
-    if (!dirty) return;
-    function prompt(event) {
+  const questionPanel = useRef(null);
+  const titleInput = useRef(null);
+  useUnsavedWarning("저장하지 않은 시험 변경사항이 있습니다. 나갈까요?", dirty || Boolean(pending));
+
+  function focusQuestion() {
+    requestAnimationFrame(() => questionPanel.current?.querySelector('textarea')?.focus());
+  }
+
+  const keyboard = useEffectEvent(event => {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat || document.querySelector("dialog[open]")) return;
+    const key = event.key.toLowerCase();
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && key === "s") {
       event.preventDefault();
-      event.returnValue = "";
+      save(false);
     }
-    window.addEventListener("beforeunload", prompt);
-    return () => window.removeEventListener("beforeunload", prompt);
-  }, [dirty]);
+    if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+        (event.code === "KeyN" || key === "n")) {
+      event.preventDefault();
+      if (!pending && draft.questions.length < 100) newItem();
+    }
+  });
+
+  useEffect(() => {
+    const onKeyDown = event => keyboard(event);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   function change(partial) {
     setDraft(current => ({...current, ...partial}));
@@ -230,6 +249,7 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
     change({questions: [...draft.questions, item]});
     setSelected(item.id);
     setTab("questions");
+    focusQuestion();
   }
 
   function deleteItem() {
@@ -242,6 +262,7 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
     const item = {...question, id: crypto.randomUUID()};
     change({questions: [...draft.questions.slice(0, questionIndex + 1), item, ...draft.questions.slice(questionIndex + 1)]});
     setSelected(item.id);
+    focusQuestion();
   }
 
   async function save(publish) {
@@ -250,6 +271,7 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
     if (!draft.title.trim()) {
       setTab("details");
       setError("시험 이름을 입력하세요.");
+      requestAnimationFrame(() => titleInput.current?.focus());
       return;
     }
     setPending(publish ? "게시 중…" : "저장 중…");
@@ -279,7 +301,7 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
         <p>{exam?.publishedAt ? "기존에 시작한 응시에는 게시 당시의 문항과 채점 기준이 유지됩니다." : "시험 설정을 정하고 클래스 학생에게 게시하세요."}</p>
       </div>
       <div className="qb-exam-inline-actions">
-        <button type="button" className="qb-exam-button" disabled={Boolean(pending)} onClick={() => save(false)}>초안 저장</button>
+        <button type="button" className="qb-exam-button" disabled={Boolean(pending)} onClick={() => save(false)} aria-keyshortcuts="Control+s Meta+s" title="Ctrl 또는 ⌘ + S">초안 저장</button>
         <button type="button" className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} onClick={() => save(true)}>{pending || (exam?.publishedAt ? "변경사항 게시" : "게시하기")}</button>
       </div>
     </header>
@@ -291,7 +313,7 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
     </div>
     {tab === "details" && <section className="qb-exam-panel qb-exam-stack">
       <div className="qb-exam-form-grid">
-        <Field label="시험 이름"><input autoComplete="off" value={draft.title} onChange={e => change({title: e.target.value})} placeholder="예: 12월 수학 모의고사" /></Field>
+        <Field label="시험 이름"><input ref={titleInput} autoComplete="off" value={draft.title} onChange={e => change({title: e.target.value})} placeholder="예: 12월 수학 모의고사" /></Field>
         <Field label="과목"><select value={draft.subject} onChange={e => change({subject: e.target.value})}>
           {SUBJECTS.map(subject => <option key={subject}>{subject}</option>)}
         </select></Field>
@@ -308,12 +330,12 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
     </section>}
     {tab === "questions" && <div className="qb-exam-two-column">
       <aside className="qb-exam-panel qb-exam-question-list">
-        <button type="button" className="qb-exam-button qb-exam-primary" disabled={draft.questions.length >= 100} onClick={newItem}><Plus size={16} /> 문항 추가</button>
+        <button type="button" className="qb-exam-button qb-exam-primary" disabled={draft.questions.length >= 100} onClick={newItem} aria-keyshortcuts="Alt+n" title="Alt + N"><Plus size={16} /> 문항 추가</button>
         {draft.questions.map((item, index) => <button type="button" key={item.id} aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}>
           <span>{String(index + 1).padStart(2, "0")}</span><span>{item.prompt.trim().split("\n")[0] || TYPES[item.type]}<small>{TYPES[item.type]} · {item.points}점</small></span>
         </button>)}
       </aside>
-      <section className="qb-exam-panel">
+      <section className="qb-exam-panel" ref={questionPanel}>
         {question ? <>
           <div className="qb-exam-subhead">
             <h3>문항 {questionIndex + 1}</h3>

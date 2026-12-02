@@ -1,0 +1,41 @@
+.qb-deck-sheet {
+  width: min(720px, calc(100vw - 32px));
+  max-height: min(720px, 86dvh);
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: 0 18px 54px #223c2e3d;
+}
+.qb-deck-sheet[open] { display: flex; flex-direction: column; gap: 12px; }
+.qb-deck-sheet::backdrop { background: #1629216b; }
+.qb-deck-sheet header, .qb-deck-sheet-actions { display: flex; align-items: start; gap: 10px; }
+.qb-deck-sheet header { justify-content: space-between; }
+.qb-deck-sheet header h2 { font-size: 20px; overflow-wrap: anywhere; }
+.qb-deck-sheet header p { color: var(--muted); }
+.qb-deck-sheet-scroll { overflow: auto; }
+.qb-deck-sheet table { width: 100%; border-collapse: collapse; text-align: left; }
+.qb-deck-sheet :is(th, td) { padding: 8px; border-bottom: 1px solid var(--line); }
+.qb-deck-sheet td { overflow-wrap: anywhere; white-space: pre-wrap; }
+.qb-deck-sheet :is(th, td):first-child { width: 4rem; white-space: nowrap; color: var(--muted); }
+@media (prefers-reduced-motion: no-preference) {
+  .qb-deck-sheet {
+    opacity: 0;
+    transform: translateY(9px) scale(.98);
+    transition: opacity .25s var(--qb-ease-enter, ease-out), transform .3s var(--qb-ease-enter, ease-out),
+      display .3s allow-discrete, overlay .3s allow-discrete;
+  }
+  .qb-deck-sheet[open] { opacity: 1; transform: none; }
+  @starting-style {
+    .qb-deck-sheet[open] { opacity: 0; transform: translateY(14px) scale(.97); }
+  }
+}
+@media print {
+  body:has(> .qb-deck-sheet[open]) > :not(.qb-deck-sheet) { display: none !important; }
+  .qb-deck-sheet[open] { position: static; display: block; width: 100%; max-width: none; height: auto; max-height: none; margin: 0; padding: 0; border: 0; box-shadow: none; overflow: visible; opacity: 1; transform: none; transition: none; }
+  .qb-deck-sheet::backdrop { display: none; }
+  .qb-deck-sheet-scroll { overflow: visible; }
+  .qb-deck-sheet :is(button, .qb-deck-sheet-actions) { display: none; }
+  .qb-deck-sheet tr { break-inside: avoid; }
+}

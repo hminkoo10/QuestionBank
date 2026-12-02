@@ -13,6 +13,8 @@
   text-rendering: optimizeLegibility;
 }
 *, *::before, *::after { box-sizing: border-box; }
+html { scrollbar-gutter: stable; }
+@supports not (scrollbar-gutter: stable) { html { overflow-y: scroll; } }
 body { margin: 0; min-width: 320px; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
@@ -67,6 +69,8 @@ fieldset { min-width: 0; }
 .qb-button:not(:disabled):active { transform: translateY(1px); }
 .qb-button.primary { border-color: var(--accent); background: var(--accent); color: #fff; }
 .qb-button.primary:not(:disabled):hover { border-color: #264a36; background: #264a36; }
+.qb-button.qb-danger-button { border-color: #a13438; background: #a13438; color: #fff; }
+.qb-button.qb-danger-button:not(:disabled):hover { border-color: #82252b; background: #82252b; }
 .qb-button.small { min-height: 30px; padding: 4px 9px; font-size: 12px; }
 .qb-link { padding: 2px 0; border: 0; color: var(--accent); background: transparent; }
 .qb-link:hover { text-decoration: underline; text-underline-offset: 3px; }
@@ -102,7 +106,7 @@ fieldset { min-width: 0; }
 .qb-profile small { font-size: 11px; }
 .qb-profile > svg { color: var(--muted); }
 .qb-avatar { width: 34px; height: 34px; display: grid; place-items: center; color: #315842; background: var(--accent-soft); border-radius: 50%; font-weight: 760; }
-.qb-main { width: min(100%, 1420px); padding: 38px clamp(22px, 3.45vw, 58px) 72px; margin-inline: auto; }
+.qb-main { min-width: 0; width: min(100%, 1420px); padding: 38px clamp(22px, 3.45vw, 58px) 72px; margin-inline: auto; }
 .qb-page-heading { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 15px; margin: 0 0 27px; }
 .qb-page-heading h1 { max-width: 100%; font-size: clamp(26px, 2.75vw, 41px); line-height: 1.35; font-weight: 760; letter-spacing: -.065em; overflow-wrap: anywhere; }
 .qb-page-heading p { margin-top: 6px; color: var(--muted); overflow-wrap: anywhere; }
@@ -111,9 +115,22 @@ fieldset { min-width: 0; }
 .qb-class-heading > div:last-child { min-width: 0; }
 .qb-heading-icon { flex: 0 0 54px; height: 54px; display: grid; place-items: center; border-radius: 12px; background: #e7efe6; color: var(--accent); }
 .qb-tabs { display: flex; gap: 20px; overflow-x: auto; margin-block: 0 24px; border-bottom: 1px solid var(--line); }
-.qb-tabs button { display: inline-flex; flex-shrink: 0; align-items: center; gap: 7px; padding: 9px 3px 12px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font-weight: 640; white-space: nowrap; }
-.qb-tabs button:hover, .qb-tabs [aria-current] { color: var(--accent); }
-.qb-tabs [aria-current] { border-color: var(--accent); }
+.qb-tabs button { display: inline-flex; flex-shrink: 0; align-items: center; gap: 7px; padding: 9px 6px 12px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font-weight: 640; white-space: nowrap; transition: color .16s ease, border-color .16s ease; }
+.qb-tabs button:hover, .qb-tabs [aria-selected=true] { color: var(--accent); }
+.qb-tabs button:focus-visible { outline-offset: -3px; }
+.qb-tab-panel { min-width: 0; }
+@keyframes qb-panel-in { from { opacity: .68; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+.qb-keyboard-dialog { width: min(440px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); color: var(--ink); box-shadow: 0 14px 46px #24332738; }
+.qb-keyboard-dialog::backdrop { background: #17222055; }
+.qb-keyboard-dialog[open] { animation: qb-panel-in .18s ease-out both; }
+.qb-keyboard-dialog header, .qb-keyboard-dialog dl div { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.qb-keyboard-dialog h2 { font-size: 19px; }
+.qb-keyboard-dialog dl { margin: 12px 0 0; }
+.qb-keyboard-dialog dl div { padding: 8px 0; border-top: 1px solid var(--line); }
+.qb-keyboard-dialog dd { margin: 0; flex-shrink: 0; }
+.qb-keyboard-dialog kbd { display: inline-block; min-width: 21px; padding: 1px 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--canvas); text-align: center; }
+.qb-icon-button { display: grid; padding: 5px; place-items: center; border: 0; border-radius: 5px; background: transparent; }
+.qb-icon-button:hover { background: var(--accent-soft); }
 .qb-search { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; width: max-content; max-width: 100%; margin-bottom: 17px; color: var(--muted); }
 .qb-search input { width: min(55vw, 260px); min-height: 39px; padding: 8px 11px; border: 1px solid var(--line); border-radius: 7px; color: var(--ink); background: var(--paper); }
 .qb-class-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 15px; }
@@ -134,6 +151,8 @@ fieldset { min-width: 0; }
 .qb-create h2, .qb-invites h2 { margin-bottom: 13px; }
 .qb-people-stack { display: grid; gap: 14px; }
 .qb-people-panel > header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+.qb-delete-dialog { width: min(430px, calc(100vw - 32px)); }
+.qb-delete-dialog::backdrop { background: #17222055; }
 .qb-people-panel > p, .qb-people-panel small { color: var(--muted); }
 .qb-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 13px; }
 .qb-filter select { width: auto; }
@@ -181,6 +200,7 @@ fieldset { min-width: 0; }
   .qb-profile { display: inline-flex; padding: 4px; border-color: transparent; }
   .qb-profile > span:nth-child(2), .qb-profile > svg { display: none; }
   .qb-sign-out { min-height: 35px; }
+  .qb-keyboard-trigger { display: none; }
   .qb-main { padding-block: 27px 50px; }
 }
 @media (max-width: 525px) {
@@ -195,4 +215,7 @@ fieldset { min-width: 0; }
   .qb-sidebar nav button svg { width: 15px; }
   .qb-inline-row { align-items: start; }
 }
-@media (prefers-reduced-motion: reduce) { [data-enter] .qb-entry-story { animation: none; } .qb-button, .qb-class-card { transition: none; } }
+@media (prefers-reduced-motion: reduce) {
+  [data-enter] .qb-entry-story, .qb-tab-panel:not([hidden]), .qb-keyboard-dialog[open] { animation: none; }
+  .qb-button, .qb-class-card, .qb-tabs button { transition: none; }
+}

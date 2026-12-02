@@ -4,6 +4,7 @@ import {useCallback, useEffect, useState} from "react";
 import {ArrowLeft, ArrowRight, CalendarDays, ClipboardList, Clock3, Copy, Download, FileText, Plus, RefreshCw, Search, Trash2} from "lucide-react";
 import ExamAttempt, {AttemptReview} from "./ExamAttempt";
 import ExamEditor from "./ExamEditor";
+import MotionSkeleton from "./MotionSkeleton.jsx";
 import {ExamText, PdfLinks, QuestionBody, RELEASES, SUBJECTS, TYPES, answerText, dateText, method} from "./examPresentation";
 import "./exams.css";
 
@@ -47,7 +48,7 @@ function ExamIndex({exams, teacher, loading, refresh, onOpen, onCreate}) {
       <label className="qb-exam-filter"><select aria-label="과목 필터" value={subject} onChange={event => setSubject(event.target.value)}><option value="">모든 과목</option>{SUBJECTS.map(item => <option key={item}>{item}</option>)}</select></label>
       <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="시험 목록 새로고침" title="시험 목록 새로고침" disabled={loading} onClick={refresh}><RefreshCw size={16} /></button>
     </div>
-    {loading ? <section className="qb-exam-panel qb-exam-empty" role="status"><p>시험을 불러오는 중입니다.</p></section> :
+    {loading ? <MotionSkeleton label="시험을 불러오는 중입니다." /> :
       hits.length === 0 ? <section className="qb-exam-panel qb-exam-empty">
         <div className="qb-exam-empty-icon"><ClipboardList size={24} strokeWidth="1.5" /></div>
         <h3>{exams.length ? "조건에 맞는 시험이 없습니다" : "아직 등록된 시험이 없습니다"}</h3>

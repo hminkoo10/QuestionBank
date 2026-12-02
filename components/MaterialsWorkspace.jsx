@@ -1,11 +1,17 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, BookOpen, CalendarDays, ClipboardList, Copy, Download, ImagePlus,
-  FileText, KeyRound, Layers3, Link2, Megaphone, Pencil, Plus, Search, Trash2, Upload, Volume2, X,
+  FileText, GripVertical, KeyRound, Layers3, Link2, Megaphone, Pencil, Plus, Radio, Search, Target, Trash2, Undo2, Upload, Volume2, X,
 } from 'lucide-react'
+import { isCardHeader, parseCardText } from '../lib/card-text.js'
+import { useUnsavedWarning } from './workspaceNavigation.js'
 import FlashcardStudy, { CardImage, speakCard } from './FlashcardStudy'
+import CardDeckSheet from './CardDeckSheet.jsx'
+import ClassCopyDialog from "./ClassCopyDialog.jsx"
+import CardLive from './CardLive.jsx'
+import MotionSkeleton from './MotionSkeleton.jsx'
 import './materials.css'
 
 const types = [
@@ -22,6 +28,31 @@ const blankCard = () => ({ id: globalThis.crypto.randomUUID(), front: '', back: 
 const formatDate = (value) => value ? new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : '—'
 const formatBytes = (value) => value >= 1024 * 1024 ? (value / (1024 * 1024)).toFixed(1) + ' MB' : Math.max(1, Math.round(value / 1024)) + ' KB'
 const maxCardImageSize = 365_000
+const cardLimit = 500
+const leaveWarning = '저장하지 않은 변경사항이 있습니다. 편집을 끝낼까요?'
+const searchText = (value) => value.normalize('NFKC').trim().toLocaleLowerCase()
+
+function editingInput(target) {
+  return target instanceof Element && !!target.closest('input, textarea, select, [contenteditable="true"]')
+}
+
+function pastedRows(text) {
+  if (!text.trim()) return { rows: [] }
+  if (text.length > 1_000_000) return { rows: [], error: '붙여넣을 내용은 100만 자 이하여야 합니다.' }
+  try {
+    const parsed = parseCardText(text)
+    const rows = (isCardHeader(parsed[0]) ? parsed.slice(1) : parsed).map((row) => row.map((cell) => cell.trim()))
+    if (!rows.length) return { rows, error: '가져올 카드가 없습니다.' }
+    const incomplete = rows.findIndex(([front, back]) => !front || !back)
+    return incomplete < 0 ? { rows } : { rows: [], error: '가져올 ' + (incomplete + 1) + '번째 카드의 앞면과 뒷면을 입력해 주세요.' }
+  } catch (error) {
+    return { rows: [], error: error.message }
+  }
+}
+
+function cardFromRow([front, back, pronunciation = '', frontImage = '', backImage = '']) {
+  return { ...blankCard(), front, back, pronunciation, frontImage, backImage }
+}
 const publishText = (published) => published ? '게시됨' : '초안'
 
 function localDate(iso) {
@@ -51,6 +82,8 @@ function getDraft(type, material) {
     dueAt: localDate(material?.dueAt),
     points: String(material?.points ?? 100),
     allowLate: Boolean(material?.allowLate),
+    goalAmount: material?.studyGoal ? String(material.studyGoal.minMastered) : '',
+    goalDueAt: localDate(material?.studyGoal?.dueAt),
   }
 }
 
@@ -95,8 +128,19 @@ function CardImageEditor({ label, value, onChange, notify }) {
 }
 
 function MaterialEditor({ material, type, route, api, notify, onSave, onClose }) {
-  const [draft, setDraft] = useState(() => getDraft(type, material))
+  const [initial] = useState(() => getDraft(type, material))
+  const [draft, setDraft] = useState(initial)
   const [expandedCard, setExpandedCard] = useState(null)
+  const [cardQuery, setCardQuery] = useState('')
+  const [focusCard, setFocusCard] = useState(null)
+  const [removedCard, setRemovedCard] = useState(null)
+  const [dragSource, setDragSource] = useState(null)
+  const [dragTarget, setDragTarget] = useState(null)
+  const editorRef = useRef(null)
+  const searchRef = useRef(null)
+  const bulkRef = useRef(null)
+  const pasteRef = useRef(null)
+  const draggedId = useRef(null)
   const [file, setFile] = useState(null)
   const [importFile, setImportFile] = useState(null)
   const [paste, setPaste] = useState('')
@@ -105,6 +149,21 @@ function MaterialEditor({ material, type, route, api, notify, onSave, onClose })
   const details = typeDetails[type]
   const isCards = type === 'cards'
   const isAssignment = type === 'assignment'
+  const dirty = draft !== initial || !!file || !!importFile || !!paste.trim()
+  const filter = searchText(cardQuery)
+  const visibleCards = draft.cards.map((card, index) => ({ card, index })).filter(({ card }) =>
+    !filter || searchText(card.front + ' ' + card.back).includes(filter)
+  )
+  const parsed = useMemo(() => pastedRows(paste), [paste])
+  const pasteError = parsed.error || (draft.cards.length + parsed.rows.length > cardLimit ? '세트에는 카드를 500개까지 추가할 수 있습니다.' : '')
+  useUnsavedWarning(leaveWarning, dirty || busy)
+
+  useEffect(() => {
+    if (focusCard) {
+      editorRef.current?.querySelector('[data-card-id="' + focusCard + '"] textarea')?.focus()
+      setFocusCard(null)
+    }
+  }, [focusCard])
 
   function field(name, value) {
     setDraft((current) => ({ ...current, [name]: value }))
@@ -117,11 +176,94 @@ function MaterialEditor({ material, type, route, api, notify, onSave, onClose })
     }))
   }
 
-  function moveCard(index, step) {
+  function moveCard(source, destination) {
+    if (source === destination) return
+    setDraft((current) => {
+      const cards = [...current.cards]
+      const from = cards.findIndex((item) => item.id === source)
+      const to = cards.findIndex((item) => item.id === destination)
+      if (from < 0 || to < 0) return current
+      const [card] = cards.splice(from, 1)
+      cards.splice(to, 0, card)
+      return { ...current, cards }
+    })
+  }
+
+  function appendCard(card = blankCard(), afterId) {
+    if (draft.cards.length >= cardLimit) return
+    setCardQuery('')
+    setDraft((current) => {
+      const cards = [...current.cards]
+      const after = afterId ? cards.findIndex((item) => item.id === afterId) : cards.length - 1
+      cards.splice(after + 1, 0, card)
+      return { ...current, cards }
+    })
+    setFocusCard(card.id)
+  }
+
+  function removeCard(card, index) {
+    field('cards', draft.cards.filter((item) => item.id !== card.id))
+    setRemovedCard({ card, index })
+  }
+
+  function restoreCard() {
+    if (draft.cards.length >= cardLimit) return
+    const { card, index } = removedCard
     const cards = [...draft.cards]
-    const [item] = cards.splice(index, 1)
-    cards.splice(index + step, 0, item)
+    cards.splice(index, 0, card)
     field('cards', cards)
+    setRemovedCard(null)
+    setCardQuery('')
+    setFocusCard(card.id)
+  }
+
+  function appendPaste() {
+    if (pasteError || !parsed.rows.length) return
+    const cards = parsed.rows.map(cardFromRow)
+    field('cards', [...draft.cards, ...cards])
+    setPaste('')
+    setCardQuery('')
+    setFocusCard(cards[0].id)
+    notify(cards.length + '개 카드를 추가했습니다.')
+  }
+
+  function pasteGrid(event) {
+    const text = event.clipboardData.getData('text/plain')
+    if (!text.includes('\t') || !text.includes('\n') || importFile) return
+    const candidate = pastedRows(text)
+    if (candidate.error || candidate.rows.length < 2) return
+    event.preventDefault()
+    setPaste(text)
+    if (bulkRef.current) bulkRef.current.open = true
+    pasteRef.current?.focus()
+  }
+
+  function keyboard(event) {
+    if (busy || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.altKey) {
+      event.preventDefault()
+      editorRef.current?.requestSubmit()
+    } else if (isCards && event.altKey && !event.ctrlKey && !event.metaKey && event.code === 'KeyN') {
+      event.preventDefault()
+      appendCard()
+    } else if (isCards && event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey && !editingInput(event.target)) {
+      event.preventDefault()
+      searchRef.current?.focus()
+    } else if (!filter && event.altKey && !event.ctrlKey && !event.metaKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
+      const active = event.target.closest('[data-card-id]')?.dataset.cardId
+      const index = draft.cards.findIndex((card) => card.id === active)
+      const destination = draft.cards[index + (event.key === 'ArrowUp' ? -1 : 1)]
+      if (!active || !destination) return
+      event.preventDefault()
+      moveCard(active, destination.id)
+      setFocusCard(active)
+    }
+  }
+
+  function resetDrag() {
+    draggedId.current = null
+    setDragSource(null)
+    setDragTarget(null)
   }
 
   async function save(event) {
@@ -134,7 +276,24 @@ function MaterialEditor({ material, type, route, api, notify, onSave, onClose })
       content: draft.content,
       url: draft.url.trim(),
     }
-    if (isCards) payload.cards = draft.cards
+    if (isCards) {
+      if (paste.trim() && pasteError) {
+        notify(pasteError, 'error')
+        return
+      }
+      const invalid = draft.cards.find((card) => !card.front.trim() || !card.back.trim())
+      if (invalid) {
+        setCardQuery('')
+        setFocusCard(invalid.id)
+        notify('모든 카드에 앞면과 뒷면을 입력해 주세요.', 'error')
+        return
+      }
+      payload.cards = [...draft.cards, ...parsed.rows.map(cardFromRow)]
+      payload.studyGoal = draft.goalAmount ? {
+        minMastered: Number(draft.goalAmount),
+        dueAt: draft.goalDueAt ? new Date(draft.goalDueAt).toISOString() : null,
+      } : null
+    }
     if (isAssignment) Object.assign(payload, {
       dueAt: draft.dueAt ? new Date(draft.dueAt).toISOString() : null,
       points: Number(draft.points),
@@ -152,17 +311,15 @@ function MaterialEditor({ material, type, route, api, notify, onSave, onClose })
         setSaved(item)
         setFile(null)
       }
-      if (importFile || paste.trim()) {
-        let body = { text: paste }
-        if (importFile) {
-          body = new FormData()
-          body.append('file', importFile)
-        }
+      let imported = parsed.rows.length
+      if (importFile) {
+        const body = new FormData()
+        body.append('file', importFile)
         const data = await api(route + '/' + item.id + '/cards/import', { method: 'POST', body })
         item = data.material
-        notify(data.imported + '개 카드를 가져왔습니다.')
+        imported += data.imported
       }
-      onSave(item, '자료를 저장했습니다.')
+      onSave(item, imported ? imported + '개 카드를 가져와 자료를 저장했습니다.' : '자료를 저장했습니다.')
     } catch (error) {
       notify(error.message, 'error')
     } finally {
@@ -171,7 +328,7 @@ function MaterialEditor({ material, type, route, api, notify, onSave, onClose })
   }
 
   function close() {
-    onClose(saved !== material ? saved : null)
+    if (!dirty || window.confirm(leaveWarning)) onClose(saved !== material ? saved : null)
   }
 
   return (
@@ -183,9 +340,10 @@ function MaterialEditor({ material, type, route, api, notify, onSave, onClose })
         <div className={'qb-material-icon qb-icon-' + type}><details.Icon size={22} /></div>
         <div><span className="qb-detail-type">{details.label}</span><h2>{material ? '자료 편집' : '새 ' + details.label}</h2></div>
       </div>
-      <form onSubmit={save} className="qb-editor">
+      <form onSubmit={save} onKeyDown={keyboard} ref={editorRef} className="qb-editor" aria-busy={busy}>
+        <fieldset disabled={busy} className="qb-material-fields">
         <div className="qb-form-panel">
-          <label>제목<input className="qb-input" required maxLength={180} value={draft.title} onChange={(event) => field('title', event.target.value)} placeholder={type === 'cards' ? '예. 영어 1단원 핵심 어휘' : '자료 제목을 입력하세요'} /></label>
+          <label>제목<input className="qb-input" required maxLength={180} autoFocus={!material} value={draft.title} onChange={(event) => field('title', event.target.value)} placeholder={type === 'cards' ? '예. 영어 1단원 핵심 어휘' : '자료 제목을 입력하세요'} /></label>
           <label>설명<textarea className="qb-input" rows={2} maxLength={4000} value={draft.description} onChange={(event) => field('description', event.target.value)} placeholder="자료 설명" /></label>
           {type === 'link' && <label>링크 주소<input className="qb-input" required type="url" value={draft.url} onChange={(event) => field('url', event.target.value)} placeholder="https://" /></label>}
           {type === 'pdf' && (
@@ -205,21 +363,63 @@ function MaterialEditor({ material, type, route, api, notify, onSave, onClose })
           </div>}
         </div>
         {isCards && <>
-          <div className="qb-form-panel">
-            <div className="qb-panel-title"><h3>카드 <span>{draft.cards.length}개</span></h3><Action onClick={() => field('cards', [...draft.cards, blankCard()])}><Plus size={16} /> 카드 추가</Action></div>
-            {draft.cards.map((card, index) => <div key={card.id} className="qb-card-editor-row">
+          <div className="qb-form-panel qb-card-authoring">
+            <div className="qb-panel-title">
+              <h3>카드 <span>{draft.cards.length}개</span></h3>
+              <div className="qb-section-actions">
+                <label className="qb-material-search"><Search size={16} /><span className="qb-visually-hidden">앞면과 뒷면 검색</span><input type="search" ref={searchRef} value={cardQuery} onChange={(event) => setCardQuery(event.target.value)} placeholder="카드 검색" aria-keyshortcuts="/" /></label>
+                <Action onClick={() => appendCard()} disabled={draft.cards.length >= cardLimit} aria-keyshortcuts="Alt+N" title="카드 추가 (Alt+N)"><Plus size={16} /> 카드 추가</Action>
+              </div>
+            </div>
+            {removedCard && <div className="qb-card-undo" role="status">
+              <span>카드 1개를 삭제했습니다.</span>
+              <Action onClick={restoreCard} disabled={draft.cards.length >= cardLimit}><Undo2 size={15} /> 되돌리기</Action>
+            </div>}
+            {visibleCards.map(({ card, index }) => <div
+              key={card.id}
+              data-card-id={card.id}
+              className={'qb-card-editor-row' + (dragSource === card.id ? ' qb-card-drag-source' : '') + (dragTarget === card.id ? ' qb-card-drop-target' : '')}
+              onDragOver={filter ? undefined : (event) => {
+                if (!draggedId.current || draggedId.current === card.id) return
+                event.preventDefault()
+                event.dataTransfer.dropEffect = 'move'
+                setDragTarget((previous) => previous === card.id ? previous : card.id)
+              }}
+              onDrop={filter ? undefined : (event) => {
+                if (!draggedId.current) return
+                event.preventDefault()
+                moveCard(draggedId.current, card.id)
+                resetDrag()
+              }}
+            >
               <div className="qb-card-editor-heading">
-                <span>{index + 1}번 카드</span>
+                <span className="qb-card-editor-index">
+                  {!filter && draft.cards.length > 1 && <span
+                    className="qb-card-drag-handle"
+                    draggable
+                    title="드래그하여 카드 순서 바꾸기"
+                    aria-hidden="true"
+                    onDragStart={(event) => {
+                      draggedId.current = card.id
+                      setDragSource(card.id)
+                      event.dataTransfer.effectAllowed = 'move'
+                      event.dataTransfer.setData('text/plain', '')
+                    }}
+                    onDragEnd={resetDrag}
+                  ><GripVertical size={16} /></span>}
+                  {index + 1}번 카드
+                </span>
                 <div className="qb-editor-controls">
-                  <Action disabled={index === 0} onClick={() => moveCard(index, -1)} title="위로 이동" aria-label={index + 1 + '번 카드 위로 이동'}><ArrowUp size={15} /></Action>
-                  <Action disabled={index === draft.cards.length - 1} onClick={() => moveCard(index, 1)} title="아래로 이동" aria-label={index + 1 + '번 카드 아래로 이동'}><ArrowDown size={15} /></Action>
+                  <Action disabled={!!filter || index === 0} onClick={() => moveCard(card.id, draft.cards[index - 1].id)} title="위로 이동 (Alt+↑)" aria-label={index + 1 + '번 카드 위로 이동'} aria-keyshortcuts="Alt+ArrowUp"><ArrowUp size={15} /></Action>
+                  <Action disabled={!!filter || index === draft.cards.length - 1} onClick={() => moveCard(card.id, draft.cards[index + 1].id)} title="아래로 이동 (Alt+↓)" aria-label={index + 1 + '번 카드 아래로 이동'} aria-keyshortcuts="Alt+ArrowDown"><ArrowDown size={15} /></Action>
+                  <Action disabled={draft.cards.length >= cardLimit} onClick={() => appendCard({ ...card, id: blankCard().id }, card.id)} title="카드 복제" aria-label={index + 1 + '번 카드 복제'}><Copy size={15} /></Action>
                   <Action onClick={() => setExpandedCard(expandedCard === card.id ? null : card.id)} aria-expanded={expandedCard === card.id}>이미지 · 발음</Action>
-                  <Action onClick={() => field('cards', draft.cards.filter((item) => item.id !== card.id))} title="카드 삭제" aria-label={index + 1 + '번 카드 삭제'}><Trash2 size={16} /></Action>
+                  <Action onClick={() => removeCard(card, index)} title="카드 삭제" aria-label={index + 1 + '번 카드 삭제'}><Trash2 size={16} /></Action>
                 </div>
               </div>
               <div className="qb-field-row">
-                <label>앞면<textarea className="qb-input" required rows={2} value={card.front} onChange={(event) => cardField(card.id, 'front', event.target.value)} placeholder="단어 또는 질문" /></label>
-                <label>뒷면<textarea className="qb-input" required rows={2} value={card.back} onChange={(event) => cardField(card.id, 'back', event.target.value)} placeholder="뜻 또는 답" /></label>
+                <label>앞면<textarea className="qb-input" required rows={2} maxLength={2000} value={card.front} onPaste={pasteGrid} onChange={(event) => cardField(card.id, 'front', event.target.value)} placeholder="단어 또는 질문" /></label>
+                <label>뒷면<textarea className="qb-input" required rows={2} maxLength={4000} value={card.back} onChange={(event) => cardField(card.id, 'back', event.target.value)} placeholder="뜻 또는 답" /></label>
               </div>
               {expandedCard === card.id && <>
                 <div className="qb-field-row">
@@ -229,23 +429,39 @@ function MaterialEditor({ material, type, route, api, notify, onSave, onClose })
                 <label>읽을 텍스트<input className="qb-input" value={card.pronunciation ?? ''} onChange={(event) => cardField(card.id, 'pronunciation', event.target.value)} placeholder="비워두면 앞면을 읽습니다" /></label>
               </>}
             </div>)}
-            {!draft.cards.length && <p className="qb-hint">직접 카드를 추가하거나 아래에서 여러 장을 가져올 수 있습니다.</p>}
+            {!visibleCards.length && <p className="qb-hint">{filter ? '검색어와 일치하는 카드가 없습니다.' : '카드를 직접 추가하거나 엑셀에서 가져오세요.'}</p>}
           </div>
-          <details className="qb-form-panel qb-import-panel">
+          <details className="qb-form-panel qb-import-panel" ref={bulkRef}>
             <summary>엑셀 · CSV에서 카드 가져오기</summary>
-            <p className="qb-hint">첫 열에 앞면, 두 번째 열에 뒷면을 입력하세요. 파일 또는 붙여넣기 중 한 가지를 선택하세요.</p>
+            <p className="qb-hint">첫 열은 앞면, 둘째 열은 뒷면입니다. 셋째 열에는 발음할 문구를 넣을 수 있어요.</p>
             <div className="qb-upload-box">
               <Upload size={20} />
               <div><strong>{importFile?.name ?? '카드 목록 파일'}</strong><span>CSV, TSV, XLSX 형식</span></div>
               <label className="qb-action qb-file-label">파일 선택<input type="file" accept=".csv,.tsv,.xlsx" key={importFile ? 'attached' : 'empty'} onChange={(event) => { setImportFile(event.target.files?.[0] ?? null); setPaste('') }} /></label>
               {importFile && <button type="button" className="qb-action" onClick={() => setImportFile(null)} aria-label="파일 선택 취소"><X size={15} /></button>}
             </div>
-            <label>셀 범위 붙여넣기<textarea className="qb-input" rows={4} disabled={!!importFile} value={paste} onChange={(event) => setPaste(event.target.value)} placeholder={'question\t뜻\nanswer\t답'} /></label>
+            <label>셀 범위 붙여넣기<textarea className="qb-input" ref={pasteRef} rows={4} disabled={!!importFile} value={paste} onChange={(event) => setPaste(event.target.value)} placeholder={'question\t뜻\nanswer\t답'} /></label>
+            {pasteError && <p className="qb-error" role="status">{pasteError}</p>}
+            {!!parsed.rows.length && !pasteError && <div className="qb-paste-preview">
+              <div><strong>{parsed.rows.length}개 카드</strong> <span>{parsed.rows.slice(0, 3).map(([front]) => front).join(' · ')}</span></div>
+              <Action onClick={appendPaste}><Plus size={16} /> 편집에 추가</Action>
+            </div>}
+            {importFile && <p className="qb-hint qb-file-import-hint">자료를 저장할 때 파일의 카드를 가져옵니다.</p>}
           </details>
+          <div className="qb-form-panel qb-card-goal">
+            <div className="qb-panel-title"><h3><Target size={17} /> 학습 목표</h3></div>
+            <div className="qb-field-row">
+              <label>숙달할 카드 수<input className="qb-input" type="number" min={1} max={cardLimit} value={draft.goalAmount} onChange={(event) => field('goalAmount', event.target.value)} placeholder="선택 사항" /></label>
+              <label>목표 날짜<input className="qb-input" type="datetime-local" disabled={!draft.goalAmount} value={draft.goalDueAt} onChange={(event) => field('goalDueAt', event.target.value)} /></label>
+            </div>
+            {Number(draft.goalAmount) > draft.cards.length + parsed.rows.length && !importFile && <p className="qb-hint">현재 카드 수보다 목표가 높습니다. 게시하기 전에 카드를 더 추가할 수 있어요.</p>}
+          </div>
         </>}
-        <div className="qb-editor-footer">
+        </fieldset>
+        <div className="qb-editor-footer qb-material-editor-footer">
+          <span className="qb-hint"><kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>Enter</kbd> 저장</span>
           <Action disabled={busy} onClick={close}>취소</Action>
-          <button className="qb-action qb-primary" type="submit" disabled={busy}>{busy ? '저장 중…' : '자료 저장'}</button>
+          <button className="qb-action qb-primary" type="submit" aria-keyshortcuts="Control+Enter Meta+Enter" disabled={busy}>{busy ? '저장 중…' : '자료 저장'}</button>
         </div>
       </form>
     </section>
@@ -329,8 +545,9 @@ function Assignment({ material, route, api, notify, manage }) {
   )
 }
 
-function Reports({ path, api }) {
+function Reports({ path, api, goal }) {
   const [students, setStudents] = useState(null)
+  const [query, setQuery] = useState('')
   const [error, setError] = useState('')
   useEffect(() => {
     let active = true
@@ -341,22 +558,62 @@ function Reports({ path, api }) {
     })
     return () => { active = false }
   }, [path, api])
+
+  const visible = students?.filter((student) => searchText(student.name + ' ' + student.username).includes(searchText(query)))
+  const goalStatus = (student) => student.goalMet ? '달성' : '진행 중'
+
+  function downloadReport() {
+    const fields = ['학생', '아이디', '학습', '전체', '숙달', '복습 예정', '마지막 활동']
+    if (goal) fields.push('목표 상태')
+    const rows = students.map((student) => {
+      const row = [student.name, student.username, student.reviewed, student.total, student.mastered, student.due, student.lastReviewedAt ?? '']
+      if (goal) row.push(goalStatus(student))
+      return row
+    })
+    function cell(value) {
+      const text = String(value)
+      const escaped = /^[=+@\-\t\r]/.test(text.trimStart()) ? "'" + text : text
+      return '"' + escaped.replaceAll('"', '""') + '"'
+    }
+    const csv = [fields, ...rows].map((row) => row.map(cell).join(',')).join('\r\n')
+    const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }))
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = '암기카드 학습 현황.csv'
+    anchor.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
   return <div className="qb-form-panel">
-    <div className="qb-panel-title"><h3>학생별 학습 현황</h3></div>
-    {error ? <p role="alert">{error}</p> : !students ? <p aria-live="polite">현황 불러오는 중…</p> : !students.length ? <p className="qb-hint">클래스에 등록된 학생이 없습니다.</p> : (
+    <div className="qb-panel-title qb-report-heading">
+      <h3>학생별 학습 현황</h3>
+      {!!students?.length && <div className="qb-section-actions">
+        <label className="qb-material-search"><Search size={16} /><span className="qb-visually-hidden">학생 검색</span><input type="search" placeholder="학생 검색" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+        <Action onClick={downloadReport}><Download size={16} /> CSV 내보내기</Action>
+      </div>}
+    </div>
+    {error ? <p role="alert">{error}</p> : !students ? <p aria-live="polite">현황 불러오는 중…</p> : !visible.length ? <p className="qb-hint">{query && students.length ? '검색어와 일치하는 학생이 없습니다.' : '클래스에 등록된 학생이 없습니다.'}</p> : (
       <div className="qb-table-scroll"><table className="qb-material-table">
-        <thead><tr><th scope="col">학생</th><th scope="col">학습</th><th scope="col">숙달</th><th scope="col">복습 예정</th><th scope="col">마지막 활동</th></tr></thead>
-        <tbody>{students.map((student) => <tr key={student.id}><th scope="row">{student.name} <span className="qb-detail-type">{student.username}</span></th><td>{student.reviewed} / {student.total}</td><td>{student.mastered}</td><td>{student.due}</td><td>{formatDate(student.lastReviewedAt)}</td></tr>)}</tbody>
+        <thead><tr><th scope="col">학생</th><th scope="col">학습</th><th scope="col">숙달</th><th scope="col">복습 예정</th>{goal && <th scope="col">목표</th>}<th scope="col">마지막 활동</th></tr></thead>
+        <tbody>{visible.map((student) => <tr key={student.id}>
+          <th scope="row">{student.name} <span className="qb-detail-type">{student.username}</span></th>
+          <td>{student.reviewed} / {student.total}</td>
+          <td>{student.mastered}</td>
+          <td>{student.due}</td>
+          {goal && <td><span className={'qb-small-tag' + (student.goalMet ? ' qb-published' : '')}>{goalStatus(student)} · {student.mastered} / {goal.minMastered}</span></td>}
+          <td>{formatDate(student.lastReviewedAt)}</td>
+        </tr>)}</tbody>
       </table></div>
     )}
   </div>
 }
 
-function MaterialDetails({ material, route, api, notify, manage, onEdit, onClose, onSave, onDelete }) {
+function MaterialDetails({ material, route, api, notify, manage, user, onEdit, onClose, onSave, onDuplicate, onDelete }) {
   const [busy, setBusy] = useState(false)
   const [studying, setStudying] = useState(false)
   const [progress, setProgress] = useState([])
   const [report, setReport] = useState(false)
+  const [live, setLive] = useState(false)
   const type = typeDetails[material.type]
   const isCards = material.type === 'cards'
   const externalUrl = safeLink(material.url)
@@ -367,6 +624,18 @@ function MaterialDetails({ material, route, api, notify, manage, onEdit, onClose
     try {
       const result = await api(route + '/publish', { method: 'POST', body: { published: !material.published } })
       onSave(result.material, result.material.published ? '학생에게 자료를 게시했습니다.' : '자료를 초안으로 전환했습니다.')
+    } catch (error) {
+      notify(error.message, 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function duplicate() {
+    setBusy(true)
+    try {
+      const data = await api(route + '/duplicate', { method: 'POST' })
+      onDuplicate(data.material)
     } catch (error) {
       notify(error.message, 'error')
     } finally {
@@ -404,7 +673,8 @@ function MaterialDetails({ material, route, api, notify, manage, onEdit, onClose
     setProgress((previous) => [...previous.filter((item) => item.cardId !== cardId), data.progress])
   }
 
-  if (studying) return <FlashcardStudy material={material} progress={progress} saveResult={saveResult} notify={notify} preview={manage} onExit={() => setStudying(false)} />
+  if (live) return <CardLive material={material} route={route} api={api} manage={manage} user={user} notify={notify} onExit={() => setLive(false)} />
+  if (studying) return <FlashcardStudy material={material} progress={progress} saveResult={saveResult} notify={notify} preview={manage} onExit={() => setStudying(false)} route={route} api={api} />
 
   return (
     <section className="qb-material-detail">
@@ -413,6 +683,7 @@ function MaterialDetails({ material, route, api, notify, manage, onEdit, onClose
         {manage && <div className="qb-section-actions">
           <span className={material.published ? 'qb-small-tag qb-published' : 'qb-small-tag'}>{publishText(material.published)}</span>
           <Action onClick={onEdit} disabled={busy}><Pencil size={15} /> 편집</Action>
+          <Action onClick={duplicate} disabled={busy}><Copy size={15} /> 복제</Action>
           <Action onClick={remove} disabled={busy} className="qb-danger" aria-label="자료 삭제"><Trash2 size={16} /></Action>
           <Action strong onClick={togglePublish} disabled={busy}>{material.published ? '게시 내리기' : '게시'}</Action>
         </div>}
@@ -431,9 +702,15 @@ function MaterialDetails({ material, route, api, notify, manage, onEdit, onClose
       {isCards && <>
         <div className="qb-section-actions">
           <Action strong onClick={startStudy} disabled={busy || !material.cards?.length}><Layers3 size={17} /> {manage ? '학습 미리보기' : '학습 시작'}</Action>
+          {material.published && <Action onClick={() => setLive(true)} disabled={busy || material.cards?.length < 2}>
+            <Radio size={16} /> 라이브 퀴즈
+          </Action>}
+          <CardDeckSheet material={material} />
+          {manage && <ClassCopyDialog material={material} route={route} api={api} notify={notify} />}
           {manage && <Action onClick={() => setReport(!report)} aria-expanded={report}>{report ? '현황 닫기' : '학습 현황'}</Action>}
         </div>
-        {report && <Reports path={route + '/report'} api={api} />}
+        {material.studyGoal && <p className="qb-line-meta qb-study-goal-summary"><Target size={16} /> {material.studyGoal.minMastered}개 카드 숙달{material.studyGoal.dueAt ? ' · ' + formatDate(material.studyGoal.dueAt) + '까지' : ''}</p>}
+        {report && <Reports path={route + '/report'} api={api} goal={material.studyGoal} />}
         {manage && material.cards?.length > 0 && <div className="qb-form-panel">
           <div className="qb-panel-title"><h3>카드 목록 <span>{material.cards.length}개</span></h3></div>
           <div className="qb-cards-preview">
@@ -457,6 +734,9 @@ function MaterialsView({ classroom, user, api, notify }) {
   const [materials, setMaterials] = useState(null)
   const [filter, setFilter] = useState('all')
   const [query, setQuery] = useState('')
+  const searchRef = useRef(null)
+  const addButtonRef = useRef(null)
+  const menuRef = useRef(null)
   const [selection, setSelection] = useState(null)
   const [editor, setEditor] = useState(null)
   const [showTypes, setShowTypes] = useState(false)
@@ -477,6 +757,32 @@ function MaterialsView({ classroom, user, api, notify }) {
     })
     return () => { active = false }
   }, [api, route, reload])
+
+  useEffect(() => {
+    if (selection || editor) return
+    function shortcut(event) {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+      if (event.key === 'Escape' && showTypes) {
+        setShowTypes(false)
+        addButtonRef.current?.focus()
+      }
+      if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey && !editingInput(event.target)) {
+        event.preventDefault()
+        searchRef.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', shortcut)
+    return () => window.removeEventListener('keydown', shortcut)
+  }, [selection, editor, showTypes])
+
+  useEffect(() => {
+    if (!showTypes) return
+    function dismiss(event) {
+      if (!menuRef.current?.contains(event.target)) setShowTypes(false)
+    }
+    document.addEventListener('pointerdown', dismiss)
+    return () => document.removeEventListener('pointerdown', dismiss)
+  }, [showTypes])
 
   async function open(material) {
     setLoading(true)
@@ -515,21 +821,22 @@ function MaterialsView({ classroom, user, api, notify }) {
     return <div className="qb-materials"><MaterialEditor key={editor.material?.id ?? editor.type} material={editor.material} type={editor.type} route={route} api={api} notify={notify} onClose={closeEditor} onSave={store} /></div>
   }
   if (selection) return <div className="qb-materials"><MaterialDetails
-    key={selection.id} material={selection} route={route + '/' + selection.id} api={api} notify={notify} manage={manage}
+    key={selection.id} material={selection} route={route + '/' + selection.id} api={api} notify={notify} manage={manage} user={user}
     onEdit={() => setEditor({ type: selection.type, material: selection })} onClose={() => setSelection(null)} onSave={store}
+    onDuplicate={(material) => { cache(material); setEditor({ type: material.type, material }); notify('복제본을 초안으로 만들었습니다.') }}
     onDelete={() => { setMaterials((list) => list.filter((item) => item.id !== selection.id)); setSelection(null); notify('자료를 삭제했습니다.') }}
   /></div>
 
   const visible = (materials ?? []).filter((material) => {
     if (filter !== 'all' && material.type !== filter) return false
-    return (material.title + ' ' + (material.description ?? '')).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
+    return searchText(material.title + ' ' + (material.description ?? '')).includes(searchText(query))
   })
   return (
     <section className="qb-materials" aria-label="클래스 학습 자료">
       <div className="qb-material-heading">
         <div><h2>학습 자료</h2><p>{classroom.name}의 암기카드, 과제와 수업 자료를 확인하세요.</p></div>
-        {manage && <div className="qb-add-wrap">
-          <Action strong large onClick={() => setShowTypes(!showTypes)} aria-expanded={showTypes}><Plus size={18} /> 새 자료</Action>
+        {manage && <div className="qb-add-wrap" ref={menuRef}>
+          <Action strong large onClick={() => setShowTypes(!showTypes)} ref={addButtonRef} aria-expanded={showTypes}><Plus size={18} /> 새 자료</Action>
           {showTypes && <div className="qb-type-menu">
             {types.map(({ key, label, Icon }) => <button type="button" key={key} onClick={() => { setEditor({ type: key }); setShowTypes(false) }}><Icon size={18} /> {label}</button>)}
           </div>}
@@ -540,11 +847,11 @@ function MaterialsView({ classroom, user, api, notify }) {
           <button className="qb-action" type="button" onClick={() => setFilter('all')} aria-pressed={filter === 'all'}>전체</button>
           {types.map(({ key, label }) => <button className="qb-action" key={key} type="button" onClick={() => setFilter(key)} aria-pressed={filter === key}>{label}</button>)}
         </div>
-        <label className="qb-material-search"><Search size={17} /><span className="qb-visually-hidden">자료 검색</span><input type="search" placeholder="자료 검색" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+        <label className="qb-material-search"><Search size={17} /><span className="qb-visually-hidden">자료 검색</span><input type="search" ref={searchRef} aria-keyshortcuts="/" placeholder="자료 검색" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
       </div>
       {error ? (
         <Empty title="자료를 불러오지 못했습니다."><p role="alert">{error}</p><Action onClick={() => setReload(reload + 1)}>다시 시도</Action></Empty>
-      ) : !materials ? <p className="qb-hint" aria-live="polite">자료를 불러오는 중…</p> : !visible.length ? (
+      ) : !materials ? <MotionSkeleton label="자료를 불러오는 중입니다." /> : !visible.length ? (
         <Empty icon={Layers3} title={materials.length ? '조건에 맞는 자료가 없습니다.' : '등록된 자료가 없습니다.'}>
           {manage && !materials.length && <Action onClick={() => setShowTypes(true)}><Plus size={16} /> 첫 자료 만들기</Action>}
         </Empty>
@@ -634,7 +941,7 @@ export function McpWorkspace({ api, notify }) {
           <dl>
             <dt>클래스</dt><dd>내 클래스 찾기</dd>
             <dt>시험</dt><dd>조회, 생성, 편집, 게시, 게시 내리기, 복제, 삭제</dd>
-            <dt>학습 자료</dt><dd>조회, 생성, 편집, 게시, PDF 업로드, 카드 일괄 등록, 삭제</dd>
+            <dt>학습 자료</dt><dd>조회, 생성, 편집, 게시, 복제, PDF 업로드, 카드 일괄 등록, 삭제</dd>
           </dl>
         </details>
       </div>
