@@ -1,0 +1,29 @@
+{
+  "name": "questionbank",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build --webpack",
+    "start": "next start",
+    "migrate": "node --env-file-if-exists=.env.local scripts/migrate.js",
+    "admin:create": "node --env-file-if-exists=.env.local scripts/admin.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@fontsource-variable/noto-sans-kr": "^5.2.8",
+    "katex": "^0.19.1",
+    "lucide-react": "^0.577.0",
+    "next": "^16.4.6",
+    "pg": "^8.18.0",
+    "playwright-core": "^1.65.2",
+    "quickjs-emscripten": "^0.32.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "read-excel-file": "^8.0.0"
+  }
+}

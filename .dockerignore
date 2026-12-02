@@ -1,0 +1,16 @@
+.git
+.github
+.next
+node_modules
+coverage
+playwright-report
+test-results
+.env*
+!.env.example
+*.pem
+**/*.pem
+*.key
+**/*.key
+*.sql.gz
+*.dump
+*.log

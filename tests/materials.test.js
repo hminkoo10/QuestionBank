@@ -1,0 +1,184 @@
+import assert from 'node:assert/strict';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import pg from 'pg';
+import { parseCsv } from '../lib/material-import.js';
+import { nextReview } from '../lib/materials.js';
+
+test('card data import reads quoted commas, escaped quotes, and multiline fields', () => {
+  assert.deepEqual(
+    parseCsv('\uFEFF앞면,뒷면\r\n"apple, pear","사과\n배"\r\nquote,"he said ""hi"""'),
+    [['앞면', '뒷면'], ['apple, pear', '사과\n배'], ['quote', 'he said "hi"']],
+  );
+  assert.deepEqual(parseCsv('"new\tterm"\t새 용어'), [['new\tterm', '새 용어']]);
+  assert.throws(() => parseCsv('"unterminated'), /따옴표/);
+});
+
+test('review intervals advance after success and reset after a missed card', () => {
+  const now = new Date('2026-12-02T12:00:00Z');
+  const previous = { correct: 3, streak: 2, interval_days: 4 };
+  assert.deepEqual(nextReview(previous, 'good', now), {
+    correct: 4, streak: 3, intervalDays: 8, dueAt: new Date('2026-12-10T12:00:00Z'),
+  });
+  assert.deepEqual(nextReview(previous, 'again', now), {
+    correct: 3, streak: 0, intervalDays: 0, dueAt: new Date('2026-12-02T12:05:00Z'),
+  });
+});
+
+const database = process.env.TEST_DATABASE_URL;
+
+test('class materials enforce membership, progress, submissions, PDFs and MCP token revocation', { skip: !database }, async () => {
+  const schema = `materials_test_${randomUUID().replaceAll('-', '')}`;
+  const control = new pg.Pool({ connectionString: database });
+  await control.query(`CREATE SCHEMA ${schema}`);
+  const url = new URL(database);
+  url.searchParams.set('options', `-c search_path=${schema}`);
+  const previous = process.env.DATABASE_URL;
+  process.env.DATABASE_URL = url.href;
+  const { getPool, HttpError, query } = await import('../lib/db.js');
+  const { routes: materialRoutes } = await import('../lib/materials.js');
+  const { routes: mcpRoutes } = await import('../lib/mcp.js');
+
+  async function actor(role) {
+    const username = `${role}_${randomUUID().slice(0, 8)}`;
+    const { rows: [user] } = await query(
+      "INSERT INTO users (username, name, role, password_hash, status) VALUES ($1,$1,$2,'unused','active') RETURNING id",
+      [username, role],
+    );
+    const token = randomBytes(32).toString('base64url');
+    const digest = createHash('sha256').update(token).digest('hex');
+    await query("INSERT INTO sessions VALUES ($1,$2,now()+interval '1 day')", [digest, user.id]);
+    return { id: user.id, cookie: `qb_session=${token}` };
+  }
+
+  async function call(path, { method = 'GET', input, cookie, token, status = 200, binary = false } = {}) {
+    const url = `https://qbank.test/api/${path}`;
+    const headers = new Headers();
+    if (cookie) headers.set('Cookie', cookie);
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    let body = input;
+    if (input !== undefined && !(input instanceof FormData)) {
+      headers.set('Content-Type', 'application/json');
+      body = JSON.stringify(input);
+    }
+    const request = new Request(url, { method, headers, body });
+    const handler = path.startsWith('mcp') ? mcpRoutes : materialRoutes;
+    const response = await handler({ request }, path.split('/'));
+    assert.equal(response.status, status);
+    return binary ? response : response.json();
+  }
+
+  function fails(work, status) {
+    return assert.rejects(work, (error) => error instanceof HttpError && error.status === status);
+  }
+
+  try {
+    for (const file of ['001-accounts.sql', '002-exams.sql', '003-materials.sql', '004-credential-epoch.sql']) {
+      await query(await readFile(new URL(`../db/${file}`, import.meta.url), 'utf8'));
+    }
+    const teacher = await actor('teacher');
+    const outsider = await actor('teacher');
+    const student = await actor('student');
+    const { rows: [{ id: classId }] } = await query("INSERT INTO classes (name) VALUES ('교실') RETURNING id");
+    await query("INSERT INTO class_members (class_id,user_id,role) VALUES ($1,$2,'owner'),($1,$3,'student')",
+      [classId, teacher.id, student.id]);
+    const path = `classes/${classId}/materials`;
+    const { material: deck } = await call(path, {
+      method: 'POST', cookie: teacher.cookie, input: { type: 'cards', title: '단어장' }, status: 201,
+    });
+    const deckPath = `${path}/${deck.id}`;
+    assert.deepEqual((await call(path, { cookie: student.cookie })).materials, []);
+    await fails(() => call(deckPath, { cookie: student.cookie }), 404);
+    await fails(() => call(`${deckPath}/publish`, { method: 'POST', cookie: teacher.cookie, input: { published: true } }), 400);
+
+    const imported = await call(`${deckPath}/cards/import`, {
+      method: 'POST', cookie: teacher.cookie, input: { text: '앞면,뒷면\nforest,숲\nriver,강' },
+    });
+    assert.equal(imported.imported, 2);
+    await call(`${deckPath}/publish`, { method: 'POST', cookie: teacher.cookie, input: { published: true } });
+    const summary = (await call(path, { cookie: student.cookie })).materials[0];
+    assert.equal(summary.cardCount, 2);
+    assert.equal(summary.cards.length, 0);
+    assert.equal((await call(deckPath, { cookie: student.cookie })).material.cards.length, 2);
+    await fails(() => call(`${deckPath}/report`, { cookie: student.cookie }), 403);
+    await fails(() => call(deckPath, { cookie: outsider.cookie }), 404);
+    await call(`${deckPath}/progress`, {
+      method: 'POST', cookie: student.cookie, input: { cardId: imported.material.cards[0].id, mode: 'write', result: 'easy' },
+    });
+    const report = (await call(`${deckPath}/report`, { cookie: teacher.cookie })).students;
+    assert.equal(report[0].reviewed, 1);
+    assert.equal(report[0].total, 2);
+
+    const { material: pdf } = await call(path, {
+      method: 'POST', cookie: teacher.cookie, input: { type: 'pdf', title: '자료' }, status: 201,
+    });
+    const form = new FormData();
+    form.append('file', new Blob(['%PDF-1.7\n%%EOF'], { type: 'application/pdf' }), '교실 자료.pdf');
+    const pdfPath = `${path}/${pdf.id}`;
+    const uploaded = await call(`${pdfPath}/upload`, { method: 'POST', cookie: teacher.cookie, input: form });
+    assert.equal(uploaded.material.fileName, '교실 자료.pdf');
+    await fails(() => call(`${pdfPath}/file`, { cookie: student.cookie }), 404);
+    await call(`${pdfPath}/publish`, { method: 'POST', cookie: teacher.cookie, input: { published: true } });
+    const download = await call(`${pdfPath}/file`, { cookie: student.cookie, binary: true });
+    assert.equal(download.headers.get('content-type'), 'application/pdf');
+    assert.equal(await download.text(), '%PDF-1.7\n%%EOF');
+
+    const { material: assignment } = await call(path, {
+      method: 'POST', cookie: teacher.cookie, input: { type: 'assignment', title: '과제', points: 5 }, status: 201,
+    });
+    const assignmentPath = `${path}/${assignment.id}`;
+    await call(`${assignmentPath}/publish`, { method: 'POST', cookie: teacher.cookie, input: { published: true } });
+    await call(`${assignmentPath}/submissions`, { method: 'POST', cookie: student.cookie, input: { content: '답변' } });
+    const result = await call(`${assignmentPath}/submissions/${student.id}`, {
+      method: 'PATCH', cookie: teacher.cookie, input: { score: 4, feedback: '좋아요.' },
+    });
+    assert.equal(result.submission.score, 4);
+    const { submissions } = await call(`${assignmentPath}/submissions`, { cookie: student.cookie });
+    assert.equal(submissions[0].feedback, '좋아요.');
+    await fails(() => call(`${assignmentPath}/submissions`, {
+      method: 'POST', cookie: student.cookie, input: { content: '재제출' },
+    }), 409);
+
+    await fails(() => call('mcp/tokens', { method: 'POST', cookie: student.cookie, input: { label: '학생' } }), 403);
+    const { token } = await call('mcp/tokens', {
+      method: 'POST', cookie: teacher.cookie, input: { label: '개발 테스트' }, status: 201,
+    });
+
+    const rpc = (method, params, options = {}) => call('mcp', {
+      method: 'POST', token, input: { jsonrpc: '2.0', id: 1, method, params }, ...options,
+    });
+    const initialized = await rpc('initialize', { protocolVersion: '2025-11-25' });
+    assert.equal(initialized.result.protocolVersion, '2025-11-25');
+    const created = await rpc('tools/call', {
+      name: 'materials_create',
+      arguments: { classId, material: { type: 'notice', title: 'MCP 공지' } },
+    });
+    assert.equal(created.result.structuredContent.material.title, 'MCP 공지');
+    const exam = await rpc('tools/call', {
+      name: 'exams_create',
+      arguments: { classId, exam: { title: 'MCP 시험', subject: '국어', questions: [
+        { type: 'short', prompt: '대표 답을 고르세요.', correct: ['답'], points: 3 },
+      ] } },
+    });
+    assert.equal(exam.result.structuredContent.exam.title, 'MCP 시험');
+
+    const { token: outsiderToken } = await call('mcp/tokens', {
+      method: 'POST', cookie: outsider.cookie, input: { label: '외부 교사' }, status: 201,
+    });
+    const denied = await rpc('tools/call', {
+      name: 'materials_get',
+      arguments: { classId, id: deck.id },
+    }, { token: outsiderToken });
+    assert.equal(denied.result.isError, true);
+    assert.equal('structuredContent' in denied.result, false);
+    await query('UPDATE users SET credential_epoch=credential_epoch+1 WHERE id=$1', [teacher.id]);
+    await rpc('tools/list', null, { status: 401, binary: true });
+  } finally {
+    await getPool().end();
+    await control.query(`DROP SCHEMA ${schema} CASCADE`);
+    await control.end();
+    if (previous === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previous;
+  }
+});

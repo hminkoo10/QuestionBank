@@ -1,0 +1,332 @@
+"use client";
+
+import {cloneElement, useEffect, useId, useState} from "react";
+import {ArrowDown, ArrowLeft, ArrowUp, Copy, Eye, Plus, Trash2} from "lucide-react";
+import {ExamText, NUMBERS, QuestionBody, RELEASES, SUBJECTS, TYPES, method} from "./examPresentation";
+
+const emptySettings = {durationMinutes: 50, opensAt: null, closesAt: null, maxAttempts: 1, shuffleQuestions: false, shuffleChoices: false, release: "manual"};
+const defaultExam = {title: "", subject: "국어", description: "", settings: emptySettings, passages: [], questions: []};
+const newQuestion = () => ({
+  id: crypto.randomUUID(), type: "single", prompt: "", choices: ["", "", "", "", ""],
+  correct: [], points: 1, explanation: "", passageId: null, imageUrl: "", table: [], language: "javascript", testCases: [],
+});
+const draftDate = date => date ? new Date(new Date(date).getTime() + 9 * 3600 * 1000).toISOString().slice(0, 16) : "";
+const dateValue = input => input ? new Date(`${input}+09:00`).toISOString() : null;
+
+function Field({label, details, children, className = ""}) {
+  const id = useId();
+  const hintId = details ? `${id}-hint` : undefined;
+  return <div className={`qb-exam-field ${className}`}>
+    <label htmlFor={id}>{label}</label>
+    {cloneElement(children, {id, "aria-describedby": hintId})}
+    {details && <small id={hintId}>{details}</small>}
+  </div>;
+}
+
+function IconButton({label, icon: Icon, ...props}) {
+  return <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label={label} title={label} {...props}><Icon size={15} aria-hidden="true" /></button>;
+}
+
+function reorder(items, index, direction) {
+  const updated = [...items];
+  [updated[index], updated[index + direction]] = [updated[index + direction], updated[index]];
+  return updated;
+}
+
+function Settings({settings, change}) {
+  return <div className="qb-exam-form-grid">
+    <Field label="제한 시간 (분)" details="0은 시간 제한 없음">
+      <input type="number" min="0" max="720" value={settings.durationMinutes} onChange={e => change("durationMinutes", Number(e.target.value))} />
+    </Field>
+    <Field label="최대 응시 횟수">
+      <input type="number" min="1" max="50" value={settings.maxAttempts} onChange={e => change("maxAttempts", Number(e.target.value))} />
+    </Field>
+    <Field label="응시 시작 (KST)">
+      <input type="datetime-local" value={draftDate(settings.opensAt)} onChange={e => change("opensAt", dateValue(e.target.value))} />
+    </Field>
+    <Field label="응시 종료 (KST)">
+      <input type="datetime-local" value={draftDate(settings.closesAt)} onChange={e => change("closesAt", dateValue(e.target.value))} />
+    </Field>
+    <Field label="정답·해설 공개" className="qb-exam-wide">
+      <select value={settings.release} onChange={e => change("release", e.target.value)}>
+        {Object.entries(RELEASES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </select>
+    </Field>
+    <label className="qb-exam-check"><input type="checkbox" checked={settings.shuffleQuestions} onChange={e => change("shuffleQuestions", e.target.checked)} /> 문항 순서 섞기</label>
+    <label className="qb-exam-check"><input type="checkbox" checked={settings.shuffleChoices} onChange={e => change("shuffleChoices", e.target.checked)} /> 선택지 순서 섞기</label>
+  </div>;
+}
+
+function Options({question, update}) {
+  const multiple = question.type === "multiple";
+  function toggle(index) {
+    const current = [...question.correct];
+    update({correct: multiple ? current.includes(index) ? current.filter(value => value !== index) : [...current, index] : [index]});
+  }
+
+  function remove(index) {
+    update({
+      choices: question.choices.filter((_, i) => i !== index),
+      correct: question.correct.filter(i => i !== index).map(i => i > index ? i - 1 : i),
+    });
+  }
+
+  return <fieldset className="qb-exam-option-editor">
+    <legend>선택지와 정답</legend>
+    <p>정답인 선택지의 번호를 표시하세요.</p>
+    {question.choices.map((choice, index) => <div className="qb-exam-input-row" key={index}>
+      <label className="qb-exam-choice-mark">
+        <input aria-label={`선택지 ${index + 1}번을 정답으로 지정`} type={multiple ? "checkbox" : "radio"} checked={question.correct.includes(index)} name={multiple ? undefined : `correct-${question.id}`} onChange={() => toggle(index)} />
+        {NUMBERS[index] ?? index + 1}
+      </label>
+      <input aria-label={`선택지 ${index + 1}`} value={choice} onChange={e => update({choices: question.choices.map((value, i) => i === index ? e.target.value : value)})} />
+      <IconButton label="선택지 삭제" icon={Trash2} onClick={() => remove(index)} disabled={question.choices.length <= 2} />
+    </div>)}
+    <button className="qb-exam-button" type="button" disabled={question.choices.length >= 12} onClick={() => update({choices: [...question.choices, ""]})}><Plus size={15} /> 선택지 추가</button>
+  </fieldset>;
+}
+
+function CodeCases({cases, update}) {
+  return <fieldset className="qb-exam-option-editor">
+    <legend>자동 채점 테스트</legend>
+    <p>학생은 JavaScript <code>solve(input)</code> 함수를 작성합니다. 입력은 문자열이며 반환값을 아래 예상 출력과 비교합니다.</p>
+    {cases.map((entry, index) => <div className="qb-exam-test-case" key={index}>
+      <Field label={`입력 ${index + 1}`}><textarea rows="2" value={entry.input} onChange={e => update(cases.map((value, i) => i === index ? {...value, input: e.target.value} : value))} /></Field>
+      <Field label="예상 출력"><textarea rows="2" value={entry.output} onChange={e => update(cases.map((value, i) => i === index ? {...value, output: e.target.value} : value))} /></Field>
+      <IconButton label="테스트 삭제" icon={Trash2} onClick={() => update(cases.filter((_, i) => i !== index))} />
+    </div>)}
+    <button type="button" className="qb-exam-button" disabled={cases.length >= 10} onClick={() => update([...cases, {input: "", output: ""}])}><Plus size={15} /> 테스트 추가</button>
+  </fieldset>;
+}
+
+function TableEditor({rows, update}) {
+  const width = rows[0]?.length ?? 2;
+  return <div className="qb-exam-table-editor">
+    {rows.length > 0 && <div className="qb-exam-table-wrap">
+      <table aria-label="표 편집"><tbody>{rows.map((row, y) => <tr key={y}>
+        {row.map((cell, x) => <td key={x}><input aria-label={`${y + 1}행 ${x + 1}열`} value={cell} onChange={e => update(rows.map((r, index) => index === y ? r.map((c, index) => index === x ? e.target.value : c) : r))} /></td>)}
+        <td><IconButton label={`${y + 1}행 삭제`} icon={Trash2} onClick={() => update(rows.filter((_, index) => index !== y))} /></td>
+      </tr>)}</tbody></table>
+    </div>}
+    <div className="qb-exam-inline-actions">
+      <button type="button" className="qb-exam-button" disabled={rows.length >= 40} onClick={() => update([...rows, Array(width).fill("")])}><Plus size={15} /> 행 추가</button>
+      {rows.length > 0 && <>
+        <button type="button" className="qb-exam-button" disabled={width >= 15} onClick={() => update(rows.map(row => [...row, ""]))}><Plus size={15} /> 열 추가</button>
+        <button type="button" className="qb-exam-button" disabled={width <= 1} onClick={() => update(rows.map(row => row.slice(0, -1)))}>마지막 열 삭제</button>
+      </>}
+    </div>
+  </div>;
+}
+
+function QuestionEditor({question, passages, update, showError}) {
+  const [preview, setPreview] = useState(false);
+  const [imageError, setImageError] = useState("");
+  function changeType(type) {
+    update({type, correct: [], choices: ["single", "multiple"].includes(type) && question.choices.length < 2 ? ["", "", "", "", ""] : question.choices});
+  }
+
+  function upload(file) {
+    if (!file) return;
+    setImageError("");
+    if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type) || file.size > 374_000) {
+      setImageError("374 KB 이하 PNG, JPG, WebP, GIF 파일을 선택하세요.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.addEventListener("load", () => update({imageUrl: reader.result}));
+    reader.addEventListener("error", () => showError("이미지를 읽지 못했습니다."));
+    reader.readAsDataURL(file);
+  }
+
+  return <div className="qb-exam-question-edit">
+    <button type="button" className="qb-exam-button qb-exam-preview-toggle" onClick={() => setPreview(!preview)}><Eye size={16} /> {preview ? "편집으로 돌아가기" : "미리보기"}</button>
+    {preview ? <div className="qb-exam-preview">
+      <QuestionBody question={question} passage={passages.find(passage => passage.id === question.passageId)} />
+      {["single", "multiple"].includes(question.type) && <ol className="qb-exam-preview-choices">
+        {question.choices.map((choice, index) => <li key={index}><span>{NUMBERS[index] ?? index + 1}</span><ExamText>{choice}</ExamText></li>)}
+      </ol>}
+    </div> : <>
+      <div className="qb-exam-form-grid">
+        <Field label="문항 유형"><select value={question.type} onChange={e => changeType(e.target.value)}>
+          {Object.entries(TYPES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select></Field>
+        <Field label="배점"><input type="number" min="1" max="100" value={question.points} onChange={e => update({points: Number(e.target.value)})} /></Field>
+        <Field label="공통 지문" className="qb-exam-wide"><select value={question.passageId || ""} onChange={e => update({passageId: e.target.value || null})}>
+          <option value="">연결된 지문 없음</option>
+          {passages.map((passage, index) => <option key={passage.id} value={passage.id}>{passage.title || `지문 ${index + 1}`}</option>)}
+        </select></Field>
+        <Field label="문제" details="인라인 수식은 $…$, 독립 수식은 $$…$$, 코드 블록은 백틱 3개로 감싸세요." className="qb-exam-wide">
+          <textarea rows="6" placeholder="문제를 입력하세요" value={question.prompt} onChange={e => update({prompt: e.target.value})} />
+        </Field>
+      </div>
+      {["single", "multiple"].includes(question.type) && <Options question={question} update={update} />}
+      {question.type === "short" && <Field label="허용 정답" details="정답으로 인정할 표현을 한 줄에 하나씩 입력하세요.">
+        <textarea rows="3" value={question.correct.join("\n")} onChange={e => update({correct: e.target.value.split("\n")})} />
+      </Field>}
+      {question.type === "code" && <CodeCases cases={question.testCases ?? []} update={testCases => update({testCases, language: "javascript"})} />}
+      <details className="qb-exam-editor-details">
+        <summary>이미지와 표</summary>
+        <div className="qb-exam-stack">
+          <Field label="이미지 파일"><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={e => {
+            upload(e.target.files?.[0]);
+            e.target.value = "";
+          }} /></Field>
+          {imageError && <p role="alert" className="qb-exam-error">{imageError}</p>}
+          {question.imageUrl && <div className="qb-exam-inline-actions"><IconButton label="이미지 제거" icon={Trash2} onClick={() => update({imageUrl: ""})} /></div>}
+          <TableEditor rows={question.table ?? []} update={table => update({table})} />
+        </div>
+      </details>
+      <Field label={question.type === "essay" ? "모범 답안 또는 채점 기준" : "정답 해설"}>
+        <textarea rows="3" placeholder="정답 근거 또는 풀이를 입력하세요" value={question.explanation} onChange={e => update({explanation: e.target.value})} />
+      </Field>
+    </>}
+  </div>;
+}
+
+function PassageEditor({passages, update, remove}) {
+  return <div className="qb-exam-stack">
+    {passages.length === 0 && <p className="qb-exam-muted">지문을 추가한 뒤 각 문제에서 지문을 연결할 수 있습니다.</p>}
+    {passages.map((passage, index) => <div className="qb-exam-edit-passage" key={passage.id}>
+      <div className="qb-exam-subhead"><h4>지문 {index + 1}</h4><IconButton label={`지문 ${index + 1} 삭제`} icon={Trash2} onClick={() => remove(passage.id)} /></div>
+      <Field label="지문 제목"><input value={passage.title} onChange={e => update(passages.map(item => item.id === passage.id ? {...item, title: e.target.value} : item))} /></Field>
+      <Field label="지문 내용"><textarea rows="7" value={passage.content} onChange={e => update(passages.map(item => item.id === passage.id ? {...item, content: e.target.value} : item))} /></Field>
+    </div>)}
+    <button type="button" className="qb-exam-button" disabled={passages.length >= 100} onClick={() => update([...passages, {id: crypto.randomUUID(), title: "", content: ""}])}><Plus size={15} /> 지문 추가</button>
+  </div>;
+}
+
+export default function ExamEditor({exam, base, api, onBack, onSaved}) {
+  const [draft, setDraft] = useState(exam ? {...exam, settings: {...emptySettings, ...exam.settings}} : defaultExam);
+  const [tab, setTab] = useState(exam ? "questions" : "details");
+  const [selected, setSelected] = useState(exam?.questions[0]?.id ?? "");
+  const [dirty, setDirty] = useState(false);
+  const [pending, setPending] = useState("");
+  const [error, setError] = useState("");
+  const questionIndex = draft.questions.findIndex(question => question.id === selected);
+  const question = draft.questions[questionIndex];
+
+  useEffect(() => {
+    if (!dirty) return;
+    function prompt(event) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+    window.addEventListener("beforeunload", prompt);
+    return () => window.removeEventListener("beforeunload", prompt);
+  }, [dirty]);
+
+  function change(partial) {
+    setDraft(current => ({...current, ...partial}));
+    setDirty(true);
+  }
+
+  function updateQuestion(partial) {
+    setDraft(current => ({...current, questions: current.questions.map(item => item.id === selected ? {...item, ...partial} : item)}));
+    setDirty(true);
+  }
+
+  function newItem() {
+    const item = newQuestion();
+    change({questions: [...draft.questions, item]});
+    setSelected(item.id);
+    setTab("questions");
+  }
+
+  function deleteItem() {
+    const questions = draft.questions.filter(item => item.id !== selected);
+    setSelected(questions[Math.min(questionIndex, questions.length - 1)]?.id ?? "");
+    change({questions});
+  }
+
+  function duplicateItem() {
+    const item = {...question, id: crypto.randomUUID()};
+    change({questions: [...draft.questions.slice(0, questionIndex + 1), item, ...draft.questions.slice(questionIndex + 1)]});
+    setSelected(item.id);
+  }
+
+  async function save(publish) {
+    if (pending) return;
+    setError("");
+    if (!draft.title.trim()) {
+      setTab("details");
+      setError("시험 이름을 입력하세요.");
+      return;
+    }
+    setPending(publish ? "게시 중…" : "저장 중…");
+    try {
+      const body = {...draft, questions: draft.questions.map(item => ({...item, correct: item.type === "short" ? item.correct.map(value => value.trim()).filter(Boolean) : item.correct}))};
+      const result = draft.id ? await api(`${base}/${draft.id}`, method("PUT", body)) : await api(base, method("POST", body));
+      setDraft(result.exam);
+      setDirty(false);
+      if (publish) {
+        const published = await api(`${base}/${result.exam.id}/publish`, method("POST"));
+        onSaved(published.exam, exam?.publishedAt ? "시험 변경사항을 게시했습니다." : "시험을 게시했습니다.");
+      } else {
+        onSaved(result.exam, "초안을 저장했습니다.");
+      }
+    } catch (failure) {
+      setError(failure.message || "시험을 저장하지 못했습니다.");
+    } finally {
+      setPending("");
+    }
+  }
+
+  return <div className="qb-exam-workspace">
+    <header className="qb-exam-page-heading">
+      <div>
+        <button type="button" className="qb-exam-back" onClick={() => (!dirty || window.confirm("저장하지 않은 변경사항이 있습니다. 나갈까요?")) && onBack()}><ArrowLeft size={16} /> 시험 목록</button>
+        <h2>{draft.title || "새 시험 만들기"}</h2>
+        <p>{exam?.publishedAt ? "기존에 시작한 응시에는 게시 당시의 문항과 채점 기준이 유지됩니다." : "시험 설정을 정하고 클래스 학생에게 게시하세요."}</p>
+      </div>
+      <div className="qb-exam-inline-actions">
+        <button type="button" className="qb-exam-button" disabled={Boolean(pending)} onClick={() => save(false)}>초안 저장</button>
+        <button type="button" className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} onClick={() => save(true)}>{pending || (exam?.publishedAt ? "변경사항 게시" : "게시하기")}</button>
+      </div>
+    </header>
+    {error && <p role="alert" className="qb-exam-error">{error}</p>}
+    <div className="qb-exam-tabs" aria-label="시험 편집 항목">
+      {[["details", "시험 설정"], ["questions", `문항 ${draft.questions.length}`], ["passages", `공통 지문 ${draft.passages.length}`]].map(([id, label]) =>
+        <button type="button" aria-pressed={tab === id} key={id} onClick={() => setTab(id)}>{label}</button>
+      )}
+    </div>
+    {tab === "details" && <section className="qb-exam-panel qb-exam-stack">
+      <div className="qb-exam-form-grid">
+        <Field label="시험 이름"><input autoComplete="off" value={draft.title} onChange={e => change({title: e.target.value})} placeholder="예: 12월 수학 모의고사" /></Field>
+        <Field label="과목"><select value={draft.subject} onChange={e => change({subject: e.target.value})}>
+          {SUBJECTS.map(subject => <option key={subject}>{subject}</option>)}
+        </select></Field>
+        <Field label="시험 안내" className="qb-exam-wide"><textarea rows="3" value={draft.description} onChange={e => change({description: e.target.value})} placeholder="학생이 응시 전에 읽을 안내를 작성하세요" /></Field>
+      </div>
+      <hr />
+      <Settings settings={draft.settings} change={(key, value) => change({settings: {...draft.settings, [key]: value}})} />
+    </section>}
+    {tab === "passages" && <section className="qb-exam-panel">
+      <PassageEditor passages={draft.passages} update={passages => change({passages})} remove={id => change({
+        passages: draft.passages.filter(item => item.id !== id),
+        questions: draft.questions.map(item => item.passageId === id ? {...item, passageId: null} : item),
+      })} />
+    </section>}
+    {tab === "questions" && <div className="qb-exam-two-column">
+      <aside className="qb-exam-panel qb-exam-question-list">
+        <button type="button" className="qb-exam-button qb-exam-primary" disabled={draft.questions.length >= 100} onClick={newItem}><Plus size={16} /> 문항 추가</button>
+        {draft.questions.map((item, index) => <button type="button" key={item.id} aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}>
+          <span>{String(index + 1).padStart(2, "0")}</span><span>{item.prompt.trim().split("\n")[0] || TYPES[item.type]}<small>{TYPES[item.type]} · {item.points}점</small></span>
+        </button>)}
+      </aside>
+      <section className="qb-exam-panel">
+        {question ? <>
+          <div className="qb-exam-subhead">
+            <h3>문항 {questionIndex + 1}</h3>
+            <div className="qb-exam-inline-actions">
+              <IconButton label="문항 위로 이동" icon={ArrowUp} disabled={questionIndex === 0} onClick={() => change({questions: reorder(draft.questions, questionIndex, -1)})} />
+              <IconButton label="문항 아래로 이동" icon={ArrowDown} disabled={questionIndex === draft.questions.length - 1} onClick={() => change({questions: reorder(draft.questions, questionIndex, 1)})} />
+              <IconButton label="문항 복제" icon={Copy} disabled={draft.questions.length >= 100} onClick={duplicateItem} />
+              <IconButton label="문항 삭제" icon={Trash2} onClick={deleteItem} />
+            </div>
+          </div>
+          <QuestionEditor key={selected} question={question} passages={draft.passages} update={updateQuestion} showError={setError} />
+        </> : <div className="qb-exam-empty"><h3>아직 문항이 없습니다</h3><p>문항을 추가해 시험지를 구성하세요.</p><button type="button" className="qb-exam-button" onClick={newItem}><Plus size={16} /> 첫 문항 추가</button></div>}
+      </section>
+    </div>}
+  </div>;
+}
