@@ -18,7 +18,7 @@
 }
 
 .qb-materials h2 {
-  font-size: clamp(1.35rem, 2.2vw, 1.65rem);
+  font-size: clamp(21px, 2.2vw, 26px);
   font-weight: 740;
   letter-spacing: -.045em;
   line-height: 1.17;
@@ -26,7 +26,7 @@
 }
 
 .qb-materials h3 {
-  font-size: 1.05rem;
+  font-size: 17px;
   font-weight: 690;
   letter-spacing: -.018em;
   overflow-wrap: anywhere;
@@ -55,7 +55,7 @@
 .qb-detail-heading p {
   margin-top: 8px;
   color: var(--qb-muted);
-  font-size: .92rem;
+  font-size: 14px;
   line-height: 1.65;
 }
 
@@ -89,7 +89,7 @@
   cursor: pointer;
   display: inline-flex;
   flex: none;
-  font-size: .83rem;
+  font-size: 13.5px;
   font-weight: 650;
   gap: 7px;
   justify-content: center;
@@ -147,7 +147,7 @@
   color: var(--qb-ink);
   cursor: pointer;
   display: flex;
-  font-size: .85rem;
+  font-size: 13.5px;
   gap: 9px;
   padding: 8px 9px;
   text-align: left;
@@ -216,11 +216,40 @@
   min-width: 0;
   outline: 0;
   width: 130px;
-  font-size: .84rem;
+  font-size: 13.5px;
 }
 
 .qb-material-search:focus-within {
   border-color: var(--qb-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--qb-accent) 16%, transparent);
+}
+
+.qb-material-search {
+  transition: border-color .16s ease, box-shadow .2s ease;
+}
+
+@media (max-width: 600px) {
+  .qb-material-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .qb-material-filters {
+    flex-wrap: nowrap;
+    margin-inline: -4px;
+    overflow-x: auto;
+    padding: 2px 4px;
+    scrollbar-width: none;
+  }
+
+  .qb-material-filters .qb-action {
+    flex: none;
+  }
+
+  .qb-material-search input {
+    width: 100%;
+  }
 }
 
 .qb-material-search input:focus-visible {
@@ -271,7 +300,7 @@
   color: var(--qb-muted);
   display: inline-flex;
   flex: none;
-  font-size: .72rem;
+  font-size: 11.5px;
   font-weight: 630;
   padding: 4px 8px;
 }
@@ -294,7 +323,7 @@
 .qb-tile-progress {
   color: var(--qb-muted);
   display: grid;
-  font-size: .77rem;
+  font-size: 12.5px;
   gap: 5px;
   margin-top: 8px;
 }
@@ -325,7 +354,7 @@
 }
 
 .qb-tile-body strong {
-  font-size: 1.01rem;
+  font-size: 16px;
   font-weight: 700;
   letter-spacing: -.02em;
   overflow-wrap: anywhere;
@@ -336,7 +365,7 @@
 .qb-tile-description,
 .qb-line-meta {
   color: var(--qb-muted);
-  font-size: .77rem;
+  font-size: 12.5px;
   line-height: 1.45;
 }
 
@@ -358,7 +387,7 @@
   flex: none;
 }
 
-.qb-empty,
+.qb-materials .qb-empty,
 .qb-study-result {
   align-items: center;
   background: var(--qb-paper);
@@ -373,7 +402,7 @@
   text-align: center;
 }
 
-.qb-empty strong {
+.qb-materials .qb-empty strong {
   color: var(--qb-ink);
 }
 
@@ -419,15 +448,15 @@
 }
 
 .qb-form-panel .qb-hint,
-.qb-hint {
+.qb-materials .qb-hint {
   color: var(--qb-muted);
-  font-size: .87rem;
+  font-size: 14px;
   line-height: 1.65;
 }
 
 .qb-panel-title h3 > span {
   color: var(--qb-muted);
-  font-size: .77rem;
+  font-size: 12.5px;
   font-weight: 550;
   margin-left: 5px;
 }
@@ -435,13 +464,13 @@
 .qb-materials label:not(.qb-material-search, .qb-file-label, .qb-check, .qb-upload-box) {
   display: grid;
   gap: 6px;
-  font-size: .84rem;
+  font-size: 13.5px;
   font-weight: 630;
 }
 
 .qb-materials .qb-input {
   box-sizing: border-box;
-  font-size: .89rem;
+  font-size: 14px;
   font-weight: 450;
   line-height: 1.5;
   min-width: 0;
@@ -469,15 +498,15 @@
   min-width: 0;
 }
 
-.qb-check {
+.qb-materials .qb-check {
   align-items: center;
   display: inline-flex;
-  font-size: .85rem;
+  font-size: 13.5px;
   gap: 8px;
   min-height: 39px;
 }
 
-.qb-check input {
+.qb-materials .qb-check input {
   accent-color: var(--qb-accent);
 }
 
@@ -492,12 +521,12 @@
 
 .qb-card-editor-heading > span {
   color: var(--qb-muted);
-  font-size: .8rem;
+  font-size: 13px;
   font-weight: 640;
 }
 
 .qb-editor-controls .qb-action {
-  font-size: .75rem;
+  font-size: 12px;
   min-height: 30px;
   padding: 5px 8px;
 }
@@ -528,7 +557,7 @@
 
 .qb-upload-box > div > span {
   color: var(--qb-muted);
-  font-size: .78rem;
+  font-size: 12.5px;
 }
 
 .qb-file-label {
@@ -575,6 +604,15 @@
   line-height: 1.75;
 }
 
+/* Reading passages get a book-like measure and leading. */
+.qb-material-text[data-type='passage'] {
+  max-width: 70ch;
+  font-size: 17px;
+  line-height: 1.85;
+  letter-spacing: -.005em;
+  word-break: keep-all;
+}
+
 .qb-line-meta {
   align-items: center;
   display: flex;
@@ -602,7 +640,7 @@
 
 .qb-material-table :is(th, td) {
   border-bottom: 1px solid var(--qb-line);
-  font-size: .86rem;
+  font-size: 14px;
   padding: 10px 12px;
 }
 
@@ -676,7 +714,7 @@
 
 .qb-study-progress span {
   color: var(--qb-muted);
-  font-size: .82rem;
+  font-size: 13px;
 }
 
 .qb-study-progress progress {
@@ -686,7 +724,7 @@
 }
 
 .qb-study-prompt h3 {
-  font-size: clamp(1.35rem, 3.4vw, 2.1rem);
+  font-size: clamp(21.5px, 3.4vw, 33.5px);
   font-weight: 720;
   letter-spacing: -.025em;
   max-width: 100%;
@@ -748,7 +786,7 @@
 
 .qb-study-feedback p {
   color: var(--qb-accent);
-  font-size: .86rem;
+  font-size: 14px;
   overflow-wrap: anywhere;
   text-align: left;
 }
@@ -813,7 +851,7 @@
 
 .qb-mcp-secret > span {
   color: var(--qb-muted);
-  font-size: .83rem;
+  font-size: 13.5px;
 }
 
 .qb-mcp-config {
@@ -821,14 +859,14 @@
   border: 1px solid var(--qb-line);
   border-radius: 8px;
   color: var(--qb-ink);
-  font-size: .85rem;
+  font-size: 13.5px;
   line-height: 1.6;
   margin: 0;
   overflow-x: auto;
   padding: 17px;
 }
 
-.qb-error {
+.qb-materials .qb-error {
   color: #a13732;
 }
 
@@ -878,13 +916,13 @@
 .qb-mcp-tools summary {
   color: var(--qb-accent);
   cursor: pointer;
-  font-size: .86rem;
+  font-size: 14px;
   font-weight: 630;
 }
 
 .qb-mcp-tools dl {
   display: grid;
-  font-size: .85rem;
+  font-size: 13.5px;
   gap: 8px 15px;
   grid-template-columns: auto 1fr;
   line-height: 1.45;
@@ -958,7 +996,7 @@
   color: var(--qb-accent);
   display: flex;
   flex-wrap: wrap;
-  font-size: .82rem;
+  font-size: 13px;
   gap: 9px;
   justify-content: space-between;
   padding: 7px 10px;
@@ -1007,7 +1045,7 @@
   border: 1px solid var(--qb-line);
   border-radius: 4px;
   font: inherit;
-  font-size: .74rem;
+  font-size: 12px;
   padding: 1px 4px;
 }
 
@@ -1043,4 +1081,12 @@
   .qb-materials .qb-type-menu {
     animation: none;
   }
+}
+
+.qb-assignment-count {
+  justify-self: end;
+  margin-top: -6px;
+  color: var(--qb-muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
 }

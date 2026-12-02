@@ -1,12 +1,13 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, BookOpen, CalendarDays, ClipboardList, Copy, Download, ImagePlus,
   FileText, GripVertical, KeyRound, Layers3, Link2, Megaphone, Pencil, Plus, Radio, Search, Target, Trash2, Undo2, Upload, X,
 } from 'lucide-react'
 import { isCardHeader, parseCardText } from '../lib/card-text.js'
 import { useUnsavedWarning } from './workspaceNavigation.js'
+import { readQuery, useHistoryNavigation, writeQuery } from './urlState.js'
 import FlashcardStudy, { CardImage } from './FlashcardStudy'
 import CardDeckSheet from './CardDeckSheet.jsx'
 import ClassCopyDialog from "./ClassCopyDialog.jsx"
@@ -476,6 +477,8 @@ function Assignment({ material, route, api, notify, manage }) {
   const [saving, setSaving] = useState(false)
   const [loadError, setLoadError] = useState('')
   const locked = material.dueAt && new Date(material.dueAt) < new Date() && !material.allowLate
+  const dirty = !manage && !busy && text !== (submissions[0]?.content ?? '')
+  useUnsavedWarning('제출하지 않은 과제 답안이 있습니다. 나갈까요?', dirty)
 
   useEffect(() => {
     let active = true
@@ -536,6 +539,7 @@ function Assignment({ material, route, api, notify, manage }) {
       ) : (
         <form className="qb-assignment-form" onSubmit={submit}>
           <label>내 답안<textarea className="qb-input" required rows={7} value={text} onChange={(event) => setText(event.target.value)} disabled={locked || !!submissions[0]?.gradedAt} /></label>
+          <span className="qb-assignment-count" aria-live="polite">{text.length.toLocaleString('ko-KR')}자{dirty && submissions.length > 0 && !submissions[0]?.gradedAt ? ' · 고친 내용은 아직 제출되지 않았습니다' : ''}</span>
           {submissions[0]?.gradedAt && <p><strong>{submissions[0].score} / {material.points}점</strong> {submissions[0].feedback}</p>}
           {submissions[0]?.submittedAt && <span className="qb-detail-type">{formatDate(submissions[0].submittedAt)} 제출</span>}
           {!submissions[0]?.gradedAt && <button type="submit" className="qb-action qb-primary" disabled={locked || saving}>{locked ? '마감됨' : submissions.length ? '수정 제출' : '제출'}</button>}
@@ -808,7 +812,9 @@ function MaterialsView({ classroom, user, api, notify }) {
   const [selection, setSelection] = useState(null)
   const [editor, setEditor] = useState(null)
   const [showTypes, setShowTypes] = useState(false)
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(null)
+  const opening = useRef(null)
+  const shown = useRef(null)
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
   const route = '/api/classes/' + encodeURIComponent(classroom.id) + '/materials'
@@ -853,16 +859,43 @@ function MaterialsView({ classroom, user, api, notify }) {
     return () => document.removeEventListener('pointerdown', dismiss)
   }, [showTypes])
 
-  async function open(material) {
-    setLoading(true)
+  const open = useCallback(async (id, { record = true } = {}) => {
+    if (opening.current) return
+    opening.current = id
+    setLoading(id)
     try {
-      const result = await api(route + '/' + material.id)
+      const result = await api(route + '/' + id)
       setSelection(result.material)
+      if (record) writeQuery({ material: id })
     } catch (reason) {
       notify(reason.message, 'error')
     } finally {
-      setLoading(false)
+      opening.current = null
+      setLoading(null)
     }
+  }, [api, route, notify])
+
+  // Opens the material named in the address bar (a shared link, or the browser's back/forward).
+  const showAddress = useCallback(() => {
+    const id = readQuery('material')
+    setEditor(null)
+    if (!id) {
+      if (shown.current) setReload((value) => value + 1)
+      setSelection(null)
+    } else if (shown.current !== id) open(id, { record: false })
+  }, [open])
+  useEffect(() => {
+    shown.current = selection?.id ?? null
+  }, [selection])
+  useEffect(() => {
+    if (readQuery('material')) showAddress()
+  }, [showAddress])
+  useHistoryNavigation(showAddress)
+
+  function close() {
+    setSelection(null)
+    writeQuery({ material: null })
+    setReload((value) => value + 1)
   }
 
   function cache(material) {
@@ -873,6 +906,7 @@ function MaterialsView({ classroom, user, api, notify }) {
         : [material, ...previous]
     })
     setSelection(material)
+    writeQuery({ material: material.id })
   }
 
   function store(material, message) {
@@ -891,9 +925,9 @@ function MaterialsView({ classroom, user, api, notify }) {
   }
   if (selection) return <div className="qb-materials"><MaterialDetails
     key={selection.id} material={selection} route={route + '/' + selection.id} api={api} notify={notify} manage={manage} user={user}
-    onEdit={() => setEditor({ type: selection.type, material: selection })} onClose={() => { setSelection(null); setReload((value) => value + 1) }} onSave={store}
+    onEdit={() => setEditor({ type: selection.type, material: selection })} onClose={close} onSave={store}
     onDuplicate={(material) => { cache(material); setEditor({ type: material.type, material }); notify('복제본을 초안으로 만들었습니다.') }}
-    onDelete={() => { setMaterials((list) => list.filter((item) => item.id !== selection.id)); setSelection(null); notify('자료를 삭제했습니다.') }}
+    onDelete={() => { setMaterials((list) => list.filter((item) => item.id !== selection.id)); setSelection(null); writeQuery({ material: null }, { push: false }); notify('자료를 삭제했습니다.') }}
   /></div>
 
   const visible = (materials ?? []).filter((material) => {
@@ -926,9 +960,9 @@ function MaterialsView({ classroom, user, api, notify }) {
         </Empty>
       ) : (
         <div className="qb-material-grid">
-          {visible.map((material) => {
+          {visible.map((material, index) => {
             const { Icon, label } = typeDetails[material.type]
-            return <button className="qb-material-tile" key={material.id} type="button" onClick={() => open(material)} disabled={loading}>
+            return <button className="qb-material-tile" key={material.id} type="button" onClick={() => open(material.id)} aria-busy={loading === material.id || undefined} style={{ '--i': Math.min(index, 12) }}>
               <span className="qb-tile-top"><span className={'qb-material-icon qb-icon-' + material.type}><Icon size={21} /></span>{manage ? <span className={'qb-small-tag' + (material.published ? ' qb-published' : '')}>{publishText(material.published)}</span> : <LearnerTag material={material} />}</span>
               <span className="qb-tile-body"><span className="qb-detail-type">{label}{material.type === 'cards' && ' · ' + (material.cardCount ?? material.cards?.length ?? 0) + '개'}</span><strong>{material.title}</strong>{material.description && <span className="qb-tile-description">{material.description}</span>}
                 <TileProgress material={material} manage={manage} studentCount={studentCount} /></span>
@@ -996,7 +1030,7 @@ export function McpWorkspace({ api, notify }) {
       await navigator.clipboard.writeText(value)
       notify(confirmation)
     } catch {
-      notify('복사할 내용을 선택해 직접 복사해 주세요.')
+      notify('복사하지 못했습니다. 내용을 선택해 직접 복사해 주세요.', 'error')
     }
   }
 

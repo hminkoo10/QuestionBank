@@ -35,13 +35,17 @@ fieldset { min-width: 0; }
 .qb-entry-visual { position: relative; isolation: isolate; overflow: hidden; display: grid; grid-template-rows: auto 1fr; align-items: start; gap: 35px; padding: clamp(32px, 4.5vw, 76px); color: var(--ink); background: #efeee9; border-inline-end: 1px solid #e3e1db; }
 .qb-entry-story { width: 100%; align-self: center; max-width: 700px; }
 .qb-entry-story h1 { font-size: clamp(35px, 4.47vw, 72px); line-height: 1.22; font-weight: 720; letter-spacing: -.083em; word-break: keep-all; }
-.qb-entry-story > p { margin-top: 21px; color: var(--muted); font-size: clamp(14px, 1.2vw, 17px); line-height: 1.78; letter-spacing: -.025em; }
+.qb-entry-story > p { margin-top: 21px; color: var(--muted); font-size: clamp(14px, 1.2vw, 17px); line-height: 1.78; letter-spacing: -.025em; word-break: keep-all; }
 .qb-entry-form { display: grid; place-items: center; padding: 52px 30px; }
 .qb-auth-box { width: min(100%, 390px); }
 .qb-auth-box h2 { margin-bottom: 17px; font-size: 33px; font-weight: 760; letter-spacing: -.06em; }
 .qb-auth-box p { margin-bottom: 20px; color: var(--muted); }
 .qb-auth-box .qb-form { gap: 19px; }
 .qb-auth-box .qb-form .qb-button { margin-top: 5px; width: 100%; justify-content: space-between; min-height: 46px; }
+.qb-auth-error { display: flex; align-items: flex-start; gap: 8px; margin: -4px 0 0 !important; padding: 10px 12px; border: 1px solid #ecc9c6; border-radius: 8px; background: #fbeeed; color: #8f2f2b !important; font-size: 13px; line-height: 1.5; animation: qb-auth-error-in .32s var(--qb-ease-enter, ease-out) both; }
+.qb-auth-error > svg { flex: none; margin-top: 2px; }
+@keyframes qb-auth-error-in { from { opacity: 0; transform: translateY(-4px); } }
+.qb-form input[aria-invalid='true'] { border-color: #c4524d; box-shadow: 0 0 0 3px #c4524d1f; }
 .qb-auth-switch { display: flex; flex-wrap: wrap; gap: 12px; padding-top: 22px; margin-top: 23px; border-top: 1px solid var(--line); color: var(--muted); }
 .qb-auth-icon { display: grid; place-items: center; width: 48px; height: 48px; margin-bottom: 14px; border-radius: 13px; color: var(--accent); background: var(--accent-soft); }
 .qb-role-options { display: flex; flex-wrap: wrap; gap: 9px; margin: 0; padding: 0; border: 0; }
@@ -135,8 +139,13 @@ fieldset { min-width: 0; }
 .qb-search { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; width: max-content; max-width: 100%; margin-bottom: 17px; color: var(--muted); }
 .qb-search input { width: min(55vw, 260px); min-height: 39px; padding: 8px 11px; border: 1px solid var(--line); border-radius: 7px; color: var(--ink); background: var(--paper); }
 .qb-class-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 15px; }
-.qb-class-card { display: flex; flex-direction: column; min-height: 180px; min-width: 0; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); transition: border-color .16s ease, transform .16s ease, box-shadow .16s ease; }
-.qb-class-card:hover { border-color: #c9d4e4; transform: translateY(-2px); box-shadow: 0 7px 19px #27344912; }
+.qb-class-card { position: relative; display: flex; flex-direction: column; min-height: 180px; min-width: 0; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
+.qb-class-card:hover { border-color: #c9d4e4; }
+/* The card's main action covers the whole card, so any click on it opens the class. */
+.qb-class-card-action::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+.qb-class-card:has(.qb-class-card-action) { cursor: pointer; }
+.qb-class-card .qb-class-card-action:focus-visible { outline: none; }
+.qb-class-card:has(.qb-class-card-action:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .qb-class-top, .qb-class-bottom { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
 .qb-class-icon { display: grid; place-items: center; width: 41px; height: 41px; color: var(--accent); background: var(--accent-soft); border-radius: 8px; }
 .qb-class-caption { display: inline-flex; gap: 5px; align-items: center; color: var(--muted); font-size: 11px; }
@@ -152,7 +161,8 @@ fieldset { min-width: 0; }
 .qb-panel h2 { color: var(--ink); font-size: 18px; letter-spacing: -.04em; }
 .qb-panel.qb-create, .qb-invites { margin-bottom: 17px; }
 .qb-create h2, .qb-invites h2 { margin-bottom: 13px; }
-.qb-people-stack { display: grid; gap: 14px; }
+.qb-people-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.qb-people-panel { min-width: 0; }
 .qb-people-panel > header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
 .qb-delete-dialog { width: min(430px, calc(100vw - 32px)); }
 .qb-delete-dialog::backdrop { background: #17202d55; }
@@ -165,7 +175,16 @@ fieldset { min-width: 0; }
 .qb-trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .qb-inline-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 9px; padding: 10px 0; border-top: 1px solid var(--line); }
 .qb-inline-row.qb-inline-note { margin-top: 9px; padding-inline: 10px; }
-.qb-table-scroll { overflow-x: auto; }
+.qb-table-scroll { max-width: 100%; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; }
+.qb-table-scroll > .qb-table { min-width: 560px; }
+.qb-table :is(th, td) { white-space: nowrap; }
+.qb-table td small { white-space: normal; }
+.qb-status { white-space: nowrap; }
+.qb-table tr[data-open] > td { border-bottom-color: transparent; background: var(--accent-soft, #eef3fa); }
+.qb-table .qb-row-panel > td { padding: 4px 8px 12px; white-space: normal; background: var(--accent-soft, #eef3fa); }
+.qb-table .qb-row-panel .qb-reset { margin-top: 4px; }
+.qb-table .qb-row-panel .qb-inline-row { border-top: 0; padding: 6px 2px; margin: 0; }
+.qb-load-error { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid #ecc9c6; border-radius: 8px; background: #fbeeed; color: #8f2f2b; }
 .qb-table { width: 100%; text-align: left; border-collapse: collapse; }
 .qb-table th, .qb-table td { padding: 9px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 .qb-table th { color: var(--muted); font-size: 12px; font-weight: 670; }
@@ -177,6 +196,7 @@ fieldset { min-width: 0; }
 .qb-invite-history { margin-top: 15px; }
 .qb-invite-history summary { margin-bottom: 10px; cursor: pointer; font-weight: 650; }
 .qb-settings-form { max-width: 620px; }
+.qb-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .qb-skip { z-index: 10; position: fixed; top: 10px; left: 10px; padding: 10px; background: var(--paper); transform: translateY(-200%); }
 .qb-skip:focus { transform: none; }
 .qb-toast { position: fixed; z-index: 100; bottom: 22px; right: 22px; max-width: min(420px, calc(100vw - 44px)); display: flex; align-items: center; gap: 10px; background: #263040; color: #fff; padding: 12px 13px; border-radius: 8px; box-shadow: 0 6px 26px #24304030; }
@@ -209,8 +229,10 @@ fieldset { min-width: 0; }
 @media (max-width: 525px) {
   .qb-class-grid, .qb-trio, .qb-account-fields { grid-template-columns: minmax(0, 1fr); }
   .qb-wide-only { display: none; }
-  .qb-entry-visual { min-height: 350px; }
-  .qb-preview-stage { min-height: 205px; }
+  /* Phones: the sign-in form comes first into view; the sample sheet is decoration. */
+  .qb-entry-visual { min-height: auto; padding-block: 20px 24px; }
+  .qb-preview-stage { display: none; }
+  .qb-entry-form { padding-block: 26px 40px; }
   .qb-sample-sheet { padding: 12px 13px 15px; }
   .qb-sample-card { padding: 10px 11px 13px; right: 0; bottom: 7px; }
   .qb-sheet-choices { gap: 5px; }
@@ -223,7 +245,7 @@ fieldset { min-width: 0; }
   .qb-tabs button svg { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  [data-enter] .qb-entry-story, .qb-tab-panel:not([hidden]), .qb-keyboard-dialog[open] { animation: none; }
+  [data-enter] .qb-entry-story, .qb-tab-panel:not([hidden]), .qb-keyboard-dialog[open], .qb-auth-error { animation: none; }
   .qb-button, .qb-class-card, .qb-tabs button { transition: none; }
 }
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Copy, Link2, Plus, UserRoundCheck } from 'lucide-react';
 
 const roles = { admin: '관리자', owner: '소유자', teacher: '선생님', student: '학생' };
@@ -64,12 +64,15 @@ export function AccountPanel({ api, notify }) {
   const [deletion, setDeletion] = useState(null);
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState('all');
+  const [loadError, setLoadError] = useState('');
   const refresh = useCallback(async () => {
     const result = await api('/api/admin/users');
     setUsers(result.users);
+    setLoadError('');
   }, [api]);
+  const load = useCallback(() => refresh().catch(error => setLoadError(error.message || '계정 목록을 불러오지 못했습니다.')), [refresh]);
 
-  useEffect(() => { refresh().catch(error => notify(error.message, 'error')); }, [refresh, notify]);
+  useEffect(() => { load(); }, [load]);
 
   async function save(event) {
     event.preventDefault();
@@ -154,17 +157,20 @@ export function AccountPanel({ api, notify }) {
         <label className="qb-filter">계정 상태<select value={filter} onChange={event => setFilter(event.target.value)}><option value="all">전체</option>{Object.entries(statuses).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
         {rows?.length ? <div className="qb-table-scroll"><table className="qb-table">
           <thead><tr><th scope="col">실명 / 아이디</th><th scope="col">역할</th><th scope="col">상태</th><th scope="col">관리</th></tr></thead>
-          <tbody>{rows.map(item => <tr key={item.id}>
+          <tbody>{rows.map(item => <Fragment key={item.id}><tr data-open={reset?.id === item.id || undefined}>
             <td><b>{item.name}</b><small>{item.username}</small></td><td>{roles[item.role]}</td><td><span className={`qb-status qb-status-${item.status}`}>{statuses[item.status]}</span></td>
             <td>{item.role !== 'admin' && <div className="qb-actions">
               {item.status !== 'active' && <button className="qb-button small" disabled={busy} onClick={() => change(item, { status: 'active' })}>{item.status === 'pending' ? '승인' : '사용 허용'}</button>}
               {item.status === 'pending' && <button className="qb-button small" disabled={busy} onClick={() => change(item, { status: 'rejected' })}>반려</button>}
-              {item.status === 'active' && <><button className="qb-button small" disabled={busy} onClick={() => setReset(item)}>비밀번호 초기화</button><button className="qb-button small" disabled={busy} onClick={() => change(item, { status: 'disabled' })}>사용 중지</button></>}
+              {item.status === 'active' && <><button className="qb-button small" disabled={busy} aria-expanded={reset?.id === item.id} onClick={() => setReset(reset?.id === item.id ? null : item)}>비밀번호 초기화</button><button className="qb-button small" disabled={busy} onClick={() => change(item, { status: 'disabled' })}>사용 중지</button></>}
               <button className="qb-button small" disabled={busy} onClick={() => setDeletion(item)}>계정 삭제</button>
             </div>}</td>
-          </tr>)}</tbody>
-        </table></div> : <p role="status">{rows ? '해당하는 계정이 없습니다.' : '계정을 불러오는 중입니다.'}</p>}
-        {reset && <ResetPassword key={reset.id} item={reset} onSave={temporaryPassword => change(reset, { temporaryPassword })} onCancel={() => setReset(null)} busy={busy} />}
+          </tr>
+          {reset?.id === item.id && <tr className="qb-row-panel"><td colSpan={4}>
+            <ResetPassword key={reset.id} item={reset} onSave={temporaryPassword => change(reset, { temporaryPassword })} onCancel={() => setReset(null)} busy={busy} />
+          </td></tr>}</Fragment>)}</tbody>
+        </table></div> : loadError ? <div className="qb-load-error" role="alert"><p>{loadError}</p><button className="qb-button small" onClick={load}>다시 시도</button></div>
+          : <p role="status">{rows ? '해당하는 계정이 없습니다.' : '계정을 불러오는 중입니다.'}</p>}
         {deletion && <ConfirmAccountDeletion item={deletion} onDelete={() => remove(deletion)} onCancel={() => setDeletion(null)} busy={busy} />}
       </Panel>
     </div>
@@ -179,12 +185,19 @@ export function ClassPeople({ classroom, user, api, notify }) {
   const [busy, setBusy] = useState(false);
   const base = `/api/classes/${classroom.id}`;
 
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const refresh = useCallback(async () => {
     const [{ members, requests }, { invites }] = await Promise.all([api(`${base}/members`), api(`${base}/invites`)]);
     setOverview({ members, requests, invites });
+    setLoaded(true);
+    setLoadError('');
   }, [api, base]);
+  const load = useCallback(() => refresh().catch(error => setLoadError(error.message || '구성원 정보를 불러오지 못했습니다.')), [refresh]);
 
-  useEffect(() => { refresh().catch(error => notify(error.message, 'error')); }, [refresh, notify]);
+  useEffect(() => { load(); }, [load]);
+  const pending = loadError ? <div className="qb-load-error" role="alert"><p>{loadError}</p><button className="qb-button small" onClick={load}>다시 시도</button></div>
+    : <p role="status">불러오는 중입니다.</p>;
 
   async function run(action) {
     setBusy(true);
@@ -229,7 +242,7 @@ export function ClassPeople({ classroom, user, api, notify }) {
               onClick={() => run(async () => { await api(`${base}/requests/${item.userId}`, { method: 'PATCH', body: { status } }); notify(status === 'approved' ? '가입을 승인했습니다.' : '가입 요청을 반려했습니다.'); })}>
               {status === 'approved' ? '승인' : '반려'}</button>)}</div>
           </div>
-        )) : <p>대기 중인 가입 요청이 없습니다.</p>}
+        )) : loaded ? <p>대기 중인 가입 요청이 없습니다.</p> : pending}
       </Panel>
       <Panel title="구성원 초대">
         <form className="qb-form" onSubmit={invite}>
@@ -250,23 +263,23 @@ export function ClassPeople({ classroom, user, api, notify }) {
       <Panel title="구성원">
         {members.length ? <div className="qb-table-scroll"><table className="qb-table">
           <thead><tr><th scope="col">실명 / 아이디</th><th scope="col">역할</th><th scope="col">관리</th></tr></thead>
-          <tbody>{members.map(item => <tr key={item.id}>
+          <tbody>{members.map(item => <Fragment key={item.id}><tr data-open={confirm?.item.id === item.id || undefined}>
             <td><b>{item.name}</b><small>{item.username}{item.id === user.id ? ' · 나' : ''}</small></td><td>{roles[item.classRole]}</td>
             <td><div className="qb-actions">
               {classroom.canAdminister && item.classRole === 'teacher' && item.status === 'active' && <button className="qb-button small" onClick={() => setConfirm({ item, action: 'transfer' })}>소유권 넘기기</button>}
               {item.classRole !== 'owner' && item.id !== user.id && (classroom.canAdminister || item.classRole === 'student') && <button className="qb-button small" onClick={() => setConfirm({ item, action: 'remove' })}>내보내기</button>}
             </div></td>
-          </tr>)}</tbody>
-        </table></div> : <p>구성원을 불러오는 중입니다.</p>}
-        {confirm && <div className="qb-inline-row qb-inline-note">
-          <span>{confirm.action === 'transfer' ? `${confirm.item.name}님에게 클래스 소유권을 넘길까요?` : `${confirm.item.name}님을 클래스에서 내보낼까요?`}</span>
-          <div className="qb-actions"><button className="qb-button small primary" disabled={busy} onClick={() => run(async () => {
-            const transfer = confirm.action === 'transfer';
-            await api(`${base}/members/${confirm.item.id}`, { method: transfer ? 'PATCH' : 'DELETE', body: transfer ? { role: 'owner' } : undefined });
-            notify(transfer ? '클래스 소유권을 넘겼습니다.' : '구성원을 내보냈습니다.');
-            if (transfer) window.location.reload();
-          })}>확인</button><button className="qb-button small" onClick={() => setConfirm(null)}>취소</button></div>
-        </div>}
+          </tr>
+          {confirm?.item.id === item.id && <tr className="qb-row-panel"><td colSpan={3}><div className="qb-inline-row qb-inline-note">
+            <span>{confirm.action === 'transfer' ? `${confirm.item.name}님에게 클래스 소유권을 넘길까요?` : `${confirm.item.name}님을 클래스에서 내보낼까요?`}</span>
+            <div className="qb-actions"><button className="qb-button small primary" disabled={busy} onClick={() => run(async () => {
+              const transfer = confirm.action === 'transfer';
+              await api(`${base}/members/${confirm.item.id}`, { method: transfer ? 'PATCH' : 'DELETE', body: transfer ? { role: 'owner' } : undefined });
+              notify(transfer ? '클래스 소유권을 넘겼습니다.' : '구성원을 내보냈습니다.');
+              if (transfer) window.location.reload();
+            })}>확인</button><button className="qb-button small" onClick={() => setConfirm(null)}>취소</button></div>
+          </div></td></tr>}</Fragment>)}</tbody>
+        </table></div> : loaded ? <p>구성원이 없습니다.</p> : pending}
       </Panel>
     </div>
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import {useState} from "react";
+import {useEffect, useState} from "react";
 import katex from "katex";
 import ReadingPassage from "./ReadingPassage.jsx";
 
@@ -46,7 +46,7 @@ function MathText({value, displayMode}) {
 }
 
 export function ExamText({children}) {
-  const sections = String(children ?? "").split(/(```[^\n]*\n[\s\S]*?```|\$\$[\s\S]+?\$\$|\$[^$\n]+?\$)/g);
+  const sections = String(children ?? "").split(/(```[^\n]*\n[\s\S]*?```|\$\$[\s\S]+?\$\$|\$[^$\n]+?\$|`[^`\n]+`)/g);
   return <div className="qb-exam-text">{sections.map((part, index) => {
     if (part.startsWith("```") && part.endsWith("```") && part.includes("\n")) {
       return <pre key={index}><code>{part.slice(part.indexOf("\n") + 1, -3)}</code></pre>;
@@ -57,8 +57,39 @@ export function ExamText({children}) {
     if (part.startsWith("$") && part.endsWith("$") && part.length > 2) {
       return <MathText key={index} value={part.slice(1, -1)} />;
     }
+    if (part.length > 2 && part.startsWith("`") && part.endsWith("`") && !part.startsWith("``")) {
+      return <code key={index}>{part.slice(1, -1)}</code>;
+    }
     return <span key={index}>{part}</span>;
   })}</div>;
+}
+
+// A submitted answer or answer key: code stays verbatim, everything else renders math and inline code.
+export function AnswerText({question, answer}) {
+  const text = answerText(question, answer);
+  return question.type === "code" && text !== "미응답" ? <pre className="qb-exam-answer-code"><code>{text}</code></pre> : <ExamText>{text}</ExamText>;
+}
+
+// Counts a score up from zero once it appears; shows the final value at once when motion is reduced.
+export function CountUp({value, duration = 900}) {
+  const [shown, setShown] = useState(0);
+  useEffect(() => {
+    if (!Number.isFinite(value) || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setShown(value);
+      return;
+    }
+    let frame;
+    const start = performance.now();
+    const step = now => {
+      const progress = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      setShown(progress === 1 ? value : Math.round(value * eased * 10) / 10);
+      if (progress < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [value, duration]);
+  return <><span aria-hidden="true">{shown}</span><span className="qb-visually-hidden">{value}</span></>;
 }
 
 export function QuestionBody({question, passage, annotationKey}) {

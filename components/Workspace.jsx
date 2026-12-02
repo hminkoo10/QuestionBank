@@ -4,12 +4,13 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { flushSync } from 'react-dom';
 import dynamic from 'next/dynamic';
 import {
-  ArrowLeft, ArrowRight, BookOpen, Check, ChevronRight, CircleHelp, ClipboardList,
+  ArrowLeft, ArrowRight, BookOpen, Check, ChevronRight, CircleAlert, ClipboardList,
   Compass, Keyboard, Layers3, LockKeyhole, LogOut, Plus, Search, Settings,
   ShieldCheck, SquareStack, Users, Workflow, X,
 } from 'lucide-react';
 import MotionSkeleton from './MotionSkeleton.jsx';
 import { mayLeaveWorkspace } from './workspaceNavigation.js';
+import { readQuery, settleHistory, useHistoryNavigation, writeQuery } from './urlState.js';
 
 const loadingWorkspace = () => <MotionSkeleton label="화면을 불러오는 중입니다." rows={2} />;
 const ExamWorkspace = dynamic(() => import('./ExamWorkspace.jsx'), { loading: loadingWorkspace });
@@ -60,14 +61,16 @@ function PreviewSheet() {
   );
 }
 
-function Entry({ onLogin, reportError, invite }) {
+function Entry({ onLogin, invite }) {
   const [mode, setMode] = useState('login');
   const [form, setForm] = useState(initialSignup);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
 
   async function submit(event) {
     event.preventDefault();
     setBusy(true);
+    setError('');
     try {
       if (mode === 'signup') {
         await api('/api/auth/signup', { method: 'POST', body: form });
@@ -77,17 +80,27 @@ function Entry({ onLogin, reportError, invite }) {
         const { user } = await api('/api/auth/login', { method: 'POST', body: { username: form.username, password: form.password } });
         onLogin(user);
       }
-    } catch (error) {
-      reportError(error.message, 'error');
+    } catch (failure) {
+      setError(failure.message || (mode === 'login' ? '로그인하지 못했습니다.' : '가입 신청을 보내지 못했습니다.'));
     } finally {
       setBusy(false);
     }
   }
 
+  function switchMode(next) {
+    setMode(next);
+    setForm(initialSignup);
+    setError('');
+  }
+
   function field(key) {
     return {
       value: form[key],
-      onChange: (event) => setForm(prev => ({ ...prev, [key]: event.target.value })),
+      onChange: (event) => {
+        setForm(prev => ({ ...prev, [key]: event.target.value }));
+        if (error) setError('');
+      },
+      ...(error && (key === 'username' || key === 'password') ? { 'aria-invalid': true, 'aria-describedby': 'qb-auth-error' } : {}),
     };
   }
 
@@ -102,13 +115,13 @@ function Entry({ onLogin, reportError, invite }) {
         </div>
       </section>
       <div className="qb-entry-form">
-        <div className="qb-auth-box">
+        <div className="qb-auth-box"><div key={mode} data-mode={mode}>
           {mode === 'sent' ? (
             <>
               <span className="qb-auth-icon"><Check /></span>
               <h2>가입 신청을 보냈습니다</h2>
               <p>관리자가 신청을 승인하면 로그인할 수 있습니다.</p>
-              <button className="qb-button primary" onClick={() => setMode('login')}>로그인 화면 <ArrowRight size={16} /></button>
+              <button className="qb-button primary" onClick={() => switchMode('login')}>로그인 화면 <ArrowRight size={16} /></button>
             </>
           ) : (
             <>
@@ -127,15 +140,16 @@ function Entry({ onLogin, reportError, invite }) {
                 </>}
                 <label>아이디<input {...field('username')} required autoComplete="username" maxLength={32} spellCheck={false} autoCapitalize="none" /></label>
                 <label>비밀번호<input {...field('password')} required type="password" minLength={8} maxLength={128} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} /></label>
+                {error && <p className="qb-auth-error" id="qb-auth-error" role="alert"><CircleAlert size={16} aria-hidden="true" />{error}</p>}
                 <button className="qb-button primary" type="submit" disabled={busy}>{busy ? '처리 중…' : mode === 'login' ? '로그인' : '가입 신청 보내기'} <ArrowRight size={16} /></button>
               </form>
               <div className="qb-auth-switch">
                 <span>{mode === 'login' ? '계정이 없나요?' : '이미 승인된 계정이 있나요?'}</span>
-                <button className="qb-link" onClick={() => { setMode(mode === 'login' ? 'signup' : 'login'); setForm(initialSignup); }}>{mode === 'login' ? '가입 신청' : '로그인'}</button>
+                <button className="qb-link" onClick={() => switchMode(mode === 'login' ? 'signup' : 'login')}>{mode === 'login' ? '가입 신청' : '로그인'}</button>
               </div>
             </>
           )}
-        </div>
+        </div></div>
       </div>
     </main>
   );
@@ -186,11 +200,11 @@ function todoItems(todo) {
   ].filter(Boolean);
 }
 
-function ClassCard({ classroom, onOpen, onJoin }) {
+function ClassCard({ classroom, onOpen, onJoin, index = 0 }) {
   const member = classroom.role || classroom.canManage;
   const todos = todoItems(classroom.todo);
   return (
-    <article className="qb-class-card">
+    <article className="qb-class-card" style={{ '--i': Math.min(index, 12) }}>
       <div className="qb-class-top">
         <span className="qb-class-icon"><BookOpen size={22} strokeWidth={1.8} /></span>
         <span className="qb-class-caption">{classroom.visibility === 'private' ? <><LockKeyhole size={13} /> 비공개</> : '공개'}</span>
@@ -200,11 +214,11 @@ function ClassCard({ classroom, onOpen, onJoin }) {
       {todos.length > 0 && <ul className="qb-class-todos" aria-label="할 일">{todos.map(text => <li key={text}>{text}</li>)}</ul>}
       <div className="qb-class-bottom">
         {member ? (
-          <><span>{roleNames[classroom.role] || '관리자'}</span><button onClick={() => onOpen(classroom)} className="qb-link">클래스 열기 <ArrowRight size={15} /></button></>
+          <><span>{roleNames[classroom.role] || '관리자'}</span><button onClick={() => onOpen(classroom)} className="qb-link qb-class-card-action" aria-label={`${classroom.name} 열기`}>클래스 열기 <ArrowRight size={15} /></button></>
         ) : classroom.requestStatus === 'pending' ? (
           <span>가입 승인 대기 중</span>
         ) : (
-          <button onClick={() => onJoin(classroom)} className="qb-link">가입 신청 <ArrowRight size={15} /></button>
+          <button onClick={() => onJoin(classroom)} className="qb-link qb-class-card-action" aria-label={`${classroom.name} 가입 신청`}>가입 신청 <ArrowRight size={15} /></button>
         )}
       </div>
     </article>
@@ -274,7 +288,12 @@ function ignoresShortcut(event) {
 
 function KeyboardHelp({ dialog, classroom, classSearch }) {
   return (
-    <dialog ref={dialog} className="qb-keyboard-dialog" aria-labelledby="qb-keyboard-title">
+    <dialog ref={dialog} className="qb-keyboard-dialog" aria-labelledby="qb-keyboard-title" onClick={event => {
+      // A click on the backdrop lands on the dialog element itself, outside its box.
+      const box = event.currentTarget.getBoundingClientRect();
+      const outside = event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
+      if (event.target === event.currentTarget && outside) event.currentTarget.close();
+    }}>
       <header><h2 id="qb-keyboard-title">키보드 단축키</h2><button className="qb-icon-button" type="button" aria-label="단축키 닫기" onClick={() => dialog.current.close()}><X size={19} /></button></header>
       <dl>
         <div><dt>단축키 보기</dt><dd><kbd>?</kbd></dd></div>
@@ -300,6 +319,7 @@ function ClassPage({ classroom, user, notify, updateClass, goBack }) {
     id === 'people' ? classroom.canManage : id === 'settings' ? classroom.canAdminister : true
   ));
   const tab = visibleTabs.find(item => item.id === selected)?.id ?? visibleTabs[0].id;
+  useHistoryNavigation(() => setSelected(readQuery('tab') || 'exams'));
   useLayoutEffect(() => {
     const list = tabList.current;
     const selected = tabButtons.current.get(tab);
@@ -334,10 +354,7 @@ function ClassPage({ classroom, user, notify, updateClass, goBack }) {
 
     function applyTab() {
       setSelected(id);
-      const url = new URL(window.location.href);
-      if (id === 'exams') url.searchParams.delete('tab');
-      else url.searchParams.set('tab', id);
-      window.history.replaceState(window.history.state, '', url);
+      writeQuery({ tab: id === 'exams' ? null : id, exam: null, attempt: null, material: null });
     }
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (!document.startViewTransition || reduce) {
@@ -429,6 +446,35 @@ function ClassPage({ classroom, user, notify, updateClass, goBack }) {
   );
 }
 
+const pages = ['classes', 'discover', 'admin', 'mcp', 'account'];
+
+// A notice that closes itself: it waits while the pointer or focus is on it, and slides out when it goes.
+function Toast({ toast, onClose }) {
+  const [paused, setPaused] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const resumed = useRef(false);
+  const leave = useCallback(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) onClose();
+    else setLeaving(true);
+  }, [onClose]);
+  useEffect(() => {
+    if (paused || leaving) return;
+    const timer = setTimeout(leave, resumed.current ? 2600 : toast.type === 'error' ? 8000 : 6000);
+    return () => clearTimeout(timer);
+  }, [paused, leaving, leave, toast.type]);
+  function pause(value) {
+    if (!value) resumed.current = true;
+    setPaused(value);
+  }
+  return <div className={`qb-toast ${toast.type === 'error' ? 'qb-toast-error' : ''}`} data-leaving={leaving || undefined}
+    role={toast.type === 'error' ? 'alert' : 'status'} onAnimationEnd={event => leaving && event.target === event.currentTarget && onClose()}
+    onPointerEnter={() => pause(true)} onPointerLeave={() => pause(false)}
+    onFocus={() => pause(true)} onBlur={event => !event.currentTarget.contains(event.relatedTarget) && pause(false)}>
+    {toast.type === 'error' ? <CircleAlert size={18} /> : <Check size={18} />}
+    <span>{toast.message}</span><button aria-label="알림 닫기" onClick={leave}><X size={17} /></button>
+  </div>;
+}
+
 export default function Workspace({ initialUser }) {
   const [user, setUser] = useState(initialUser);
   const [page, setPage] = useState('classes');
@@ -458,19 +504,53 @@ export default function Workspace({ initialUser }) {
     });
   }, [initialUser, notify]);
 
+  const openedClass = useRef(null);
   useEffect(() => {
-    if (!user || user.mustChangePassword) return;
-    const classId = new URLSearchParams(window.location.search).get('class');
-    if (!classId) return;
-    const controller = new AbortController();
-    api(`/api/classes/${encodeURIComponent(classId)}`, { signal: controller.signal }).then(({ class: item }) => {
-      const stillOpen = new URLSearchParams(window.location.search).get('class') === classId;
-      if (stillOpen && (item.role || item.canManage)) setClassroom(item);
-    }).catch(error => {
-      if (error.name !== 'AbortError') notify(error.message, 'error');
-    });
-    return () => controller.abort();
-  }, [user, notify]);
+    openedClass.current = classroom?.id ?? null;
+  }, [classroom]);
+  const signedIn = Boolean(user && !user.mustChangePassword);
+  useEffect(() => {
+    if (!signedIn) return;
+    let controller = new AbortController();
+    // Shows the page and class named in the address bar: on load, and when back/forward moves between them.
+    function show() {
+      const requested = readQuery('page');
+      setPage(pages.includes(requested) ? requested : 'classes');
+      setSearch('');
+      setSearchInput('');
+      const classId = readQuery('class');
+      if (!classId) {
+        setClassroom(null);
+        return;
+      }
+      if (openedClass.current === classId) return;
+      controller.abort();
+      controller = new AbortController();
+      api(`/api/classes/${encodeURIComponent(classId)}`, { signal: controller.signal }).then(({ class: item }) => {
+        if (readQuery('class') === classId && (item.role || item.canManage)) setClassroom(item);
+      }).catch(error => {
+        if (error.name !== 'AbortError') notify(error.message, 'error');
+      });
+    }
+    function historyMoved() {
+      if (!mayLeaveWorkspace()) {
+        settleHistory(true);
+        return;
+      }
+      const classId = readQuery('class');
+      if (openedClass.current && openedClass.current !== classId) setClassroom(null);
+      show();
+      settleHistory();
+      window.scrollTo(0, 0);
+    }
+    show();
+    settleHistory();
+    window.addEventListener('popstate', historyMoved);
+    return () => {
+      controller.abort();
+      window.removeEventListener('popstate', historyMoved);
+    };
+  }, [signedIn, notify]);
 
   useEffect(() => {
     const timer = setTimeout(() => setSearch(searchInput.trim()), 220);
@@ -493,11 +573,6 @@ export default function Workspace({ initialUser }) {
     return () => window.removeEventListener('keydown', shortcut);
   }, [user]);
 
-  useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast(null), 6500);
-    return () => clearTimeout(timer);
-  }, [toast]);
 
   function navigate(next, item = null, confirmed = false) {
     if (!confirmed && !mayLeaveWorkspace()) return;
@@ -505,11 +580,7 @@ export default function Workspace({ initialUser }) {
     setClassroom(item);
     setSearch('');
     setSearchInput('');
-    const url = new URL(window.location.href);
-    if (item) url.searchParams.set('class', item.id);
-    else url.searchParams.delete('class');
-    url.searchParams.delete('tab');
-    window.history.replaceState(null, '', url);
+    writeQuery({ page: next === 'classes' ? null : next, class: item?.id, tab: null, exam: null, attempt: null, material: null });
     window.scrollTo(0, 0);
   }
 
@@ -581,7 +652,7 @@ export default function Workspace({ initialUser }) {
   if (user === undefined) {
     content = <main className="qb-loading"><Wordmark /><p role="status">학습실을 열고 있습니다.</p></main>;
   } else if (!user) {
-    content = <Entry onLogin={setUser} reportError={notify} invite={invite} />;
+    content = <Entry onLogin={setUser} invite={invite} />;
   } else if (user.mustChangePassword) {
     content = <main className="qb-loading"><Wordmark /><PasswordForm user={user} onChange={setUser} notify={notify} onLogout={logout} /></main>;
   } else {
@@ -630,15 +701,15 @@ export default function Workspace({ initialUser }) {
                   {searchInput && <button className="qb-link" type="button" onClick={() => { setSearch(''); setSearchInput(''); searchField.current?.focus(); }}>초기화</button>}
                 </form>
                 {loading ? <MotionSkeleton label="클래스를 불러오는 중입니다." /> : listed.length ? (
-                  <div className="qb-class-grid">{listed.map(item => <ClassCard key={item.id} classroom={item} onOpen={item => navigate('classes', item)} onJoin={join} />)}</div>
+                  <div className="qb-class-grid">{listed.map((item, index) => <ClassCard key={item.id} index={index} classroom={item} onOpen={item => navigate('classes', item)} onJoin={join} />)}</div>
                 ) : (
                   <div className="qb-empty"><BookOpen size={25} /><h2>{search ? '검색 결과가 없습니다' : page === 'discover' ? '공개 클래스가 없습니다' : '참여 중인 클래스가 없습니다'}</h2>
                     {page === 'classes' && !search && <button className="qb-link" onClick={() => navigate('discover')}>공개 클래스 찾기 <ArrowRight size={15} /></button>}
                   </div>
                 )}
               </>}
-              {page === 'admin' && <><header className="qb-page-heading"><div><h1>계정 관리</h1><p>가입 신청을 검토하고 선생님과 학생 계정을 관리하세요.</p></div></header><AccountPanel api={api} notify={notify} /></>}
-              {page === 'mcp' && <><header className="qb-page-heading"><div><h1>MCP 연결</h1><p>외부 도구에서 클래스의 시험과 학습 자료를 관리하세요.</p></div></header><McpWorkspace api={api} notify={notify} /></>}
+              {page === 'admin' && user.role === 'admin' && <><header className="qb-page-heading"><div><h1>계정 관리</h1><p>가입 신청을 검토하고 선생님과 학생 계정을 관리하세요.</p></div></header><AccountPanel api={api} notify={notify} /></>}
+              {page === 'mcp' && user.role !== 'student' && <><header className="qb-page-heading"><div><h1>MCP 연결</h1><p>외부 도구에서 클래스의 시험과 학습 자료를 관리하세요.</p></div></header><McpWorkspace api={api} notify={notify} /></>}
               {page === 'account' && <><header className="qb-page-heading"><div><h1>내 계정</h1><p>{user.name} · {user.username}</p></div></header><PasswordForm user={user} onChange={setUser} notify={notify} /></>}
             </>
           )}
@@ -648,9 +719,6 @@ export default function Workspace({ initialUser }) {
   }
   return <>
     {content}
-    {toast && <div key={toast.id} className={`qb-toast ${toast.type === 'error' ? 'qb-toast-error' : ''}`} role={toast.type === 'error' ? 'alert' : 'status'}>
-      {toast.type === 'error' ? <CircleHelp size={18} /> : <Check size={18} />}
-      <span>{toast.message}</span><button aria-label="알림 닫기" onClick={() => setToast(null)}><X size={17} /></button>
-    </div>}
+    {toast && <Toast key={toast.id} toast={toast} onClose={() => setToast(current => current?.id === toast.id ? null : current)} />}
   </>;
 }

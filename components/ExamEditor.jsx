@@ -1,7 +1,7 @@
 "use client";
 
 import {cloneElement, useEffect, useEffectEvent, useId, useRef, useState} from "react";
-import {ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Copy, Eye, Plus, Trash2} from "lucide-react";
+import {ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Copy, Eye, Plus, RotateCcw, Trash2, X} from "lucide-react";
 import {useUnsavedWarning} from "./workspaceNavigation.js";
 import {ExamText, NUMBERS, QuestionBody, RELEASES, SUBJECTS, TYPES, method, plainPreview} from "./examPresentation";
 import {ExamDocuments, ExamMarkingMap, nextPdfNumber} from "./ExamDocumentEditor";
@@ -63,7 +63,7 @@ function Settings({settings, change, pdf}) {
   </div>;
 }
 
-function Options({question, update}) {
+function Options({question, update, remember}) {
   const multiple = question.type === "multiple";
   function toggle(index) {
     const current = [...question.correct];
@@ -71,6 +71,7 @@ function Options({question, update}) {
   }
 
   function remove(index) {
+    remember?.(`${index + 1}번 선택지를 삭제했습니다.`);
     update({
       choices: question.choices.filter((_, i) => i !== index),
       correct: question.correct.filter(i => i !== index).map(i => i > index ? i - 1 : i),
@@ -124,7 +125,7 @@ function TableEditor({rows, update}) {
   </div>;
 }
 
-function QuestionEditor({question, passages, update, showError}) {
+function QuestionEditor({question, passages, update, showError, remember}) {
   const [preview, setPreview] = useState(false);
   const [imageError, setImageError] = useState("");
   function changeType(type) {
@@ -165,7 +166,7 @@ function QuestionEditor({question, passages, update, showError}) {
           <textarea rows="6" placeholder="문제를 입력하세요" value={question.prompt} onChange={e => update({prompt: e.target.value})} />
         </Field>
       </div>
-      {["single", "multiple"].includes(question.type) && <Options question={question} update={update} />}
+      {["single", "multiple"].includes(question.type) && <Options question={question} update={update} remember={remember} />}
       {question.type === "short" && <Field label="허용 정답" details="정답으로 인정할 표현을 한 줄에 하나씩 입력하세요.">
         <textarea rows="3" value={question.correct.join("\n")} onChange={e => update({correct: e.target.value.split("\n")})} />
       </Field>}
@@ -209,11 +210,22 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
   const [pending, setPending] = useState("");
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
+  const [undo, setUndo] = useState(null);
   const pdf = draft.format === "pdf";
   const questionIndex = draft.questions.findIndex(question => question.id === selected);
   const question = draft.questions[questionIndex];
 
   const questionPanel = useRef(null);
+  const editorBar = useRef(null);
+  const workspace = useRef(null);
+  // The question list sticks just below the sticky save bar, whatever height the bar wraps to.
+  useEffect(() => {
+    const bar = editorBar.current;
+    if (!bar) return;
+    const observer = new ResizeObserver(() => workspace.current?.style.setProperty("--qb-editor-bar", `${bar.offsetHeight}px`));
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, []);
   const titleInput = useRef(null);
   const operationLock = useRef(false);
   const alternateDrafts = useRef({});
@@ -268,7 +280,27 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
     focusQuestion();
   }
 
+  // Keeps the questions and passages as they were before a deletion so it can be undone.
+  function remember(message) {
+    setUndo({message, questions: draft.questions, passages: draft.passages, selected});
+  }
+
+  useEffect(() => {
+    if (!undo) return;
+    const timer = window.setTimeout(() => setUndo(null), 12000);
+    return () => window.clearTimeout(timer);
+  }, [undo]);
+
+  function restore() {
+    if (!undo) return;
+    change({questions: undo.questions, passages: undo.passages});
+    setSelected(undo.selected);
+    setUndo(null);
+    setStatus("삭제를 되돌렸습니다.");
+  }
+
   function deleteItem() {
+    remember(`${questionIndex + 1}번 문항을 삭제했습니다.`);
     const questions = draft.questions.filter(item => item.id !== selected);
     setSelected(questions[Math.min(questionIndex, questions.length - 1)]?.id ?? "");
     change({questions});
@@ -394,11 +426,11 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
     });
   }
 
-  return <div className="qb-exam-workspace">
-    <header className="qb-exam-page-heading">
+  return <div className="qb-exam-workspace" ref={workspace}>
+    <header className="qb-exam-page-heading qb-exam-editor-bar" ref={editorBar}>
       <div>
-        <button type="button" className="qb-exam-back" disabled={Boolean(pending)} onClick={() => (!dirty || window.confirm("저장하지 않은 변경사항이 있습니다. 나갈까요?")) && onBack()}><ArrowLeft size={16} /> 시험 목록</button>
-        <h2>{draft.title || "새 시험 만들기"}</h2>
+        <button type="button" className="qb-exam-back" disabled={Boolean(pending)} onClick={() => (!dirty || window.confirm("저장하지 않은 변경사항이 있습니다. 나갈까요?")) && onBack()}><ArrowLeft size={16} /> {exam?.id ? "시험 정보" : "시험 목록"}</button>
+        <div className="qb-exam-card-title"><h2>{draft.title || "새 시험 만들기"}</h2>{dirty && <span className="qb-exam-tag qb-exam-dirty">저장 안 됨</span>}</div>
         <p>{exam?.publishedAt ? "기존에 시작한 응시에는 게시 당시의 문항과 채점 기준이 유지됩니다." : "시험 설정을 정하고 클래스 학생에게 게시하세요."}</p>
       </div>
       <div className="qb-exam-inline-actions">
@@ -408,6 +440,11 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
     </header>
     {error && <p role="alert" className="qb-exam-error">{error}</p>}
     {status && <p role="status" className="qb-pdf-editor-status">{status}</p>}
+    {undo && <div className="qb-exam-undo qb-reveal" role="status">
+      <span>{undo.message}</span>
+      <button type="button" className="qb-exam-button" onClick={restore}><RotateCcw size={15} /> 되돌리기</button>
+      <button type="button" className="qb-exam-icon-only" aria-label="알림 닫기" onClick={() => setUndo(null)}><X size={15} /></button>
+    </div>}
     <fieldset className="qb-exam-editor-body" disabled={Boolean(pending)}>
       <div className="qb-exam-tabs" aria-label="시험 편집 항목">
         {(pdf ? [["details", "시험 설정"], ["documents", "PDF 첨부"], ["questions", `채점표 ${draft.questions.length}`]]
@@ -444,10 +481,13 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
         <ExamMarkingMap questions={draft.questions} onChange={questions => change({questions})} onAdd={newItem} CodeCases={CodeCases} />
       </div>}
       {!pdf && tab === "passages" && <section className="qb-exam-panel">
-        <PassageEditor passages={draft.passages} update={passages => change({passages})} remove={id => change({
-          passages: draft.passages.filter(item => item.id !== id),
-          questions: draft.questions.map(item => item.passageId === id ? {...item, passageId: null} : item),
-        })} />
+        <PassageEditor passages={draft.passages} update={passages => change({passages})} remove={id => {
+          remember(`${draft.passages.findIndex(item => item.id === id) + 1}번 지문을 삭제했습니다.`);
+          change({
+            passages: draft.passages.filter(item => item.id !== id),
+            questions: draft.questions.map(item => item.passageId === id ? {...item, passageId: null} : item),
+          });
+        }} />
       </section>}
       {!pdf && tab === "questions" && <div className="qb-exam-two-column">
         <aside className="qb-exam-panel qb-exam-question-list">
@@ -467,7 +507,7 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
                 <IconButton label="문항 삭제" icon={Trash2} onClick={deleteItem} />
               </div>
             </div>
-            <QuestionEditor key={selected} question={question} passages={draft.passages} update={updateQuestion} showError={setError} />
+            <QuestionEditor key={selected} question={question} passages={draft.passages} update={updateQuestion} showError={setError} remember={remember} />
           </> : <div className="qb-exam-empty"><h3>아직 문항이 없습니다</h3><p>문항을 추가해 시험지를 구성하세요.</p><button type="button" className="qb-exam-button" onClick={newItem}><Plus size={16} /> 첫 문항 추가</button></div>}
         </section>
       </div>}
