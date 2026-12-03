@@ -324,9 +324,18 @@ test('account lifecycle, class access, ownership, requests, and invitations', { 
     assert.equal((await query('SELECT 1 FROM exam_attempts WHERE user_id = $1', [studentId])).rowCount, 0);
     assert.equal((await query('SELECT 1 FROM assignment_submissions WHERE student_id = $1', [studentId])).rowCount, 0);
 
-    // Only a site administrator deletes a class, after typing its name; everything in it goes too.
+    // A class's owner deletes it after typing its name; another of its teachers cannot, and to
+    // anyone outside it the class does not exist.
+    await query("INSERT INTO class_members (class_id, user_id, role) VALUES ($1, $2, 'teacher')", [ownClass.id, replacementId]);
+    await mustFail(() => call(`classes/${ownClass.id}`, { cookie: replacementCookie, method: 'DELETE', input: { confirm: ownClass.name } }), 403);
+    await mustFail(() => call(`classes/${ownClass.id}`, { cookie: quickSignup.cookie, method: 'DELETE', input: { confirm: ownClass.name } }), 404);
+    await mustFail(() => call(`classes/${ownClass.id}`, { cookie: extraCookie, method: 'DELETE', input: { confirm: '다른 이름' } }), 400);
+    assert.deepEqual((await call(`classes/${ownClass.id}`, { cookie: extraCookie, method: 'DELETE', input: { confirm: ownClass.name } })).body,
+      { ok: true, name: ownClass.name });
+    await mustFail(() => call(`classes/${ownClass.id}`, { cookie: extraCookie }), 404);
+
+    // A site administrator deletes any class the same way; everything in it goes too.
     await mustFail(() => call(`admin/users/${replacementId}`, { cookie: adminCookie, method: 'DELETE' }), 409);
-    await mustFail(() => call(`classes/${privateClass.id}`, { cookie: replacementCookie, method: 'DELETE', input: { confirm: privateClass.name } }), 403);
     await mustFail(() => call(`classes/${privateClass.id}`, { cookie: adminCookie, method: 'DELETE', input: { confirm: '다른 이름' } }), 400);
     await mustFail(() => call(`classes/${privateClass.id}`, { cookie: adminCookie, method: 'DELETE', input: {} }), 400);
     await mustFail(() => call(`classes/${randomUUID()}`, { cookie: adminCookie, method: 'DELETE', input: { confirm: privateClass.name } }), 404);
