@@ -85,26 +85,31 @@ html[data-class-motion]::view-transition-new(qb-class-content) {
 .qb-app :is(.qb-exam-card, .qb-material-tile):not(:disabled):active { transform: scale(.98); }
 
 .qb-toast { animation: qb-toast-arrive .37s var(--qb-ease-spring) both; }
+.qb-toast[data-leaving] { animation: qb-toast-leave .2s var(--qb-ease-exit) both; pointer-events: none; }
+@keyframes qb-toast-leave {
+  to { opacity: 0; transform: translateY(10px) scale(.97); }
+}
 @keyframes qb-toast-arrive {
   from { opacity: 0; transform: translateY(13px) scale(.96); }
   to { opacity: 1; transform: none; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .qb-app .qb-tab-panel,
-  .qb-toast,
-  html[data-class-motion]::view-transition-group(qb-class-marker),
-  html[data-class-motion]::view-transition-group(qb-class-content),
-  html[data-class-motion]::view-transition-old(qb-class-content),
-  html[data-class-motion]::view-transition-new(qb-class-content) { animation: none !important; }
-  .qb-app :is(.qb-button, .qb-action, .qb-exam-button, .qb-profile, .qb-sign-out, .qb-sidebar nav button, .qb-class-card, .qb-exam-card, .qb-material-tile, .qb-tab-indicator) {
-    transition: none !important;
-    transform: none;
-  }
-  .qb-app .qb-tab-indicator { transform: translateX(var(--tab-offset, 0px)); }
-  .qb-app :is(.qb-button, .qb-action, .qb-exam-button, .qb-profile, .qb-sign-out, .qb-sidebar nav button, .qb-class-card, .qb-exam-card, .qb-material-tile):is(:hover, :active) {
-    transform: none !important;
-  }
+/* ---- Reduced motion ----------------------------------------------------------------
+   html[data-motion=reduce] is set when the account setting asks for less motion, or when it
+   follows a device that does (components/motion.js). Nothing slides, scales or bounces, but
+   changes still fade in and out so the screen never jumps. */
+@keyframes qb-fade-out {
+  to { opacity: 0; }
+}
+html[data-motion=reduce] .qb-app .qb-tab-panel:not([hidden]) { animation-name: qb-fade-in; animation-duration: .22s; }
+html[data-motion=reduce] .qb-toast { animation-name: qb-fade-in; }
+html[data-motion=reduce] .qb-toast[data-leaving] { animation-name: qb-fade-out; }
+/* The marker glides a short way instead of springing; its offset is never reset here, so it
+   always sits under the selected tab. */
+html[data-motion=reduce] .qb-tab-indicator[data-positioned=true] { transition: transform .2s ease, width .2s ease; }
+html[data-motion=reduce] .qb-app :is(.qb-button, .qb-action, .qb-exam-button, .qb-profile, .qb-sign-out, .qb-class-card, .qb-exam-card, .qb-material-tile):is(:hover, :active),
+html[data-motion=reduce] .qb-app .qb-sidebar nav button:active {
+  transform: none !important;
 }
 
 .qb-loading-skeleton { display: grid; gap: 11px; }
@@ -124,12 +129,139 @@ html[data-class-motion]::view-transition-new(qb-class-content) {
 .qb-skeleton-row i { display: block; width: min(75%, 220px); height: 10px; border-radius: 10px; }
 .qb-skeleton-row i + i { width: min(58%, 135px); }
 .qb-skeleton-row > span:first-child, .qb-skeleton-row i { background: #edeef0; }
-@media (prefers-reduced-motion: no-preference) {
-  .qb-skeleton-row > span:first-child, .qb-skeleton-row i {
-    background: linear-gradient(105deg, #edeef0 35%, #f6f6f7 50%, #edeef0 65%) 100% 0 / 280% 100%;
-    animation: qb-skeleton-sweep 1.45s ease-in-out infinite;
-  }
-  .qb-skeleton-row:nth-child(2) :is(span:first-child, i) { animation-delay: .1s; }
-  .qb-skeleton-row:nth-child(3) :is(span:first-child, i) { animation-delay: .2s; }
-  @keyframes qb-skeleton-sweep { to { background-position: 0 0; } }
+html:not([data-motion=reduce]) :is(.qb-skeleton-row > span:first-child, .qb-skeleton-row i) {
+  background: linear-gradient(105deg, #edeef0 35%, #f6f6f7 50%, #edeef0 65%) 100% 0 / 280% 100%;
+  animation: qb-skeleton-sweep 1.45s ease-in-out infinite;
 }
+html:not([data-motion=reduce]) .qb-skeleton-row:nth-child(2) :is(span:first-child, i) { animation-delay: .1s; }
+html:not([data-motion=reduce]) .qb-skeleton-row:nth-child(3) :is(span:first-child, i) { animation-delay: .2s; }
+@keyframes qb-skeleton-sweep { to { background-position: 0 0; } }
+html[data-motion=reduce] .qb-loading-skeleton { animation: qb-skeleton-breathe 1.6s ease-in-out infinite alternate; }
+@keyframes qb-skeleton-breathe { to { opacity: .55; } }
+
+/* ---- Screen and list entrances -------------------------------------------------------
+   Fill mode is "backwards" so nothing stays transformed after the entrance ends: a filled
+   transform would make these views the containing block for fixed or sticky children. */
+@keyframes qb-view-in {
+  from { opacity: 0; transform: translateY(8px); }
+}
+@keyframes qb-item-in {
+  from { opacity: 0; transform: translateY(10px) scale(.985); }
+}
+@keyframes qb-reveal-in {
+  from { opacity: 0; transform: translateY(-6px); }
+}
+@keyframes qb-pop-in {
+  0% { transform: scale(.6); }
+  60% { transform: scale(1.18); }
+  100% { transform: scale(1); }
+}
+@keyframes qb-grow-x {
+  from { transform: scaleX(0); }
+}
+@keyframes qb-fade-in {
+  from { opacity: 0; }
+}
+@keyframes qb-dialog-in {
+  from { opacity: 0; transform: translateY(10px) scale(.97); }
+}
+
+.qb-exam > :is(.qb-exam-workspace, .qb-exam-stack, .qb-exam-page-heading),
+.qb-materials > :is(.qb-material-detail, .qb-editor, .qb-material-heading),
+.qb-exam-question-body {
+  animation: qb-view-in .34s var(--qb-ease-enter) backwards;
+}
+.qb-exam-question-body { animation-duration: .26s; }
+
+/* Lists cascade in on first render; items added later (search, filter) arrive on their own. */
+.qb-app :is(.qb-class-card, .qb-exam-card, .qb-material-tile) {
+  animation: qb-item-in .42s var(--qb-ease-enter) backwards;
+  animation-delay: calc(min(var(--i, 0), 12) * 32ms);
+}
+
+/* Inline panels that open in place: confirmations, undo bars, row forms. */
+.qb-reveal,
+.qb-table .qb-row-panel > td > * {
+  animation: qb-reveal-in .26s var(--qb-ease-enter) backwards;
+}
+
+/* Meters fill from empty when they first appear. */
+.qb-tile-meter > span,
+.qb-exam-meter > span,
+.qb-report-meter::after {
+  transform-origin: left center;
+  animation: qb-grow-x .7s var(--qb-ease-enter) backwards;
+  animation-delay: calc(120ms + min(var(--i, 0), 20) * 30ms);
+}
+
+/* Answers: a chosen option and its OMR bubble pop as they are marked. */
+.qb-exam-attempt-choices label { transition: background-color .16s ease, border-color .16s ease, transform .22s var(--qb-ease-spring); }
+.qb-exam-attempt-choices label:active { transform: scale(.985); }
+.qb-exam-attempt-choices .qb-exam-choice-selected > span { animation: qb-pop-in .32s var(--qb-ease-spring); }
+.qb-exam-bubbles .qb-exam-bubble-on { animation: qb-pop-in .3s var(--qb-ease-spring); }
+.qb-exam-omr-list button { transition: background-color .16s ease, color .16s ease; }
+
+/* Sub-tabs (exam info/results, results/mistakes): the underline grows under the chosen tab. */
+.qb-exam-tabs button { position: relative; transition: color .18s ease; }
+.qb-exam-tabs button[aria-pressed="true"]::after {
+  content: '';
+  position: absolute; left: 0; right: 0; bottom: -1px;
+  height: 2px; border-radius: 2px;
+  background: var(--exam-accent, var(--accent));
+  animation: qb-grow-x .3s var(--qb-ease-spring) backwards;
+}
+
+/* Menus, dialogs and their backdrops. */
+.qb-type-menu { transform-origin: top right; animation: qb-dialog-in .2s var(--qb-ease-spring) backwards; }
+:is(.qb-delete-dialog, .qb-deck-sheet)[open] { animation: qb-dialog-in .26s var(--qb-ease-spring) backwards; }
+:is(.qb-keyboard-dialog, .qb-delete-dialog, .qb-deck-sheet)[open]::backdrop { animation: qb-fade-in .22s ease backwards; }
+
+/* Collapsible sections open and close smoothly where the browser can animate to auto height. */
+@supports selector(::details-content) {
+  .qb-app details { interpolate-size: allow-keywords; }
+  .qb-app details::details-content {
+    block-size: 0;
+    overflow-y: clip;
+    transition: block-size .3s var(--qb-ease-enter), content-visibility .3s allow-discrete;
+  }
+  .qb-app details[open]::details-content { block-size: auto; }
+}
+
+/* Busy tile: a thin bar runs along the bottom while its details load. */
+.qb-app :is(.qb-exam-card, .qb-material-tile)[aria-busy='true'] { position: relative; overflow: hidden; cursor: progress; }
+.qb-app :is(.qb-exam-card, .qb-material-tile)[aria-busy='true']::after {
+  content: '';
+  position: absolute; left: 0; right: 0; bottom: 0; height: 3px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent) no-repeat;
+  background-size: 40% 100%;
+  animation: qb-busy-run 1s linear infinite;
+}
+@keyframes qb-busy-run {
+  from { background-position: -40% 0; }
+  to { background-position: 140% 0; }
+}
+
+/* Signing in, signing up and the sent notice cross-fade. */
+.qb-auth-box > [data-mode] { animation: qb-view-in .3s var(--qb-ease-enter) backwards; }
+
+/* Reduced motion: entrances keep their timing and stagger but only fade. */
+html[data-motion=reduce] :is(
+  .qb-exam > :is(.qb-exam-workspace, .qb-exam-stack, .qb-exam-page-heading),
+  .qb-materials > :is(.qb-material-detail, .qb-editor, .qb-material-heading),
+  .qb-exam-question-body,
+  .qb-app .qb-class-card, .qb-app .qb-exam-card, .qb-app .qb-material-tile,
+  .qb-reveal, .qb-table .qb-row-panel > td > *,
+  .qb-tile-meter > span, .qb-exam-meter > span,
+  .qb-type-menu, .qb-delete-dialog[open], .qb-deck-sheet[open],
+  .qb-auth-box > [data-mode]
+),
+html[data-motion=reduce] .qb-report-meter::after,
+html[data-motion=reduce] .qb-exam-tabs button[aria-pressed="true"]::after {
+  animation-name: qb-fade-in;
+}
+html[data-motion=reduce] :is(.qb-exam-attempt-choices .qb-exam-choice-selected > span, .qb-exam-bubbles .qb-exam-bubble-on, .qb-exam-timer-warn, .qb-exam-timer-low) {
+  animation: none !important;
+}
+html[data-motion=reduce] .qb-app :is(.qb-exam-card, .qb-material-tile)[aria-busy='true']::after { animation: qb-skeleton-breathe .8s ease-in-out infinite alternate; background: var(--accent); }
+html[data-motion=reduce] .qb-app details::details-content { transition: none; }
+html[data-motion=reduce] .qb-exam-attempt-choices label:active { transform: none; }

@@ -5,6 +5,12 @@ import { Highlighter, Minus, NotebookPen, Plus, Undo2 } from 'lucide-react';
 import './reading-passage.css';
 
 const highlightName = 'qb-exam-reading';
+// Every passage on screen (a shared one and a question's own) shares one CSS highlight.
+const highlightRangesByPassage = new Map();
+function paintHighlights() {
+  if (highlightRangesByPassage.size) CSS.highlights.set(highlightName, new Highlight(...[...highlightRangesByPassage.values()].flat()));
+  else CSS.highlights.delete(highlightName);
+}
 const textSizes = [16, 18, 20, 22];
 
 function selectedOffsets(root) {
@@ -85,10 +91,12 @@ export default function ReadingPassage({ title, storageKey, children }) {
 
   useEffect(() => {
     if (!storage || !content.current || !supportsHighlight) return;
-    const highlights = new Highlight(...highlightRanges(content.current, annotation.marks));
-    CSS.highlights.set(highlightName, highlights);
+    const owner = content.current;
+    highlightRangesByPassage.set(owner, highlightRanges(owner, annotation.marks));
+    paintHighlights();
     return () => {
-      if (CSS.highlights.get(highlightName) === highlights) CSS.highlights.delete(highlightName);
+      highlightRangesByPassage.delete(owner);
+      paintHighlights();
     };
   }, [storage, supportsHighlight, annotation.marks]);
 

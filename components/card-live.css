@@ -603,15 +603,15 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .qb-live *,
-  .qb-live-enter {
-    animation: none;
-    transition: none;
-  }
+html[data-motion=reduce] .qb-live-enter {
+  animation-name: qb-fade-in;
+}
 
-  .qb-live .qb-live-button:not(:disabled),
-  .qb-live button.qb-live-choice:not(:disabled) {
-    transform: none;
-  }
+html[data-motion=reduce] .qb-live * {
+  animation-iteration-count: 1;
+}
+
+html[data-motion=reduce] .qb-live .qb-live-button:not(:disabled),
+html[data-motion=reduce] .qb-live button.qb-live-choice:not(:disabled) {
+  transform: none;
 }
