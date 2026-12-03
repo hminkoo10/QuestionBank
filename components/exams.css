@@ -80,6 +80,8 @@
 }
 .qb-exam-back:hover { color: var(--exam-accent); }
 .qb-exam-text-danger { color: var(--exam-red); }
+.qb-exam-danger { background: var(--exam-red); border-color: var(--exam-red); color: #fff; }
+.qb-exam-danger:hover:not(:disabled) { background: var(--exam-red); border-color: var(--exam-red); filter: brightness(.92); }
 .qb-exam-muted { color: var(--exam-muted); font-size: 14px; }
 .qb-exam-error {
   background: #fbefec;
@@ -777,4 +779,17 @@ html[data-motion=reduce] .qb-exam-choice-mark { transition: none; }
 @media (max-width: 560px) {
   .qb-exam-check-action .qb-exam-muted { display: none; }
   .qb-exam-check-feedback dl > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}
+
+/* 임시저장 and 풀이 초기화 */
+.qb-exam-save-button { gap: 6px; }
+.qb-exam-saved-note { margin: 0; padding: 9px 13px; border-radius: 8px; font-size: 14px; line-height: 1.5; }
+.qb-exam-saved-note:empty { display: none; }
+.qb-exam-saved-ok { border: 1px solid #c4e2cf; background: #eef7f1; color: #1d6b40; }
+.qb-exam-saved-fail { border: 1px solid #ead1cb; background: #fbefec; color: var(--exam-red); }
+.qb-exam-attempt-side .qb-exam-reset-button { margin: 10px 0 0; font-size: 12.5px; }
+.qb-exam-attempt-side .qb-exam-reset-button:hover:not(:disabled) { color: var(--exam-red); }
+@media (max-width: 760px) {
+  html[data-qb-focus] .qb-exam-save-button { width: 38px; padding-inline: 0; justify-content: center; }
+  html[data-qb-focus] .qb-exam-save-button .qb-exam-save-label { display: none; }
 }

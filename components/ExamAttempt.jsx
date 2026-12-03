@@ -1,7 +1,7 @@
 "use client";
 
 import {useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore} from "react";
-import {ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, CircleCheck, CircleX, Clock3, Eye, Flag, RotateCcw, X} from "lucide-react";
+import {ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, CircleCheck, CircleX, Clock3, Eye, Flag, ListRestart, RotateCcw, Save, X} from "lucide-react";
 import {useUnsavedWarning} from "./workspaceNavigation.js";
 import ExamPdfViewer from "./ExamPdfViewer.jsx";
 import {NoteToolbar, PassageToolsContext} from "./ReadingPassage.jsx";
@@ -10,6 +10,7 @@ import {attemptShortcut, isTypingTarget} from "./examShortcuts.js";
 import {AnswerText, ChoiceLegend, CountUp, ExamText, NUMBERS, PdfLinks, QuestionBody, TYPES, choiceLayout, choiceText, examPdfUrl, method, passageInstruction, questionNumber} from "./examPresentation";
 import ExamRetry, {PracticeRestartButton, RetryLauncher} from "./ExamRetry.jsx";
 import {AiAssistantProvider, AskAiButton, useAiAssistant} from "./AiAssistant.jsx";
+import {clearNotes, collectNotes, flagsKey, markSynced, restoreWorkspace, workspaceText} from "./attemptWorkspace.js";
 
 const hasAnswer = answer => Array.isArray(answer) ? answer.length > 0 : Boolean(answer?.trim());
 
@@ -224,14 +225,33 @@ function resumeAt(exam, attempt) {
   return next < 0 ? exam.questions.length - 1 : next;
 }
 
-export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, onBack}) {
+// Opening an attempt brings back what 임시저장 put in the account (notes, flags, the question
+// last open) when this browser has not had it yet. It runs before the notes are first read.
+function openWorkspace(exam, attempt) {
+  const saved = attempt.workspace;
+  let restored = false;
+  try { restored = restoreWorkspace(localStorage, attempt.id, saved); } catch {}
+  let flags = null;
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(flagsKey(attempt.id)));
+    if (Array.isArray(stored)) flags = stored;
+  } catch {}
+  if (restored || !flags) flags = Array.isArray(saved?.flags) ? saved.flags : flags ?? [];
+  const position = Number.isInteger(saved?.position) && saved.position < exam.questions.length ? saved.position : 0;
+  return {flags, current: attempt.oneByOne ? resumeAt(exam, attempt) : position};
+}
+
+const savedTime = new Intl.DateTimeFormat("ko-KR", {hour: "numeric", minute: "2-digit"});
+
+export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, onBack, onReset}) {
   // 한 문제씩 풀기 (a practice attempt): each question is graded, with its key and explanation,
   // when the student presses 다음, and its answer is final from then on.
   const oneByOne = Boolean(attempt.oneByOne);
+  const [opened] = useState(() => openWorkspace(initialExam, attempt));
   const [exam, setExam] = useState(initialExam);
   const [checked, setChecked] = useState(attempt.checked ?? {});
   const [checking, setChecking] = useState(false);
-  const [current, setCurrent] = useState(() => resumeAt(initialExam, attempt));
+  const [current, setCurrent] = useState(opened.current);
   const [answers, setAnswers] = useState(attempt.answers ?? {});
   const [status, setStatus] = useState("저장 완료");
   const [error, setError] = useState("");
@@ -239,14 +259,17 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   const [confirm, setConfirm] = useState(false);
   const [review, setReview] = useState(null);
   const [seconds, setSeconds] = useState(null);
-  const [flags, setFlags] = useState(() => {
-    try {
-      const stored = JSON.parse(sessionStorage.getItem(`qb:attempt-flags:${attempt.id}`));
-      return Array.isArray(stored) ? stored : [];
-    } catch {
-      return [];
-    }
-  });
+  const [flags, setFlags] = useState(opened.flags);
+  const [savingNow, setSavingNow] = useState(false);
+  const [savedNote, setSavedNote] = useState(null);
+  const [resetConfirm, setResetConfirm] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const resetHeading = useRef(null);
+  // The notes, flags and question last sent to the account, to send them only when they change.
+  const workspaceSent = useRef(workspaceText(attempt.workspace ?? {}));
+  const syncing = useRef(Promise.resolve(true));
+  const flagsRef = useRef(flags);
+  const currentRef = useRef(current);
   const answersRef = useRef(answers);
   const revision = useRef(0);
   const savedRevision = useRef(0);
@@ -272,8 +295,8 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
 
   useEffect(() => {
     try {
-      if (review) sessionStorage.removeItem(`qb:attempt-flags:${attempt.id}`);
-      else sessionStorage.setItem(`qb:attempt-flags:${attempt.id}`, JSON.stringify(flags));
+      if (review) sessionStorage.removeItem(flagsKey(attempt.id));
+      else sessionStorage.setItem(flagsKey(attempt.id), JSON.stringify(flags));
     } catch {
       // The current session still keeps its flags when browser storage is unavailable.
     }
@@ -300,6 +323,92 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
     saving.current = saving.current.then(save);
     return saving.current;
   }, [answerEndpoint, api]);
+
+  useEffect(() => {
+    flagsRef.current = flags;
+    currentRef.current = current;
+  }, [flags, current]);
+
+  // Sends the notes, flags and current question to the account when they changed. Resolves
+  // to whether the account has them.
+  const syncNotes = useCallback(() => {
+    const sync = async () => {
+      if (finalizing.current) return true;
+      let workspace;
+      try {
+        workspace = {notes: collectNotes(localStorage, attempt.id), flags: flagsRef.current, position: currentRef.current};
+      } catch {
+        return false;
+      }
+      const text = workspaceText(workspace);
+      if (text === workspaceSent.current) return true;
+      try {
+        const result = await api(`${answerEndpoint}/notes`, method("PUT", workspace));
+        // An attempt that has ended answers with its results instead; the answers' save shows them.
+        if (!result?.savedAt) return true;
+        workspaceSent.current = text;
+        try { markSynced(localStorage, attempt.id, result.savedAt); } catch {}
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    syncing.current = syncing.current.then(sync);
+    return syncing.current;
+  }, [answerEndpoint, api, attempt.id]);
+
+  // 임시저장: the answers and everything else on the screen go to the account at once, to go on
+  // later or from another device.
+  async function saveNow() {
+    if (finalizing.current || savingNow) return;
+    setSavingNow(true);
+    setSavedNote(null);
+    await persist();
+    const notesSaved = await syncNotes();
+    setSavingNow(false);
+    if (finalizing.current) return;
+    setSavedNote(notesSaved && savedRevision.current === revision.current
+      ? {ok: true, text: `임시저장했어요 · ${savedTime.format(new Date())} · 이 계정으로 다른 기기에서도 이어서 풀 수 있어요.`}
+      : {ok: false, text: "임시저장하지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요."});
+  }
+
+  useEffect(() => {
+    if (!savedNote?.ok) return undefined;
+    const handle = window.setTimeout(() => setSavedNote(null), 6000);
+    return () => window.clearTimeout(handle);
+  }, [savedNote]);
+
+  // The notes also go up on their own now and then, so little is lost if the tab closes.
+  useEffect(() => {
+    if (review) return undefined;
+    const handle = window.setInterval(syncNotes, 15000);
+    return () => window.clearInterval(handle);
+  }, [review, syncNotes]);
+
+  // 초기화: answers, notes and flags go and the attempt starts over; the time limit keeps running.
+  async function reset() {
+    if (resetting) return;
+    setResetting(true);
+    setError("");
+    finalizing.current = true;
+    try {
+      await saving.current;
+      await syncing.current;
+      const result = await api(`${answerEndpoint}/reset`, method("POST", {}));
+      try {
+        clearNotes(localStorage, attempt.id);
+        sessionStorage.removeItem(flagsKey(attempt.id));
+        if (result.attempt.workspace?.savedAt) markSynced(localStorage, attempt.id, result.attempt.workspace.savedAt);
+      } catch {}
+      savedRevision.current = revision.current;
+      setStatus("저장 완료");
+      onReset(result);
+    } catch (failure) {
+      finalizing.current = false;
+      setError(failure.message || "초기화하지 못했어요. 다시 시도해 주세요.");
+      setResetting(false);
+    }
+  }
 
   function setAnswer(value) {
     if (finalizing.current || isChecked) return;
@@ -416,13 +525,20 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   useEffect(() => {
     if (review) return;
     function onVisibility() {
-      if (document.visibilityState === "hidden") persist();
+      if (document.visibilityState === "hidden") {
+        persist();
+        syncNotes();
+      }
     }
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [persist, review]);
+  }, [persist, syncNotes, review]);
+
+  useEffect(() => {
+    if (resetConfirm) resetHeading.current?.focus();
+  }, [resetConfirm]);
 
   function navigate(index) {
     setCurrent(Math.max(0, Math.min(exam.questions.length - 1, index)));
@@ -464,7 +580,7 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   const keyboard = useEffectEvent(event => {
     if (!question || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     // 한 문제씩 풀기: Enter presses 다음, from a choice or the short-answer box too.
-    if (oneByOne && event.key === "Enter" && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !confirm && !submitting) {
+    if (oneByOne && event.key === "Enter" && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !confirm && !resetConfirm && !submitting) {
       if (event.target.closest?.("button, a, summary, select, textarea, [contenteditable], dialog, [role=dialog], .qb-exam-pdf-view")) return;
       event.preventDefault();
       if (isChecked) advance();
@@ -475,11 +591,11 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
     if (!action) return;
     if (action.type === "save") {
       event.preventDefault();
-      if (!event.repeat && !submitting) persist();
+      if (!event.repeat && !submitting) saveNow();
       return;
     }
     const repeatable = action.type === "undo" || action.type === "redo";
-    if (confirm || submitting || (event.repeat && !repeatable) || isTypingTarget(event.target) ||
+    if (confirm || resetConfirm || submitting || (event.repeat && !repeatable) || isTypingTarget(event.target) ||
         event.target.closest?.("dialog, [role=dialog], [role=alertdialog]") || document.querySelector("dialog[open]")) return;
     let handled = false;
     if (action.type === "move") {
@@ -505,6 +621,7 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
 
   async function back() {
     await persist();
+    await syncNotes();
     if (savedRevision.current === revision.current || window.confirm("저장되지 않은 답안이 있습니다. 시험 화면을 나갈까요?")) onBack();
   }
 
@@ -532,7 +649,7 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
           {!pdf && <NoteToolbar memoKey={`qb:exam-memo:${attempt.id}:${question.id}`} />}
           <QuestionBody question={question} passage={exam.passages.find(passage => passage.id === question.passageId)} annotationKey={pdf ? undefined : attempt.id}
             number={number} instruction={passageInstruction(exam.questions, question.passageId)}>
-            <fieldset className="qb-exam-answer-field" disabled={submitting || checking}>
+            <fieldset className="qb-exam-answer-field" disabled={submitting || checking || resetting}>
               <AnswerInput question={question} answer={answers[question.id]} setAnswer={setAnswer} pdf={pdf} checked={isChecked} grade={checked[question.id]} />
               {!isChecked && hasAnswer(answers[question.id]) && <button type="button" className="qb-exam-back" onClick={() => setAnswer(["single", "multiple"].includes(question.type) ? [] : "")}><RotateCcw size={14} /> 답안 지우기</button>}
             </fieldset>
@@ -559,6 +676,8 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
       <aside className="qb-exam-panel qb-exam-attempt-side">
         <ScanSheet questions={exam.questions} answers={answers} flags={flags} current={current} navigate={navigate} pdf={pdf} checked={oneByOne ? checked : undefined} />
         <div className="qb-exam-save-line"><span role="status">{status}</span>{status === "저장 실패" && <button type="button" className="qb-exam-back" onClick={persist}>다시 저장</button>}</div>
+        <button type="button" className="qb-exam-back qb-exam-reset-button" disabled={submitting || resetting}
+          onClick={() => { setConfirm(false); setResetConfirm(true); }}><ListRestart size={14} /> 풀이 초기화</button>
       </aside>
   </>;
 
@@ -571,10 +690,29 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
         <span className={`qb-exam-timer${seconds !== null && seconds <= 60 ? " qb-exam-timer-low" : seconds !== null && seconds <= 300 ? " qb-exam-timer-warn" : ""}`} key={seconds !== null && seconds <= 60 ? "low" : seconds !== null && seconds <= 300 ? "warn" : "normal"}><Clock3 size={17} /> {seconds === null ? attempt.expiresAt ? "남은 시간 확인 중" : "제한 없음" : elapsedText(seconds)}</span>
         <span className="qb-visually-hidden" aria-live="assertive">{timeNotice}</span>
         {!pdf && <PdfLinks endpoint={endpoint} attemptId={attempt.id} />}
-        <button type="button" className="qb-exam-button qb-exam-primary" disabled={submitting} onClick={() => setConfirm(true)}>{oneByOne ? "끝내기" : "답안 제출"}</button>
+        <button type="button" className="qb-exam-button qb-exam-save-button" disabled={submitting || savingNow || resetting} onClick={saveNow}
+          aria-keyshortcuts="Control+S" title="지금까지 푼 답안과 필기를 계정에 저장해요 (Ctrl+S)" aria-label={savingNow ? "임시저장 중" : "임시저장"}><Save size={16} /><span className="qb-exam-save-label">{savingNow ? "저장 중…" : "임시저장"}</span></button>
+        <button type="button" className="qb-exam-button qb-exam-primary" disabled={submitting} onClick={() => { setResetConfirm(false); setConfirm(true); }}>{oneByOne ? "끝내기" : "답안 제출"}</button>
       </div>
     </header>
     {error && <p role="alert" className="qb-exam-error">{error}</p>}
+    <p className={`qb-exam-saved-note${savedNote ? savedNote.ok ? " qb-exam-saved-ok" : " qb-exam-saved-fail" : ""}`} role="status">{savedNote?.text}</p>
+    {resetConfirm && <section className="qb-exam-confirm qb-exam-panel qb-reveal" role="alertdialog" aria-labelledby="exam-reset-title" aria-describedby="exam-reset-description"
+      onKeyDown={event => event.key === "Escape" && !resetting && setResetConfirm(false)}>
+      <div>
+        <h3 id="exam-reset-title" ref={resetHeading} tabIndex={-1}>풀던 내용을 모두 지울까요?</h3>
+        <p id="exam-reset-description">
+          답안, 필기·형광펜, 메모, 다시 볼 문항 표시를 모두 지우고 처음부터 다시 풀어요.
+          {attempt.expiresAt ? " 시간 제한은 초기화되지 않아서 남은 시간은 그대로 흘러가요." : ""}
+          {oneByOne && Object.keys(checked).length ? ` 이미 채점한 ${Object.keys(checked).length}문항은 그대로 남아요.` : ""}
+          {" "}지운 내용은 되돌릴 수 없어요.
+        </p>
+      </div>
+      <div className="qb-exam-inline-actions">
+        <button type="button" className="qb-exam-button" disabled={resetting} onClick={() => setResetConfirm(false)}>계속 풀기</button>
+        <button type="button" className="qb-exam-button qb-exam-danger" disabled={resetting} onClick={reset}>{resetting ? "지우는 중…" : "모두 지우고 다시 풀기"}</button>
+      </div>
+    </section>}
     {confirm && <section className="qb-exam-confirm qb-exam-panel qb-reveal" role="alertdialog" aria-labelledby="exam-submit-title" aria-describedby="exam-submit-description" onKeyDown={event => event.key === "Escape" && !submitting && setConfirm(false)}>
       <div>
         <h3 id="exam-submit-title" ref={confirmHeading} tabIndex={-1}>{oneByOne ? "끝내고 결과를 볼까요?" : "답안을 제출할까요?"}</h3>

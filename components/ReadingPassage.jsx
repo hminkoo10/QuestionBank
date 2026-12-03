@@ -192,7 +192,7 @@ export function NoteToolbar({ memoKey }) {
     </div>
     {showMemo && <label className="qb-exam-field qb-note-memo" id="qb-note-memo">내 메모
       <textarea rows={3} maxLength={memoLimit} value={memo} onChange={event => updateMemo(event.target.value)} placeholder="이 문항에 대한 생각을 적어 두세요." />
-      <small>이 브라우저에만 저장됩니다.</small>
+      <small>임시저장하면 계정에도 저장돼 다른 기기에서 이어서 볼 수 있어요.</small>
     </label>}
   </>;
 }

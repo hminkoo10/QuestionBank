@@ -248,7 +248,7 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
   const fails = (fn, status) => assert.rejects(fn, {status});
 
   try {
-    for (const name of ["001-accounts", "002-exams", "003-materials", "004-credential-epoch", "008-exam-documents", "014-one-by-one"]) {
+    for (const name of ["001-accounts", "002-exams", "003-materials", "004-credential-epoch", "008-exam-documents", "014-one-by-one", "016-attempt-notes"]) {
       await query(await readFile(new URL("../db/" + name + ".sql", import.meta.url), "utf8"));
     }
     await query("INSERT INTO classes(id,name,visibility) VALUES ($1,'모의고사 클래스','private')", [classId]);
@@ -585,6 +585,50 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       const plain = await call(student, practicePath + "/attempts", "POST");
       assert.equal(plain.attempt.oneByOne, undefined);
       await fails(() => call(student, practicePath + "/attempts/" + plain.attempt.id + "/check", "POST", {questionId:"choice", answers:{}}), 409);
+    });
+
+    await t.test("임시저장 keeps the notes on the account and 초기화 starts over on the same clock", async () => {
+      const timed = (await call(teacher, "", "POST", {...examInput, title:"임시저장", settings:{mode:"practice", durationMinutes:30}})).exam;
+      const timedPath = "/" + timed.id;
+      await call(teacher, timedPath + "/publish", "POST");
+      const begun = await call(student, timedPath + "/attempts", "POST");
+      assert.equal(begun.attempt.workspace, null, "a new attempt has nothing saved");
+      const id = begun.attempt.id;
+      const path = timedPath + "/attempts/" + id;
+      await call(student, path, "PUT", {answers:{word:"bar"}});
+      const notes = {[`qb:exam-memo:${id}:word`]: "메모", [`qbank-pdf-notes-v1:${id}:1`]: "[]", [`qb:exam-passage:${id}:sheet:word:ink`]: "{}"};
+      const saved = await call(student, path + "/notes", "PUT", {notes, flags:["word", "nope"], position:1});
+      assert.match(saved.savedAt, /^\d{4}-/);
+      await fails(() => call(student, path + "/notes", "PUT", {notes:{"qb:exam-memo:other:word": "x"}, flags:[], position:0}), 400);
+      await fails(() => call(student, path + "/notes", "PUT", {notes:{[`qb:exam-memo:${id}:word`]: 3}, flags:[], position:0}), 400);
+      await fails(() => call(classmate, path + "/notes", "PUT", {notes:{}, flags:[], position:0}), 404);
+
+      // Going on, from this or another browser, brings it all back.
+      const resumed = await call(student, timedPath + "/attempts", "POST");
+      assert.equal(resumed.attempt.id, id);
+      assert.deepEqual(resumed.attempt.workspace, {notes, flags:["word"], position:1, savedAt:saved.savedAt});
+      assert.deepEqual((await call(student, path)).attempt.workspace.flags, ["word"]);
+      assert.equal((await call(teacher, path)).attempt.workspace, undefined, "only the student's own attempt carries its notes");
+
+      const reset = await call(student, path + "/reset", "POST", {});
+      assert.deepEqual(reset.attempt.answers, {});
+      assert.deepEqual(reset.attempt.workspace.notes, {});
+      assert.deepEqual(reset.attempt.workspace.flags, []);
+      assert.notEqual(reset.attempt.workspace.savedAt, saved.savedAt, "other browsers see the reset and clear their notes");
+      assert.equal(reset.attempt.expiresAt, begun.attempt.expiresAt, "the time limit keeps running");
+      assert.equal(reset.attempt.status, "active");
+
+      await call(student, path + "/submit", "POST", {answers:{}});
+      const { rows } = await getPool().query("SELECT count(*)::integer AS count FROM exam_attempt_notes WHERE attempt_id = $1", [id]);
+      assert.equal(rows[0].count, 0, "the notes go when the attempt ends");
+
+      // 한 문제씩 풀기 keeps what was already checked.
+      const one = await call(student, timedPath + "/attempts", "POST", {oneByOne:true});
+      const onePath = timedPath + "/attempts/" + one.attempt.id;
+      await call(student, onePath + "/check", "POST", {questionId:"word", answers:{word:"bar baz", choice:[0]}});
+      const kept = await call(student, onePath + "/reset", "POST", {});
+      assert.deepEqual(kept.attempt.answers, {word:"bar baz"});
+      assert.ok(Object.hasOwn(kept.attempt.checked, "word"));
     });
   } finally {
     await getPool().end();
