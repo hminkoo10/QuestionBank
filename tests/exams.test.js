@@ -9,6 +9,7 @@ import { gradeCode } from "../lib/exam-code.js";
 import { examHtml, examPdf } from "../lib/exam-pdf.js";
 import { examPdfLimit, hasPdfSignature, parsePdfRange, readExamUpload } from "../lib/exam-documents.js";
 import { countChoiceMarks, parseExamMarkup, plainExamText } from "../lib/exam-markup.js";
+import { codeBlockInfo, codeLines } from "../lib/code-highlight.js";
 import { PRACTICE_ATTEMPT_LIMIT, attemptLimit } from "../lib/exam-modes.js";
 
 const examInput = {
@@ -82,6 +83,35 @@ test("PDF markup escapes user content, emits Korean layouts and math, and hides 
   assert.doesNotMatch(question, /<script|정답은 4입니다/);
   assert.match(question, /<math/);
   assert.match(examHtml(adversarial, "explanation"), /정답은 4입니다/);
+});
+
+test("code fences name a language, a file or a terminal, and highlighted lines keep the code's text", () => {
+  assert.deepEqual(parseExamMarkup("앞\n```python main.py\nprint(1)\n```"), [
+    {type:"text", value:"앞"}, {type:"pre", value:"print(1)", info:"python main.py"},
+  ]);
+  assert.deepEqual(codeBlockInfo(""), {kind:"plain"});
+  assert.deepEqual(codeBlockInfo("py"), {kind:"editor", label:"Python", language:"python", languageName:null});
+  assert.deepEqual(codeBlockInfo("python main.py"), {kind:"editor", label:"main.py", language:"python", languageName:"Python"});
+  assert.deepEqual(codeBlockInfo("Main.java"), {kind:"editor", label:"Main.java", language:"java", languageName:"Java"});
+  assert.deepEqual(codeBlockInfo("c++"), {kind:"editor", label:"C++", language:"cpp", languageName:null});
+  assert.deepEqual(codeBlockInfo("의사코드"), {kind:"editor", label:"의사코드", language:null, languageName:null});
+  assert.deepEqual(codeBlockInfo("출력"), {kind:"terminal", label:"출력"});
+  assert.deepEqual(codeBlockInfo("output 실행 결과"), {kind:"terminal", label:"실행 결과"});
+
+  const source = 's = """a\n<b>"""\nif s: print(f"{s} 값")  # 주석\n\nx = 1 & 2';
+  const lines = codeLines(source, "python");
+  assert.equal(lines.length, 5);
+  const text = line => line.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#x27;/g, "'").replace(/&amp;/g, "&");
+  assert.equal(lines.map(text).join("\n"), source);
+  for (const line of lines) assert.equal((line.match(/<span/g) ?? []).length, (line.match(/<\/span>/g) ?? []).length);
+  assert.match(lines[2], /<span class="hljs-keyword hljs-control">if<\/span>/);
+  assert.match(lines[1], /&lt;b&gt;/);
+  assert.deepEqual(codeLines("<i>\n</i>", "의사코드"), ["&lt;i&gt;", "&lt;/i&gt;"]);
+
+  const paper = examHtml({...exam, questions:[{...exam.questions[0], prompt:"다음 코드는?\n```c\nint a = 1; // <b>\n```\n```출력\n<x>\n```"}]}, "question");
+  assert.match(paper, /<pre class="code editor" data-label="C"/);
+  assert.match(paper, /<pre class="code terminal" data-label="출력"><code>&lt;x&gt;<\/code><\/pre>/);
+  assert.doesNotMatch(paper, /\/\/ <b>|<x>/);
 });
 
 test("exam markup parses underline, bold, <보기> boxes and keeps code and math verbatim", () => {

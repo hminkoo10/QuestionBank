@@ -1,10 +1,11 @@
 "use client";
 
 import {cloneElement, useEffect, useEffectEvent, useId, useRef, useState} from "react";
-import {ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bold, Copy, Eye, Plus, RotateCcw, Trash2, Underline, X} from "lucide-react";
+import {ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bold, Code, Copy, Eye, Plus, RotateCcw, Trash2, Underline, X} from "lucide-react";
 import {useUnsavedWarning} from "./workspaceNavigation.js";
 import {ChoiceList, NUMBERS, QuestionBody, RELEASES, SUBJECTS, TYPES, method, plainPreview} from "./examPresentation";
 import {countChoiceMarks} from "../lib/exam-markup.js";
+import {CODE_LANGUAGES} from "../lib/code-highlight.js";
 import {ExamDocuments, ExamMarkingMap, nextPdfNumber} from "./ExamDocumentEditor";
 import {newPdfQuestion} from "./pdfAnswerKey";
 import DecimalInput from "./DecimalInput.jsx";
@@ -74,6 +75,12 @@ function MarkupArea({value, onChange, marks = false, ...props}) {
     const inner = selected || "보기 내용";
     return {insert: `${open}${inner}\n\`\`\``, select: [open.length, open.length + inner.length]};
   });
+  // A code editor box for one language (```python), or a terminal box for a program's output or input.
+  const code = language => apply((selected, before) => {
+    const open = (before && !before.endsWith("\n") ? "\n" : "") + "```" + language + "\n";
+    const inner = selected.replace(/\n$/, "") || ({출력: "실행 결과", 입력: "입력 내용"}[language] ?? "코드");
+    return {insert: `${open}${inner}\n\`\`\``, select: [open.length, open.length + inner.length]};
+  });
   const keep = event => event.preventDefault();
   return <div className="qb-markup-area">
     <div className="qb-markup-tools" role="toolbar" aria-label="서식">
@@ -81,6 +88,19 @@ function MarkupArea({value, onChange, marks = false, ...props}) {
       <button type="button" onPointerDown={keep} onClick={() => wrap("**", "굵게")} title="굵게 (Ctrl+B) · **글자**"><Bold size={14} aria-hidden="true" /><span>굵게</span></button>
       {marks && <button type="button" onPointerDown={keep} onClick={choice} title="선택한 부분 앞에 다음 번호를 붙이고 밑줄을 긋습니다">① 선지</button>}
       <button type="button" onPointerDown={keep} onClick={box} title="<보기> 상자">&lt;보기&gt;</button>
+      <label className="qb-markup-code" title="코드 상자 · ```python 처럼 언어를 붙이면 편집기 모양, ```출력은 터미널 모양">
+        <Code size={14} aria-hidden="true" />
+        <select value="" aria-label="코드 상자 넣기" onChange={event => event.target.value && code(event.target.value)}>
+          <option value="">코드</option>
+          <optgroup label="코드 편집기">
+            {CODE_LANGUAGES.map(language => <option key={language.id} value={language.id}>{language.name}</option>)}
+          </optgroup>
+          <optgroup label="터미널">
+            <option value="출력">출력 (실행 결과)</option>
+            <option value="입력">입력</option>
+          </optgroup>
+        </select>
+      </label>
     </div>
     <textarea ref={area} value={value} onChange={event => onChange(event.target.value)} onKeyDown={event => {
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
@@ -273,7 +293,7 @@ function QuestionEditor({question, passages, update, showError, remember}) {
           <option value="">연결된 지문 없음</option>
           {passages.map((passage, index) => <option key={passage.id} value={passage.id}>{passage.title || `지문 ${index + 1}`}</option>)}
         </select></Field>
-        <Field label="문제" details="수식은 $…$·$$…$$, 밑줄은 __글자__, 굵게는 **글자**, 코드 블록은 백틱 3개로 감싸세요." className="qb-exam-wide">
+        <Field label="문제" details="수식은 $…$·$$…$$, 밑줄은 __글자__, 굵게는 **글자**, 코드는 ```python처럼 언어를 붙여 백틱 3개로 감싸세요(```출력은 실행 결과)." className="qb-exam-wide">
           <MarkupArea marks={choiceType} rows="4" placeholder="예) 다음 글의 밑줄 친 부분 중, 어법상 틀린 것은?" value={question.prompt} onChange={prompt => update({prompt})} />
         </Field>
         <Field label="문항 지문" details="이 문항에만 쓰는 지문입니다. 여러 문항이 함께 보는 지문은 '공통 지문'에서 만드세요." className="qb-exam-wide">

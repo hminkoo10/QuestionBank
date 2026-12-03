@@ -268,13 +268,81 @@
 .qb-exam-test-case { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; gap: 7px; align-items: end; }
 .qb-exam-edit-passage { display: grid; gap: 11px; padding: 14px; border: 1px solid var(--exam-border); border-radius: 9px; }
 .qb-exam-text { overflow-wrap: anywhere; white-space: pre-wrap; line-height: 1.7; }
-.qb-exam-text pre, .qb-exam .qb-exam-code-input {
-  font-family: ui-monospace, Consolas, "Courier New", monospace;
-  white-space: pre-wrap;
-  tab-size: 2;
+/* Code: JetBrains Mono, with the site's Noto Sans KR for Korean in strings and comments. */
+:root { --qb-code-font: "JetBrains Mono Variable", "JetBrains Mono", "Noto Sans KR Variable", "Noto Sans KR", D2Coding, Consolas, ui-monospace, monospace; }
+/* Code keeps its own spacing: the paper's justified, tightened Korean setting would squeeze a
+   monospaced face and break lines between letters. Ligatures stay off, so `!=` never reads as ≠. */
+.qb-exam-text :is(pre, code), .qb-exam .qb-exam-code-input, .qb-exam-answer-code {
+  font-family: var(--qb-code-font); font-variant-ligatures: none; font-feature-settings: "calt" 0, "liga" 0;
+  letter-spacing: 0; text-align: left; text-justify: auto; text-indent: 0; word-break: normal;
 }
-.qb-exam-text pre, .qb-exam-answer-code { margin: 0; padding: 12px; background: var(--exam-canvas); border-radius: 7px; overflow: auto; font-family: ui-monospace, Consolas, "Courier New", monospace; white-space: pre-wrap; tab-size: 2; }
-.qb-exam-text :not(pre) > code, .qb-exam-text > code { padding: 1px 5px; border-radius: 5px; background: var(--exam-canvas); border: 1px solid var(--exam-border); font-family: ui-monospace, Consolas, "Courier New", monospace; font-size: .92em; }
+.qb-exam .qb-exam-code-input { white-space: pre-wrap; tab-size: 4; }
+/* A bare fence (program output, a choice): a light box in the code face. */
+.qb-exam-text pre, .qb-exam-answer-code {
+  margin: 0; padding: 9px 14px; border: 1px solid #e3e1db; border-radius: 7px; background: #fafaf8; overflow: auto;
+  color: var(--exam-print, var(--exam-ink)); font-size: .875em; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4;
+}
+.qb-exam-text pre > code { font: inherit; }
+.qb-exam-text :not(pre) > code, .qb-exam-text > code { padding: .08em .38em; border-radius: 5px; background: #f3f2ee; border: 1px solid #e3e1db; font-size: .875em; }
+/* Blocks stand apart from the sentence above them and from each other (two files, a program and its input). */
+.qb-exam-text pre { margin: 14px 0; }
+.qb-exam-text pre:first-child { margin-top: 0; }
+.qb-exam-text pre:last-child { margin-bottom: 0; }
+
+/* A fence with a language looks like a code editor (VS Code, Dark Modern): a tab strip with the
+   language or file name, line numbers, then the code. ```출력 looks like a terminal. The tab and
+   line numbers are generated content, so they are neither selected nor copied with the code. */
+.qb-exam-text pre.qb-code { position: relative; padding: 0; border-color: #2b2b2b; border-radius: 8px; overflow: hidden; background: #181818; color: #cccccc; }
+.qb-code::before {
+  content: attr(data-label); display: block; width: fit-content; max-width: 100%; box-sizing: border-box;
+  padding: 7px 16px; border-top: 2px solid #0078d4; border-right: 1px solid #2b2b2b;
+  background: #1f1f1f; color: #ffffff; font: 500 12.5px/1.3 var(--exam-sans, system-ui), sans-serif; letter-spacing: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.qb-code[data-language]::after {
+  content: attr(data-language); position: absolute; top: 9px; right: 14px;
+  color: #9d9d9d; font: 500 11.5px/1.3 var(--exam-sans, system-ui), sans-serif; letter-spacing: 0;
+}
+.qb-exam-text .qb-code > code { display: block; padding: 11px 18px 12px 0; background: #1f1f1f; border-top: 1px solid #2b2b2b; }
+.qb-code-editor > code { counter-reset: qb-code-line; }
+.qb-code-line { display: block; position: relative; min-height: 1lh; padding-left: calc(var(--qb-code-digits, 1) * 1ch + 36px); }
+.qb-code-line::before {
+  counter-increment: qb-code-line; content: counter(qb-code-line);
+  position: absolute; left: 0; width: calc(var(--qb-code-digits, 1) * 1ch + 20px); text-align: right; color: #6e7681;
+}
+.qb-code-break { display: none; }
+.qb-exam-text pre.qb-code-terminal { background: #1b1b1b; }
+.qb-code-terminal::before { border-top-color: #6e7681; background: #0c0c0c; }
+.qb-exam-text .qb-code-terminal > code { padding-left: 16px; background: #0c0c0c; }
+
+/* Code in a choice: five tabs that all read "Python" say nothing, so a choice shows the code alone
+   (a file name still gets its tab). The number sits by the first line, choices get room between
+   them, and the chosen one is ringed, since a tinted row hardly shows around a dark box. */
+:is(.qb-exam-attempt-choices, .qb-exam-preview-choices) pre.qb-code:not([data-language])::before { display: none; }
+:is(.qb-exam-attempt-choices, .qb-exam-preview-choices) .qb-exam-text pre.qb-code:not([data-language]) > code { border-top: 0; }
+.qb-exam .qb-exam-attempt-choices[data-columns]:has(pre) { row-gap: calc(10px * var(--qb-scale, 1)); }
+.qb-exam .qb-exam-preview-choices:has(pre) { row-gap: 10px; }
+.qb-exam .qb-exam-attempt-choices label:has(pre), .qb-exam .qb-exam-preview-choices li:has(pre) { align-items: flex-start; }
+:is(.qb-exam-attempt-choices label, .qb-exam-preview-choices li):has(pre) > .qb-exam-choice-mark { margin-block: calc(10px - .1em) 0; }
+.qb-exam-attempt-choices label:has(pre) pre { transition: box-shadow .15s ease; }
+.qb-exam-attempt-choices label.qb-exam-choice-selected pre { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--exam-accent); }
+.qb-exam-attempt-choices label.qb-exam-choice-correct pre { box-shadow: 0 0 0 2px #fff, 0 0 0 4px #2c7a4b; }
+.qb-exam-attempt-choices label.qb-exam-choice-wrong pre { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--exam-red); }
+
+/* Token colours of VS Code's Dark Modern theme. */
+.qb-code .hljs-keyword, .qb-code .hljs-literal, .qb-code .hljs-variable.language_, .qb-code .hljs-tag, .qb-code .hljs-name, .qb-code .hljs-selector-tag { color: #569cd6; }
+.qb-code .hljs-keyword.hljs-control, .qb-code .hljs-meta, .qb-code .hljs-meta .hljs-keyword { color: #c586c0; }
+.qb-code .hljs-string, .qb-code .hljs-meta .hljs-string { color: #ce9178; }
+.qb-code .hljs-number { color: #b5cea8; }
+.qb-code .hljs-comment, .qb-code .hljs-quote { color: #6a9955; }
+.qb-code .hljs-title, .qb-code .hljs-title.function_, .qb-code .hljs-built_in, .qb-code .hljs-section { color: #dcdcaa; }
+.qb-code .hljs-title.class_, .qb-code .hljs-title.class_.inherited__, .qb-code .hljs-type { color: #4ec9b0; }
+.qb-code .hljs-params, .qb-code .hljs-variable, .qb-code .hljs-attr, .qb-code .hljs-attribute, .qb-code .hljs-property, .qb-code .hljs-subst, .qb-code .hljs-template-variable { color: #9cdcfe; }
+.qb-code .hljs-char.escape_, .qb-code .hljs-selector-class, .qb-code .hljs-selector-id, .qb-code .hljs-selector-pseudo { color: #d7ba7d; }
+.qb-code .hljs-regexp, .qb-code .hljs-symbol, .qb-code .hljs-link { color: #d16969; }
+.qb-code .hljs-operator, .qb-code .hljs-punctuation { color: #d4d4d4; }
+.qb-code .hljs-emphasis { font-style: italic; }
+.qb-code .hljs-strong { font-weight: 700; }
 .qb-exam-text .katex-display { max-width: 100%; overflow: auto hidden; }
 /* Underlines carry choice marks (①__that__), so they stay unbroken under descenders and clear of the text. */
 .qb-exam-text u { text-decoration: underline; text-decoration-thickness: max(1px, .07em); text-underline-offset: .22em; text-decoration-skip-ink: none; }
@@ -299,6 +367,10 @@
 .qb-markup-tools button { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 9px; border: 0; border-radius: 6px; background: transparent; color: var(--exam-muted); font: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer; transition: background-color .15s ease, color .15s ease; }
 .qb-markup-tools button:hover { background: var(--exam-paper); color: var(--exam-ink); }
 .qb-markup-tools button:focus-visible { outline: 2px solid var(--exam-accent); outline-offset: -2px; }
+.qb-markup-code { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 4px 0 9px; border-radius: 6px; color: var(--exam-muted); font-size: 12.5px; font-weight: 650; cursor: pointer; transition: background-color .15s ease, color .15s ease; }
+.qb-markup-code:hover, .qb-markup-code:focus-within { background: var(--exam-paper); color: var(--exam-ink); }
+.qb-markup-code select { height: 26px; padding: 0 2px; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.qb-markup-code select:focus-visible { outline: 2px solid var(--exam-accent); outline-offset: 1px; border-radius: 4px; }
 .qb-exam-field .qb-markup-area textarea { border-top-left-radius: 0; border-top-right-radius: 0; }
 .qb-exam-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
 .qb-exam-stat { padding: 11px; border: 1px solid var(--exam-border); border-radius: 8px; background: var(--exam-canvas); }
