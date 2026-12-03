@@ -359,7 +359,7 @@ export function ClassPeople({ classroom, user, api, notify }) {
   );
 }
 
-// Only a site administrator sees this. The class's name, typed again, unlocks the button.
+// For the class's owner and site administrators. The class's name, typed again, unlocks the button.
 function DeleteClass({ classroom, api, notify, onDelete }) {
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState('');
@@ -398,7 +398,7 @@ function DeleteClass({ classroom, api, notify, onDelete }) {
   </Panel>;
 }
 
-export function ClassSettings({ classroom, user, api, notify, onSave, onDelete }) {
+export function ClassSettings({ classroom, api, notify, onSave, onDelete }) {
   const [busy, setBusy] = useState(false);
   async function submit(event) {
     event.preventDefault();
@@ -427,6 +427,6 @@ export function ClassSettings({ classroom, user, api, notify, onSave, onDelete }
     {classroom.role === 'owner' && <Panel title="클래스 나가기">
       <p className="qb-leave-hint">소유자는 바로 나갈 수 없습니다. <b>구성원</b>에서 다른 선생님에게 소유권을 넘기면 이 클래스에서 나갈 수 있습니다.</p>
     </Panel>}
-    {user?.role === 'admin' && onDelete && <DeleteClass classroom={classroom} api={api} notify={notify} onDelete={onDelete} />}
+    {classroom.canAdminister && onDelete && <DeleteClass classroom={classroom} api={api} notify={notify} onDelete={onDelete} />}
   </div>;
 }

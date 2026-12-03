@@ -462,7 +462,7 @@ function ClassPage({ classroom, user, notify, updateClass, goBack, onLeave, onDe
             {id === 'exams' && <ExamWorkspace classroom={classroom} user={user} api={api} notify={notify} />}
             {id === 'materials' && <MaterialsWorkspace classroom={classroom} user={user} api={api} notify={notify} />}
             {id === 'people' && <ClassPeople classroom={classroom} user={user} api={api} notify={notify} />}
-            {id === 'settings' && <ClassSettings classroom={classroom} user={user} api={api} notify={notify} onSave={updateClass} onDelete={onDelete} />}
+            {id === 'settings' && <ClassSettings classroom={classroom} api={api} notify={notify} onSave={updateClass} onDelete={onDelete} />}
           </>}
         </div>
       ))}
