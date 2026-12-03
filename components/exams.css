@@ -596,13 +596,25 @@ html[data-motion=reduce] :is(.qb-exam-retry-feedback h4 svg, .qb-exam-retry-meda
   --qb-stem-indent: 1.4em;
   display: grid;
   grid-template-columns: minmax(0, auto);
-  gap: 20px;
+  gap: calc(20px * var(--qb-scale, 1));
   width: fit-content;
   min-width: min(100%, 40em);
   max-width: 100%;
   margin-inline: auto;
   color: var(--exam-print);
-  font-size: 17px;
+  font-size: calc(17px * var(--qb-scale, 1));
+}
+/* On the attempt screen the text size control sets --qb-scale (size / 18) on the sheet, and the
+   sizes below follow it so the whole question grows like a zoomed paper and notes stay put. */
+.qb-exam-sheet-body .qb-exam-figure img { max-height: calc(380px * var(--qb-scale, 1)); }
+.qb-exam-sheet-body :is(.qb-exam-attempt-choices, .qb-exam-answer-field) { gap: calc(7px * var(--qb-scale, 1)); }
+.qb-exam .qb-exam-sheet-body .qb-exam-attempt-choices legend { margin-bottom: calc(8px * var(--qb-scale, 1)); font-size: calc(13px * var(--qb-scale, 1)); }
+.qb-exam .qb-exam-sheet-body .qb-exam-attempt-choices-inline { gap: calc(4px * var(--qb-scale, 1)) calc(6px * var(--qb-scale, 1)); }
+.qb-exam .qb-exam-sheet-body .qb-exam-attempt-choices-inline label {
+  min-width: calc(48px * var(--qb-scale, 1));
+  min-height: calc(46px * var(--qb-scale, 1));
+  padding: calc(4px * var(--qb-scale, 1));
+  font-size: calc(20px * var(--qb-scale, 1));
 }
 /* A set width, not just a cap, so a passage of short lines (a poem) still takes 38em and strokes
    keep the box width they were drawn at. */
@@ -610,13 +622,12 @@ html[data-motion=reduce] :is(.qb-exam-retry-feedback h4 svg, .qb-exam-retry-meda
 .qb-exam-sheet-body > :not(.qb-reading-passage),
 .qb-exam-sheet-body > .qb-reading-passage > :not(.qb-reading-content) { contain: inline-size; }
 .qb-exam-sheet-body > :is(.qb-reading-own, .qb-exam-figure, .qb-exam-table-wrap, .qb-exam-answer-field) { margin-inline-start: var(--qb-stem-indent); }
-.qb-exam-sheet-body > .qb-exam-stem + .qb-reading-own { margin-top: -4px; }
-/* A question with no passage is its own text box under the note tools: sentence, figure, table.
-   The figure is capped in em so strokes on it stay put when the text size changes. */
-.qb-reading-question .qb-reading-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: .95em; }
-.qb-reading-question .qb-reading-content > :is(.qb-exam-figure, .qb-exam-table-wrap) { margin-inline-start: var(--qb-stem-indent, 1.4em); }
-.qb-reading-question .qb-exam-stem > .qb-exam-text { line-height: 1.72; }
-.qb-reading-question .qb-exam-figure img { max-height: 21em; }
+.qb-exam-sheet-body > .qb-exam-stem + .qb-reading-own { margin-top: calc(-4px * var(--qb-scale, 1)); }
+/* On the attempt screen the question below a shared passage (sentence, its own passage, figure,
+   table, choices, answer) is one note surface, laid out as the sheet lays out its parts. */
+.qb-exam-question-ink { display: grid; grid-template-columns: minmax(0, 1fr); gap: inherit; }
+.qb-exam-question-ink > :is(.qb-reading-own, .qb-exam-figure, .qb-exam-table-wrap, .qb-exam-answer-field) { margin-inline-start: var(--qb-stem-indent); }
+.qb-exam-question-ink > .qb-exam-stem + .qb-reading-own { margin-top: calc(-4px * var(--qb-scale, 1)); }
 
 /* Question sentence: bold 고딕 number hanging before 명조 text, the score after it. */
 .qb-exam-stem { display: flex; align-items: baseline; gap: .4em; color: var(--exam-print); font-family: var(--exam-serif); font-size: 16px; }
@@ -658,8 +669,8 @@ html[data-motion=reduce] :is(.qb-exam-retry-feedback h4 svg, .qb-exam-retry-meda
 .qb-exam-sheet-body .qb-exam-attempt-choices { font-size: 1em; }
 .qb-exam .qb-exam-attempt-choices legend { margin-bottom: 8px; color: var(--exam-muted); font-family: var(--exam-sans); font-size: 13px; font-weight: 650; }
 .qb-exam-attempt-choices[data-columns] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px 12px; }
-.qb-exam-sheet-body .qb-exam-attempt-choices[data-columns] { margin-inline-start: -.5em; }
-.qb-exam .qb-exam-sheet-body .qb-exam-attempt-choices[data-columns] > legend { padding-inline-start: 8px; }
+.qb-exam-sheet-body .qb-exam-attempt-choices[data-columns] { gap: calc(1px * var(--qb-scale, 1)) calc(12px * var(--qb-scale, 1)); margin-inline-start: -.5em; }
+.qb-exam .qb-exam-sheet-body .qb-exam-attempt-choices[data-columns] > legend { padding-inline-start: calc(8px * var(--qb-scale, 1)); }
 :is(.qb-exam-attempt-choices, .qb-exam-preview-choices)[data-columns="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 :is(.qb-exam-attempt-choices, .qb-exam-preview-choices)[data-columns="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 :is(.qb-exam-attempt-choices, .qb-exam-preview-choices)[data-columns="4"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -707,14 +718,14 @@ html[data-motion=reduce] :is(.qb-exam-retry-feedback h4 svg, .qb-exam-retry-meda
 .qb-exam-attempt-choices-inline .qb-exam-choice-mark { margin: 0; }
 
 /* Short and written answers: 명조 in a plain ruled box. */
-.qb-exam-sheet-body .qb-exam-answer-field > .qb-exam-field { color: var(--exam-muted); font-size: 13px; }
+.qb-exam-sheet-body .qb-exam-answer-field > .qb-exam-field { gap: calc(6px * var(--qb-scale, 1)); color: var(--exam-muted); font-size: calc(13px * var(--qb-scale, 1)); }
 .qb-exam-sheet-body .qb-exam-field :is(input, textarea:not(.qb-exam-code-input)) {
   padding: .45em .7em;
   border-color: color-mix(in srgb, var(--exam-print) 30%, transparent);
   border-radius: 4px;
   color: var(--exam-print);
   font-family: var(--exam-serif);
-  font-size: 17px;
+  font-size: calc(17px * var(--qb-scale, 1));
   line-height: 1.7;
 }
 .qb-exam-sheet-body .qb-exam-field input { max-width: 24em; }
@@ -744,8 +755,8 @@ html[data-motion=reduce] :is(.qb-exam-retry-feedback h4 svg, .qb-exam-retry-meda
   :is(.qb-exam-stem, .qb-reading-content, .qb-exam-attempt-choices label, .qb-exam-preview-choices li) .qb-exam-text { text-align: start; }
   .qb-exam-sheet > .qb-exam-sheet-head { display: flex; justify-content: space-between; }
   .qb-exam .qb-exam-sheet-area { display: none; }
-  .qb-exam-sheet .qb-exam-sheet-body { --qb-stem-indent: 1.3em; gap: 18px; font-size: 16px; }
-  .qb-exam-sheet .qb-exam-sheet-body .qb-exam-field :is(input, textarea:not(.qb-exam-code-input)) { font-size: 16px; }
+  .qb-exam-sheet .qb-exam-sheet-body { --qb-stem-indent: 1.3em; gap: calc(18px * var(--qb-scale, 1)); font-size: calc(16px * var(--qb-scale, 1)); }
+  .qb-exam-sheet .qb-exam-sheet-body .qb-exam-field :is(input, textarea:not(.qb-exam-code-input)) { font-size: calc(16px * var(--qb-scale, 1)); }
   .qb-exam-sheet-body .qb-exam-attempt-choices[data-columns="5"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .qb-exam-sheet-body .qb-exam-attempt-choices:is([data-columns="4"], [data-columns="3"]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .qb-exam-sheet-body > dl > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }

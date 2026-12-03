@@ -1,11 +1,11 @@
 "use client";
 
-import {useCallback, useEffect, useEffectEvent, useRef, useState} from "react";
+import {useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore} from "react";
 import {ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, Clock3, Flag, RotateCcw} from "lucide-react";
 import {useUnsavedWarning} from "./workspaceNavigation.js";
 import ExamPdfViewer from "./ExamPdfViewer.jsx";
-import {PassageToolsContext} from "./ReadingPassage.jsx";
-import {createPassageTools} from "./passageInk.js";
+import {NoteToolbar, PassageToolsContext} from "./ReadingPassage.jsx";
+import {BASE_READING_SIZE, createPassageTools} from "./passageInk.js";
 import {attemptShortcut, isTypingTarget} from "./examShortcuts.js";
 import {AnswerText, ChoiceLegend, CountUp, ExamText, NUMBERS, PdfLinks, QuestionBody, TYPES, choiceLayout, choiceText, examPdfUrl, method, passageInstruction, questionNumber} from "./examPresentation";
 import ExamRetry, {PracticeRestartButton, RetryLauncher} from "./ExamRetry.jsx";
@@ -195,6 +195,8 @@ export default function ExamAttempt({exam, attempt, api, endpoint, onBack}) {
   const confirmHeading = useRef(null);
   const pdfNotes = useRef(null);
   const [passageTools] = useState(createPassageTools);
+  const readingSize = useSyncExternalStore(passageTools.subscribe, passageTools.size, passageTools.size);
+  const bar = useRef(null);
   const [timeNotice, setTimeNotice] = useState("");
   const answerEndpoint = `${endpoint}/attempts/${attempt.id}`;
   const question = exam.questions[current];
@@ -283,6 +285,16 @@ export default function ExamAttempt({exam, attempt, api, endpoint, onBack}) {
     root.dataset.qbFocus = "exam";
     window.scrollTo(0, 0);
     return () => { delete root.dataset.qbFocus; };
+  }, [review]);
+
+  // The note tools stick under the attempt bar, whose height changes with the screen width.
+  useEffect(() => {
+    const node = bar.current;
+    if (review || !node) return;
+    const root = node.parentElement;
+    const observer = new ResizeObserver(() => root.style.setProperty("--qb-attempt-bar", `${node.offsetHeight}px`));
+    observer.observe(node);
+    return () => observer.disconnect();
   }, [review]);
 
   useEffect(() => {
@@ -408,13 +420,17 @@ export default function ExamAttempt({exam, attempt, api, endpoint, onBack}) {
               aria-keyshortcuts="F" onClick={toggleFlag}><Flag size={15} /> 다시 볼 문항</button>
           </div>
         </div>
-        <div className="qb-exam-question-body qb-exam-sheet-body" key={question.id}>
-          <QuestionBody question={question} passage={exam.passages.find(passage => passage.id === question.passageId)} annotationKey={attempt.id}
-            number={number} instruction={passageInstruction(exam.questions, question.passageId)} />
-          <fieldset className="qb-exam-answer-field" disabled={submitting}>
-            <AnswerInput question={question} answer={answers[question.id]} setAnswer={setAnswer} pdf={pdf} />
-            {hasAnswer(answers[question.id]) && <button type="button" className="qb-exam-back" onClick={() => setAnswer(["single", "multiple"].includes(question.type) ? [] : "")}><RotateCcw size={14} /> 답안 지우기</button>}
-          </fieldset>
+        {/* The text size scales the whole question, so notes stay on their words; a PDF exam keeps its notes on the PDF. */}
+        <div className="qb-exam-question-body qb-exam-sheet-body" key={question.id}
+          style={pdf ? undefined : {"--qb-reading-size": `${readingSize}px`, "--qb-scale": readingSize / BASE_READING_SIZE}}>
+          {!pdf && <NoteToolbar memoKey={`qb:exam-memo:${attempt.id}:${question.id}`} />}
+          <QuestionBody question={question} passage={exam.passages.find(passage => passage.id === question.passageId)} annotationKey={pdf ? undefined : attempt.id}
+            number={number} instruction={passageInstruction(exam.questions, question.passageId)}>
+            <fieldset className="qb-exam-answer-field" disabled={submitting}>
+              <AnswerInput question={question} answer={answers[question.id]} setAnswer={setAnswer} pdf={pdf} />
+              {hasAnswer(answers[question.id]) && <button type="button" className="qb-exam-back" onClick={() => setAnswer(["single", "multiple"].includes(question.type) ? [] : "")}><RotateCcw size={14} /> 답안 지우기</button>}
+            </fieldset>
+          </QuestionBody>
         </div>
         <div className="qb-exam-attempt-nav">
           <button type="button" className="qb-exam-button" disabled={current === 0} onClick={() => navigate(current - 1)}><ChevronLeft size={17} /> 이전 문항</button>
@@ -430,7 +446,7 @@ export default function ExamAttempt({exam, attempt, api, endpoint, onBack}) {
   </>;
 
   return <PassageToolsContext value={passageTools}><div className="qb-exam-workspace">
-    <header className="qb-exam-page-heading qb-exam-attempt-bar">
+    <header className="qb-exam-page-heading qb-exam-attempt-bar" ref={bar}>
       <div><button type="button" className="qb-exam-back" onClick={back} disabled={submitting}><ArrowLeft size={16} /> 나가기</button><h2>{exam.title}</h2><p>{exam.subjectLabel || exam.subject} · {exam.questions.length}문항 · {exam.questions.length - unanswered}/{exam.questions.length} 답함</p></div>
       <div className="qb-exam-attempt-header-actions">
         <span className={`qb-exam-timer${seconds !== null && seconds <= 60 ? " qb-exam-timer-low" : seconds !== null && seconds <= 300 ? " qb-exam-timer-warn" : ""}`} key={seconds !== null && seconds <= 60 ? "low" : seconds !== null && seconds <= 300 ? "warn" : "normal"}><Clock3 size={17} /> {seconds === null ? attempt.expiresAt ? "남은 시간 확인 중" : "제한 없음" : elapsedText(seconds)}</span>

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  appendInkPoint, createPassageTools, eraseAlong, inkBudget, inkHits, inkLimits, inkPath, inkPoint, inkStorageKey,
+  BASE_READING_SIZE, READING_SIZES, appendInkPoint, createPassageTools, eraseAlong, inkBudget, inkHits, inkLimits, inkPath, inkPoint, inkStorageKey,
   inkWidthChanged, readPassageInk, writePassageInk,
 } from "../components/passageInk.js";
 import {attemptShortcut, isTypingTarget} from "../components/examShortcuts.js";
@@ -139,6 +139,31 @@ test("the tool is shared and its key toggles back to selecting", () => {
   assert(!tools.setTool("select"));
   assert(!tools.setTool("laser"));
   assert.equal(calls, 2);
+});
+
+test("the text size is shared by every surface and only takes the offered sizes", () => {
+  const tools = createPassageTools();
+  let calls = 0;
+  tools.subscribe(() => calls++);
+  assert.equal(tools.size(), BASE_READING_SIZE);
+  assert(tools.setSize(22));
+  assert.equal(tools.size(), 22);
+  assert(!tools.setSize(22));
+  // A missing or tampered saved size changes nothing.
+  for (const size of [0, Number.NaN, 19, 40]) assert(!tools.setSize(size));
+  // Stepping through the sizes from 22 changes it each time.
+  assert.deepEqual(READING_SIZES.filter(size => tools.setSize(size)), [16, 18, 20, 22]);
+  assert.equal(calls, 5);
+});
+
+test("marking a selection asks each surface, passing on whether a remembered selection counts", () => {
+  const tools = createPassageTools();
+  const asked = [];
+  tools.mount("passage", {apply() {}, markSelection: remembered => (asked.push(["passage", remembered]), false)}, {marks: [], strokes: []});
+  tools.mount("question", {apply() {}, markSelection: remembered => (asked.push(["question", remembered]), remembered)}, {marks: [], strokes: []});
+  assert(!tools.markSelection());
+  assert(tools.markSelection(true));
+  assert.deepEqual(asked, [["passage", false], ["question", false], ["passage", true], ["question", true]]);
 });
 
 test("attempt shortcuts map keys to actions and leave browser shortcuts alone", () => {

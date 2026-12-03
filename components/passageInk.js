@@ -143,13 +143,18 @@ export function inkWidthChanged(strokes, width) {
 }
 
 export const PASSAGE_TOOLS = ["select", "pen", "highlight", "erase"];
+// Text sizes in px; the attempt sheet scales everything under the note tools by size / 18.
+export const READING_SIZES = [16, 18, 20, 22];
+export const BASE_READING_SIZE = 18;
 const historyLimit = 50;
 
-// Shared by every passage on the attempt screen. Each passage keeps its own undo and redo
-// stacks; a global clock lets Ctrl+Z pick the most recent action among the passages on screen.
-// The stacks outlive a passage's component, since moving between questions remounts it.
+// Shared by every note surface on the attempt screen (a passage, a question with its choices).
+// Each surface keeps its own undo and redo stacks; a global clock lets Ctrl+Z pick the most
+// recent action among the surfaces on screen. The stacks outlive a surface's component, since
+// moving between questions remounts it. The text size is shared too.
 export function createPassageTools() {
   let tool = "select";
+  let size = BASE_READING_SIZE;
   let clock = 0;
   let version = 0;
   const listeners = new Set();
@@ -202,6 +207,13 @@ export function createPassageTools() {
     version: () => version,
     tool: () => tool,
     setTool,
+    size: () => size,
+    setSize(next) {
+      if (!READING_SIZES.includes(next) || next === size) return false;
+      size = next;
+      changed();
+      return true;
+    },
     // Pressing a tool's key again goes back to selecting text.
     toggleTool: next => setTool(tool === next ? "select" : next),
     surfaces: () => mounted.size,
@@ -229,10 +241,11 @@ export function createPassageTools() {
     canRedo: key => Boolean(latest("redo", key)),
     undo: key => shift("undo", "redo", key),
     redo: key => shift("redo", "undo", key),
-    // Highlights the text selected in whichever passage holds it.
-    markSelection() {
+    // Highlights the text selected in whichever surface holds it; `remembered` also accepts the
+    // selection a surface last saw, for a button press that cleared it.
+    markSelection(remembered = false) {
       for (const handle of mounted.values()) {
-        if (handle.markSelection?.()) return true;
+        if (handle.markSelection?.(remembered)) return true;
       }
       return false;
     },
