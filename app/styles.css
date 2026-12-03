@@ -212,6 +212,17 @@ fieldset { min-width: 0; }
 .qb-invite-history { margin-top: 15px; }
 .qb-invite-history summary { margin-bottom: 10px; cursor: pointer; font-weight: 650; }
 .qb-settings-form { max-width: 620px; }
+/* 클래스 삭제 (site administrators only) */
+.qb-delete-class { display: grid; gap: 12px; max-width: 620px; }
+.qb-delete-class > p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; word-break: keep-all; }
+.qb-delete-class > p b { color: #a13438; }
+.qb-button.qb-delete-class-open { border-color: #e2b9bb; color: #a13438; }
+.qb-button.qb-delete-class-open:hover { border-color: #a13438; background: #fbf1f1; }
+.qb-form.qb-delete-class-confirm { gap: 8px; padding: 14px; border: 1px solid #e2b9bb; border-radius: 10px; background: #fdf7f7; }
+.qb-form.qb-delete-class-confirm label { font-weight: 600; word-break: keep-all; }
+.qb-delete-class-name { color: #a13438; overflow-wrap: anywhere; }
+.qb-delete-class-confirm small { color: var(--muted); font-size: 12px; }
+.qb-delete-class-confirm .qb-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .qb-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .qb-skip { z-index: 10; position: fixed; top: 10px; left: 10px; padding: 10px; background: var(--paper); transform: translateY(-200%); }
 .qb-skip:focus { transform: none; }
