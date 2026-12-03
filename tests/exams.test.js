@@ -8,6 +8,7 @@ import { gradeCode } from "../lib/exam-code.js";
 import { examHtml, examPdf } from "../lib/exam-pdf.js";
 import { examPdfLimit, hasPdfSignature, parsePdfRange, readExamUpload } from "../lib/exam-documents.js";
 import { countChoiceMarks, parseExamMarkup, plainExamText } from "../lib/exam-markup.js";
+import { PRACTICE_ATTEMPT_LIMIT, attemptLimit } from "../lib/exam-modes.js";
 
 const examInput = {
   title: "수능형 모의고사",
@@ -53,6 +54,22 @@ test("manual and deadline disclosure depend on the submitted attempt", () => {
   assert.equal(canSeeResults({}, deadlineExam, {status:"graded"}, Date.parse("2026-11-29T00:00:00Z")), false);
   assert.equal(canSeeResults({}, deadlineExam, {status:"graded"}, Date.parse("2026-12-01T00:00:00Z")), true);
   assert.throws(() => normalizeExam({...examInput, settings:{release:"deadline"}}, true), {status:400});
+});
+
+test("practice exams ignore the attempt limit, default to no time limit and show results right after submission", () => {
+  const practice = normalizeExam({...examInput, settings:{mode:"practice", release:"manual", maxAttempts:2}}, true);
+  assert.equal(practice.settings.mode, "practice");
+  assert.equal(practice.settings.release, "immediate");
+  assert.equal(practice.settings.durationMinutes, 0);
+  assert.equal(practice.settings.maxAttempts, 2);
+  assert.equal(attemptLimit(practice.settings), PRACTICE_ATTEMPT_LIMIT);
+  assert.equal(normalizeExam({...examInput, settings:{mode:"practice", durationMinutes:30}}).settings.durationMinutes, 30);
+  assert.equal(exam.settings.mode, "exam");
+  assert.equal(attemptLimit(exam.settings), 2);
+  assert.throws(() => normalizeExam({...examInput, settings:{mode:"quiz"}}), {status:400});
+  assert.equal(canSeeResults({}, practice, {status:"graded"}), true);
+  assert.equal(canSeeResults({}, {...practice, settings:{...practice.settings, release:"manual"}}, {status:"submitted"}), true);
+  assert.equal(canSeeResults({}, practice, {status:"active"}), false);
 });
 
 test("PDF markup escapes user content, emits Korean layouts and math, and hides answer keys in question papers", () => {
@@ -230,7 +247,7 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
   const fails = (fn, status) => assert.rejects(fn, {status});
 
   try {
-    for (const name of ["001-accounts", "002-exams", "004-credential-epoch", "008-exam-documents"]) {
+    for (const name of ["001-accounts", "002-exams", "003-materials", "004-credential-epoch", "008-exam-documents"]) {
       await query(await readFile(new URL("../db/" + name + ".sql", import.meta.url), "utf8"));
     }
     await query("INSERT INTO classes(id,name,visibility) VALUES ($1,'모의고사 클래스','private')", [classId]);
@@ -400,6 +417,81 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       const answerPartial = await download(student, pdfPath + "/pdf?type=answer" + attemptQuery, {Range:"bytes=25-"});
       assert.equal(answerPartial.status, 206);
       assert.deepEqual(Buffer.from(await answerPartial.arrayBuffer()), answer.subarray(25));
+    });
+
+    await t.test("practice exams allow retakes beyond maxAttempts with immediate results, first-try analytics and a capped total", async () => {
+      const practiceInput = {
+        ...examInput, title:"연습용 모의시험", passages:[],
+        settings:{mode:"practice", maxAttempts:1, release:"manual"},
+        questions:[
+          {id:"p1", type:"single", prompt:"밑줄 친 부분 중 틀린 것은?", passage:"①__is__ ②__are__ ③__was__", inlineChoices:true, choices:["","",""], correct:[1], points:2, explanation:"주어가 단수입니다."},
+          {id:"p2", type:"short", prompt:"1+1은?", correct:["2"], points:3},
+        ],
+      };
+      const created = (await call(teacher, "", "POST", practiceInput)).exam;
+      assert.deepEqual([created.settings.mode, created.settings.release, created.settings.durationMinutes], ["practice", "immediate", 0]);
+      const practicePath = "/" + created.id;
+      await call(teacher, practicePath + "/publish", "POST");
+
+      const scores = [];
+      for (const answers of [{p1:[1], p2:" 2 "}, {p1:[0], p2:"3"}, {p1:[1], p2:"3"}]) {
+        const started = await call(student, practicePath + "/attempts", "POST");
+        assert.equal(started.attempt.expiresAt, null);
+        assert.equal(started.attempt.resultsVisible, false);
+        assert.equal(started.exam.questions.some((question) => "correct" in question || "explanation" in question), false);
+        const done = await call(student, practicePath + "/attempts/" + started.attempt.id + "/submit", "POST", {answers});
+        assert.equal(done.attempt.resultsVisible, true);
+        assert.deepEqual(done.exam.questions.find((question) => question.id === "p1").correct, [1]);
+        assert.equal(done.exam.questions.find((question) => question.id === "p1").explanation, "주어가 단수입니다.");
+        scores.push(done.attempt.score);
+      }
+      assert.deepEqual(scores, [5, 0, 2]);
+      assert.deepEqual((await call(student, practicePath)).attempts.map((attempt) => attempt.score), [2, 0, 5]);
+      assert.deepEqual((await call(student, "")).exams.find((item) => item.id === created.id).progress,
+        {attempts:3, status:"graded", score:2, maxScore:5, resultsVisible:true, bestScore:5});
+      assert.deepEqual((await call(teacher, "")).exams.find((item) => item.id === created.id).progress,
+        {submitted:1, toGrade:0, inProgress:0, attempts:3});
+
+      const report = await call(teacher, practicePath + "/results");
+      assert.equal(report.itemBasis, "first");
+      assert.deepEqual(report.attempts.map((attempt) => attempt.round), [3, 2, 1]);
+      assert.deepEqual(report.students.map(({attempts, bestScore, latestScore}) => ({attempts, bestScore, latestScore})), [{attempts:3, bestScore:5, latestScore:2}]);
+      assert.deepEqual(report.items.map(({gradedCount, correctCount}) => ({gradedCount, correctCount})), [{gradedCount:1, correctCount:1}, {gradedCount:1, correctCount:1}]);
+      assert.match(await call(teacher, practicePath + "/results.csv"), /"이름","회차"/);
+
+      await query(`
+        INSERT INTO exam_attempts (id, exam_id, exam_version, user_id, started_at, submitted_at, status, layout)
+        SELECT gen_random_uuid(), $1, 1, $2, now() - interval '1 day', now() - interval '1 day', 'graded', '{"order":[],"choices":{}}'
+        FROM generate_series(1, $3::integer)
+      `, [created.id, classmate.id, PRACTICE_ATTEMPT_LIMIT]);
+      await assert.rejects(() => call(classmate, practicePath + "/attempts", "POST"), {status:409, message:/100회/});
+
+      await call(teacher, practicePath, "PUT", {...practiceInput, settings:{...practiceInput.settings, mode:"exam"}});
+      const regular = (await call(teacher, practicePath + "/publish", "POST")).exam;
+      assert.deepEqual([regular.settings.mode, regular.settings.release], ["exam", "manual"]);
+      await assert.rejects(() => call(student, practicePath + "/attempts", "POST"), {status:409, message:/모두 사용/});
+    });
+
+    await t.test("the MCP exam schema exposes and accepts the practice mode", async () => {
+      const { routes: mcpRoutes } = await import("../lib/mcp.js");
+      const post = async (path, {cookie, token, input}) => {
+        const headers = {"content-type":"application/json", ...(cookie ? {cookie} : {}), ...(token ? {authorization:"Bearer " + token} : {})};
+        const response = await mcpRoutes({request:new Request("https://test.example/api/" + path, {method:"POST", headers, body:JSON.stringify(input)})}, path.split("/"));
+        return response.json();
+      };
+      const { token } = await post("mcp/tokens", {cookie:teacher.cookie, input:{label:"모의시험 테스트"}});
+      const rpc = (method, params) => post("mcp", {token, input:{jsonrpc:"2.0", id:1, method, params}});
+      const { result: { tools } } = await rpc("tools/list");
+      for (const name of ["exams_create", "exams_update"]) {
+        const mode = tools.find((item) => item.name === name).inputSchema.properties.exam.properties.settings.properties.mode;
+        assert.deepEqual(mode.enum, ["exam", "practice"]);
+        assert.match(mode.description, /모의시험/);
+      }
+      const made = await rpc("tools/call", {name:"exams_create", arguments:{classId, exam:{
+        title:"MCP 모의시험", subject:"수학", settings:{mode:"practice"}, questions:[{type:"short", prompt:"답은?", correct:["1"]}],
+      }}});
+      assert.equal(made.result.isError, undefined);
+      assert.deepEqual([made.result.structuredContent.exam.settings.mode, made.result.structuredContent.exam.settings.release], ["practice", "immediate"]);
     });
   } finally {
     await getPool().end();

@@ -17,19 +17,19 @@ const Note = memo(function Note({stroke, height}) {
 });
 
 export default function PdfAnnotationLayer({noteKey, history, aspect, tool, loading, undoRef, onUndo, onStored}) {
-  const [{strokes, past}, setSheet] = useState(() => {
+  const [{strokes, past, future}, setSheet] = useState(() => {
     const saved = history.current.get(noteKey);
     if (saved) return saved;
-    try { return {strokes: readPageNotes(window.localStorage, noteKey), past: []}; }
-    catch { return {strokes: [], past: []}; }
+    try { return {strokes: readPageNotes(window.localStorage, noteKey), past: [], future: []}; }
+    catch { return {strokes: [], past: [], future: []}; }
   });
   const [live, setLive] = useState(null);
   const active = useRef(null);
   const redraw = useRef(0);
   const height = viewWidth * aspect;
 
-  function persist(next, previous) {
-    const updated = {strokes: next, past: previous};
+  function persist(next, previous, later = []) {
+    const updated = {strokes: next, past: previous, future: later};
     setSheet(updated);
     history.current.set(noteKey, updated);
     let stored;
@@ -40,12 +40,18 @@ export default function PdfAnnotationLayer({noteKey, history, aspect, tool, load
 
   useImperativeHandle(undoRef, () => ({
     undo() {
-      if (active.current || !past.length) return;
-      persist(past[past.length - 1], past.slice(0, -1));
+      if (active.current || !past.length) return false;
+      persist(past[past.length - 1], past.slice(0, -1), [...future, strokes]);
+      return true;
+    },
+    redo() {
+      if (active.current || !future.length) return false;
+      persist(future[future.length - 1], [...past.slice(-(undoLimit - 1)), strokes], future.slice(0, -1));
+      return true;
     },
   }));
 
-  useEffect(() => onUndo({key: noteKey, enabled: past.length > 0}), [noteKey, onUndo, past.length]);
+  useEffect(() => onUndo({key: noteKey, enabled: past.length > 0, redo: future.length > 0}), [noteKey, onUndo, past.length, future.length]);
   useEffect(() => () => window.cancelAnimationFrame(redraw.current), []);
 
   function drawSample(state, point) {

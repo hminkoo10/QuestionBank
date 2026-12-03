@@ -1,0 +1,186 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  appendInkPoint, createPassageTools, eraseAlong, inkBudget, inkHits, inkLimits, inkPath, inkPoint, inkStorageKey,
+  inkWidthChanged, readPassageInk, writePassageInk,
+} from "../components/passageInk.js";
+import {attemptShortcut, isTypingTarget} from "../components/examShortcuts.js";
+
+const memoryStorage = () => {
+  const data = new Map();
+  return {data, getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, String(value)), removeItem: key => data.delete(key)};
+};
+
+test("passage ink is stored in em, so it stays on the same words at every text size", () => {
+  const small = inkPoint({clientX: 108, clientY: 236}, {left: 20, top: 20, width: 608, height: 900}, 16);
+  const large = inkPoint({clientX: 131, clientY: 317}, {left: 10, top: 20, width: 836, height: 1237.5}, 22);
+  assert.deepEqual(small, [550, 1350]);
+  assert.deepEqual(large, small);
+  // Points outside the box are clamped to its edges.
+  assert.deepEqual(inkPoint({clientX: 0, clientY: 2000}, {left: 20, top: 20, width: 608, height: 900}, 16), [0, 5625]);
+  assert.match(inkPath([100, 200, 300, 200, 500, 260]), /^M 1 2 Q 3 2 4 2\.3 L 5 2\.6$/);
+});
+
+test("strokes are validated and capped when read back", () => {
+  const storage = memoryStorage();
+  const key = inkStorageKey("qb:exam-passage:attempt:p1");
+  assert.equal(key, "qb:exam-passage:attempt:p1:ink");
+  const good = {id: "a", tool: "pen", w: 3800, points: [10, 20, 30, 40]};
+  assert(writePassageInk(storage, key, [good]));
+  assert.deepEqual(readPassageInk(storage, key), [good]);
+  storage.setItem(key, JSON.stringify({v: 1, strokes: [
+    good,
+    {id: "b", tool: "marker", w: 3800, points: [1, 2]},
+    {id: "c", tool: "pen", w: 3800, points: [1, 2, 3]},
+    {id: "d", tool: "pen", w: 3800, points: [1.5, 2]},
+    {id: "e", tool: "pen", w: 3800, points: [-1, 2]},
+    {id: "f", tool: "highlight", points: [1, 2]},
+    {id: 7, tool: "pen", w: 3800, points: [1, 2]},
+    {id: "g", tool: "highlight", w: 3800, points: [1, 2], extra: "dropped"},
+  ]}));
+  assert.deepEqual(readPassageInk(storage, key).map(stroke => stroke.id), ["a", "g"]);
+  assert.deepEqual(Object.keys(readPassageInk(storage, key)[1]), ["id", "tool", "w", "points"]);
+  storage.setItem(key, "{not json");
+  assert.deepEqual(readPassageInk(storage, key), []);
+  storage.setItem(key, JSON.stringify({strokes: Array.from({length: inkLimits.strokes + 20}, (_, index) => ({...good, id: "s" + index}))}));
+  assert.equal(readPassageInk(storage, key).length, inkLimits.strokes);
+  assert(writePassageInk(storage, key, []));
+  assert(!storage.data.has(key));
+  assert(!writePassageInk({setItem() { throw new Error("quota"); }}, key, [good]));
+});
+
+test("a stroke stops growing at its budget and a full passage refuses new strokes", () => {
+  const points = [];
+  assert(appendInkPoint(points, [0, 0], 2));
+  assert(appendInkPoint(points, [2, 2], 2));
+  assert.deepEqual(points, [0, 0]);
+  assert(appendInkPoint(points, [100, 0], 2));
+  assert(!appendInkPoint(points, [200, 0], 2));
+  assert.deepEqual(points, [0, 0, 100, 0]);
+  assert.equal(inkBudget([]), inkLimits.points);
+  const big = {id: "x", tool: "pen", w: 3800, points: new Array(inkLimits.points * 2).fill(0)};
+  assert.equal(inkBudget(Array.from({length: inkLimits.total / inkLimits.points}, () => big)), 0);
+  assert.equal(inkBudget(Array.from({length: inkLimits.strokes}, () => ({...big, points: [0, 0]}))), 0);
+});
+
+test("the eraser removes whole strokes it crosses, even on a fast swipe", () => {
+  const pen = {id: "pen", tool: "pen", w: 3800, points: [100, 500, 1500, 500]};
+  const marker = {id: "marker", tool: "highlight", w: 3800, points: [100, 900, 1500, 900]};
+  assert(inkHits(pen, [800, 540]));
+  assert(!inkHits(pen, [800, 700]));
+  // The highlighter is thicker, so the eraser reaches it from further away.
+  assert(inkHits(marker, [800, 900 + 90]));
+  const strokes = [pen, marker];
+  assert.equal(eraseAlong(strokes, [800, 0], [800, 100]), strokes);
+  assert.deepEqual(eraseAlong(strokes, [800, 0], [800, 2000]), []);
+  assert.deepEqual(eraseAlong(strokes, [2000, 0], [2000, 2000]).map(stroke => stroke.id), ["pen", "marker"]);
+});
+
+test("a stroke drawn at another box width is flagged", () => {
+  const stroke = {id: "a", tool: "pen", w: 3800, points: [0, 0]};
+  assert(!inkWidthChanged([stroke], 3800));
+  assert(!inkWidthChanged([stroke], 3830));
+  assert(inkWidthChanged([stroke], 2000));
+  assert(!inkWidthChanged([stroke], 0));
+  assert(!inkWidthChanged([], 2000));
+});
+
+test("undo and redo follow the latest action across the passages on screen", () => {
+  const tools = createPassageTools();
+  const shown = {};
+  const handle = key => ({apply: sheet => { shown[key] = sheet; }, markSelection: () => key === "b"});
+  const empty = {marks: [], strokes: []};
+  const unmountA = tools.mount("a", handle("a"), empty);
+  tools.mount("b", handle("b"), empty);
+  const a1 = {marks: [{start: 0, end: 4}], strokes: []};
+  const b1 = {marks: [], strokes: [{id: "s"}]};
+  const a2 = {marks: a1.marks, strokes: [{id: "t"}]};
+  tools.record("a", empty, a1);
+  tools.record("b", empty, b1);
+  tools.record("a", a1, a2);
+  assert(tools.canUndo() && !tools.canRedo());
+  assert(tools.undo());
+  assert.equal(shown.a, a1);
+  assert(tools.undo());
+  assert.equal(shown.b, empty);
+  assert(tools.canRedo("b") && tools.canRedo("a"));
+  // Redo replays the most recently undone action first.
+  assert(tools.redo());
+  assert.equal(shown.b, b1);
+  // The toolbar's buttons act on their own passage.
+  assert(tools.undo("a"));
+  assert.equal(shown.a, empty);
+  assert(!tools.undo("a"));
+  // A new action clears every redo stack.
+  tools.record("b", b1, empty);
+  assert(!tools.canRedo());
+  // A passage that is off screen keeps its history but is skipped until it returns.
+  tools.redo();
+  unmountA();
+  tools.record("b", empty, b1);
+  assert.equal(tools.surfaces(), 1);
+  assert(tools.undo());
+  assert.equal(shown.b, empty);
+  assert(tools.undo());
+  assert.equal(shown.b, b1);
+  assert.equal(tools.sheet("a"), empty);
+  assert(tools.markSelection());
+});
+
+test("the tool is shared and its key toggles back to selecting", () => {
+  const tools = createPassageTools();
+  let calls = 0;
+  tools.subscribe(() => calls++);
+  assert.equal(tools.tool(), "select");
+  assert(tools.toggleTool("pen"));
+  assert.equal(tools.tool(), "pen");
+  assert(tools.toggleTool("pen"));
+  assert.equal(tools.tool(), "select");
+  assert(!tools.setTool("select"));
+  assert(!tools.setTool("laser"));
+  assert.equal(calls, 2);
+});
+
+test("attempt shortcuts map keys to actions and leave browser shortcuts alone", () => {
+  const key = (value, extra = {}) => attemptShortcut({key: value, code: "", ...extra});
+  assert.deepEqual(key("ArrowLeft"), {type: "move", step: -1});
+  assert.equal(key("ArrowRight", {shiftKey: true}), null);
+  assert.equal(key("ArrowLeft", {altKey: true}), null);
+  assert.deepEqual(key("3"), {type: "choice", index: 2});
+  assert.equal(key("0"), null);
+  assert.deepEqual(key("F"), {type: "flag"});
+  assert.deepEqual(key("h"), {type: "highlight"});
+  assert.deepEqual(key("p"), {type: "tool", tool: "pen", toggle: true});
+  assert.deepEqual(key("e"), {type: "tool", tool: "erase", toggle: true});
+  assert.deepEqual(key("v"), {type: "tool", tool: "select"});
+  assert.deepEqual(key("Escape"), {type: "tool", tool: "select"});
+  // A Korean layout sends Hangul letters; the physical key still counts.
+  assert.deepEqual(attemptShortcut({key: "ㅔ", code: "KeyP"}), {type: "tool", tool: "pen", toggle: true});
+  assert.deepEqual(key("s", {ctrlKey: true}), {type: "save"});
+  assert.deepEqual(key("z", {metaKey: true}), {type: "undo"});
+  assert.deepEqual(key("Z", {ctrlKey: true, shiftKey: true}), {type: "redo"});
+  assert.deepEqual(key("y", {ctrlKey: true}), {type: "redo"});
+  assert.equal(key("p", {ctrlKey: true}), null);
+  assert.equal(key("1", {ctrlKey: true}), null);
+});
+
+test("typing fields keep their keys while radios and buttons do not", () => {
+  const element = (tag, attributes = {}) => ({
+    tagName: tag, ...attributes,
+    closest(selector) {
+      if (selector === "input") return tag === "input" ? this : null;
+      if (attributes.editable && selector.includes("contenteditable")) return this;
+      return selector.split(",").some(part => part.trim() === tag) ? this : null;
+    },
+  });
+  assert(isTypingTarget(element("textarea")));
+  assert(isTypingTarget(element("select")));
+  assert(isTypingTarget(element("input", {type: "text"})));
+  assert(isTypingTarget(element("input", {type: "number"})));
+  assert(isTypingTarget(element("div", {editable: true})));
+  assert(!isTypingTarget(element("input", {type: "radio"})));
+  assert(!isTypingTarget(element("input", {type: "checkbox"})));
+  assert(!isTypingTarget(element("button")));
+  assert(!isTypingTarget(null));
+  assert(!isTypingTarget({}));
+});

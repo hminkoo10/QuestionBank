@@ -3,6 +3,7 @@
 import {useId, useState} from "react";
 import {ArrowDown, ArrowRight, ArrowUp, ClipboardPaste, Download, FileText, Plus, Trash2, Upload} from "lucide-react";
 import {NUMBERS, TYPES} from "./examPresentation";
+import DecimalInput from "./DecimalInput.jsx";
 import {mergePdfAnswerKey, newPdfQuestion, parsePdfAnswerKey, pdfChoices} from "./pdfAnswerKey";
 import "./exam-document-editor.css";
 
@@ -178,7 +179,7 @@ export function ExamMarkingMap({questions, onChange, onAdd, CodeCases}) {
                 update({type, correct: [], choices: ["single", "multiple"].includes(type) ? pdfChoices(question.choices?.length || 5) : [], language: type === "code" ? "javascript" : null, testCases: []});
               }}>{Object.entries(TYPES).map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></td>
               <td><input aria-label={label + " PDF 쪽"} type="number" min="1" max="10000" placeholder="—" value={question.page ?? ""} onChange={event => update({page: event.target.value ? Number(event.target.value) : null})} /></td>
-              <td><input aria-label={label + " 배점"} type="number" min="0.01" max="100" step="0.01" value={question.points} onChange={event => update({points: Number(event.target.value)})} /></td>
+              <td><DecimalInput aria-label={label + " 배점"} min={0.01} max={100} value={question.points} onValue={points => update({points})} /></td>
               <td><MarkingKey question={question} label={label} update={update} CodeCases={CodeCases} /></td>
               <td><div className="qb-pdf-row-actions">
                 <MoveButton icon={ArrowUp} label={label + " 위로 이동"} disabled={index === 0} onClick={() => move(index, -1)} />

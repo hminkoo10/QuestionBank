@@ -359,7 +359,7 @@ function MaterialEditor({ material, type, route, api, notify, onSave, onClose })
           )}
           {isAssignment && <div className="qb-field-row">
             <label>제출 마감<input className="qb-input" type="datetime-local" value={draft.dueAt} onChange={(event) => field('dueAt', event.target.value)} /></label>
-            <label>배점<input className="qb-input" type="number" min="1" max="10000" required value={draft.points} onChange={(event) => field('points', event.target.value)} /></label>
+            <label>배점<input className="qb-input" type="number" inputMode="decimal" min="0.01" max="10000" step="0.01" required value={draft.points} onChange={(event) => field('points', event.target.value)} /></label>
             <label className="qb-check"><input type="checkbox" checked={draft.allowLate} onChange={(event) => field('allowLate', event.target.checked)} /> 지각 제출 허용</label>
           </div>}
         </div>
@@ -530,7 +530,7 @@ function Assignment({ material, route, api, notify, manage }) {
             <div className="qb-panel-title"><strong>{item.name}</strong><span className="qb-detail-type">{formatDate(item.submittedAt)}</span></div>
             <p className="qb-material-text">{item.content}</p>
             <div className="qb-field-row">
-              <label>점수<input className="qb-input" type="number" required min="0" max={material.points} value={grades[item.studentId]?.score ?? ''} onChange={(event) => setGrades((current) => ({ ...current, [item.studentId]: { ...current[item.studentId], score: event.target.value } }))} /></label>
+              <label>점수<input className="qb-input" type="number" inputMode="decimal" required min="0" max={material.points} step="0.01" value={grades[item.studentId]?.score ?? ''} onChange={(event) => setGrades((current) => ({ ...current, [item.studentId]: { ...current[item.studentId], score: event.target.value } }))} /></label>
               <label>피드백<input className="qb-input" value={grades[item.studentId]?.feedback ?? ''} onChange={(event) => setGrades((current) => ({ ...current, [item.studentId]: { ...current[item.studentId], feedback: event.target.value } }))} /></label>
               <button className="qb-action qb-primary" type="submit" disabled={saving}>채점 저장</button>
             </div>

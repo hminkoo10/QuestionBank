@@ -43,8 +43,13 @@ export function appendNotePoint(points, point) {
 }
 
 export function notePath(points, viewHeight) {
-  const x = index => points[index] * viewWidth / resolution;
-  const y = index => points[index + 1] * viewHeight / resolution;
+  return strokePath(points, viewWidth / resolution, viewHeight / resolution);
+}
+
+// A smooth SVG path through flat [x, y, x, y, …] points, scaled into the drawing's units.
+export function strokePath(points, scaleX, scaleY) {
+  const x = index => points[index] * scaleX;
+  const y = index => points[index + 1] * scaleY;
   let data = "M " + x(0) + " " + y(0);
   if (points.length === 2) return data + " l 0.01 0";
   for (let index = 2; index < points.length - 2; index += 2) {
@@ -54,7 +59,7 @@ export function notePath(points, viewHeight) {
   return data + " L " + x(points.length - 2) + " " + y(points.length - 2);
 }
 
-function pointToSegment(px, py, ax, ay, bx, by) {
+export function pointToSegment(px, py, ax, ay, bx, by) {
   const dx = bx - ax;
   const dy = by - ay;
   const span = dx * dx + dy * dy;

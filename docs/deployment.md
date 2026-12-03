@@ -16,6 +16,8 @@
    set +o noclobber
    ```
 
+   새로 가입한 계정은 바로 로그인합니다. 관리자 승인을 거치게 하려면 `.env`에 `QB_SIGNUP_APPROVAL=on`을 추가하고 다시 배포합니다.
+
 3. 기존 프록시에 `qbank.milky.kr` 가상 호스트를 추가하고 `127.0.0.1:3000`으로 전달합니다. [Nginx 예시](../deploy/questionbank.nginx.conf)를 사용할 수 있습니다. 3000 포트가 사용 중이면 `.env`의 `APP_PORT`와 프록시의 대상 포트를 같이 바꿉니다. PDF와 MCP 요청을 위해 20 MiB 본문 제한을 설정합니다. DNS A 레코드는 `158.180.91.87`을 가리키고 Cloudflare 프록시를 켭니다. SSL/TLS 모드는 **Full (strict)**으로 설정합니다.
 4. 로그인과 가입 요청 제한이 접속자별로 동작하도록 프록시에서 Cloudflare의 공식 IPv4·IPv6 CIDR만 신뢰합니다. Nginx 예시는 `/etc/nginx/questionbank/cloudflare-realip.conf`에서 `set_real_ip_from <CIDR>;` 항목을 읽고, 등록된 주소가 연결했을 때 `CF-Connecting-IP`를 사용합니다. 파일을 root 소유로 설치하고 공식 목록이 바뀌면 갱신합니다. 다른 프록시를 사용해도 동일한 신뢰 범위를 설정합니다. 원본 방화벽을 관리할 수 있다면 외부 HTTPS도 Cloudflare 네트워크에서 받도록 제한합니다. [Cloudflare IP 범위](https://www.cloudflare.com/ips/)
 5. 원본 인증서와 개인 키를 서버의 보호된 저장 경로에 설치합니다. Nginx 예시에 맞추려면 `/etc/nginx/tls/questionbank/origin.pem`과 `/etc/nginx/tls/questionbank/origin.key`에 각각 두고 키는 root 소유 `0600`으로 설정합니다. `openssl x509 -in /etc/nginx/tls/questionbank/origin.pem -noout -checkhost qbank.milky.kr`로 호스트 이름을 검사하고 인증서와 키가 한 쌍인지 확인합니다. `sudo nginx -t`가 통과한 뒤 `sudo systemctl reload nginx`를 실행합니다. 인증서 교체도 동일한 점검 순서를 사용합니다.

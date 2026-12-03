@@ -7,8 +7,14 @@ import {ChoiceList, NUMBERS, QuestionBody, RELEASES, SUBJECTS, TYPES, method, pl
 import {countChoiceMarks} from "../lib/exam-markup.js";
 import {ExamDocuments, ExamMarkingMap, nextPdfNumber} from "./ExamDocumentEditor";
 import {newPdfQuestion} from "./pdfAnswerKey";
+import DecimalInput from "./DecimalInput.jsx";
+import {PRACTICE_ATTEMPT_LIMIT, isPractice} from "../lib/exam-modes.js";
 
-const emptySettings = {durationMinutes: 50, opensAt: null, closesAt: null, maxAttempts: 1, shuffleQuestions: false, shuffleChoices: false, release: "manual"};
+const emptySettings = {mode: "exam", durationMinutes: 50, opensAt: null, closesAt: null, maxAttempts: 1, shuffleQuestions: false, shuffleChoices: false, release: "manual"};
+const MODES = [
+  ["exam", "시험", "정해진 횟수와 기간 안에 응시하고, 정답은 설정한 시점에 공개합니다."],
+  ["practice", "모의시험", "학생이 횟수 제한 없이 언제든 풀고, 제출하면 바로 점수·정답·해설을 봅니다."],
+];
 const defaultExam = {title: "", subject: "국어", subjectLabel: "", format: "authored", description: "", settings: emptySettings, passages: [], questions: []};
 const maxPdfBytes = 16 * 1024 * 1024;
 const newQuestion = () => ({
@@ -92,24 +98,39 @@ function reorder(items, index, direction) {
 }
 
 function Settings({settings, change, pdf}) {
+  const practice = isPractice(settings);
+  // A practice exam starts without a time limit; returning to an exam keeps answers hidden until the teacher releases them.
+  function chooseMode(mode) {
+    if (mode === settings.mode) return;
+    change(mode === "practice" ? {mode, durationMinutes: 0} : {mode, release: settings.release === "immediate" ? "manual" : settings.release});
+  }
   return <div className="qb-exam-form-grid">
-    <Field label="제한 시간 (분)" details="0은 시간 제한 없음">
+    <fieldset className="qb-exam-mode-switch qb-exam-wide">
+      <legend>시험 종류</legend>
+      {MODES.map(([value, label, details]) => <label key={value} className={settings.mode === value ? "qb-exam-mode-selected" : undefined}>
+        <input type="radio" name="exam-mode" value={value} checked={(settings.mode ?? "exam") === value} onChange={() => chooseMode(value)} />
+        <span><strong>{label}</strong><small>{details}</small></span>
+      </label>)}
+    </fieldset>
+    <Field label="제한 시간 (분)" details={practice ? "0은 시간 제한 없음 · 모의시험은 보통 제한 없이 둡니다" : "0은 시간 제한 없음"}>
       <input type="number" min="0" max="720" value={settings.durationMinutes} onChange={e => change("durationMinutes", Number(e.target.value))} />
     </Field>
-    <Field label="최대 응시 횟수">
-      <input type="number" min="1" max="50" value={settings.maxAttempts} onChange={e => change("maxAttempts", Number(e.target.value))} />
-    </Field>
-    <Field label="응시 시작 (KST)">
+    {practice ? <div className="qb-exam-field"><span>응시 횟수</span><p className="qb-exam-setting-fixed">제한 없음 <small>학생 한 명당 최대 {PRACTICE_ATTEMPT_LIMIT}회</small></p></div> :
+      <Field label="최대 응시 횟수">
+        <input type="number" min="1" max="50" value={settings.maxAttempts} onChange={e => change("maxAttempts", Number(e.target.value))} />
+      </Field>}
+    <Field label={practice ? "응시 시작 (KST, 선택)" : "응시 시작 (KST)"} details={practice ? "비워 두면 게시하자마자 풀 수 있습니다" : undefined}>
       <input type="datetime-local" value={draftDate(settings.opensAt)} onChange={e => change("opensAt", dateValue(e.target.value))} />
     </Field>
-    <Field label="응시 종료 (KST)">
+    <Field label={practice ? "응시 종료 (KST, 선택)" : "응시 종료 (KST)"} details={practice ? "비워 두면 기간 제한 없이 언제든 풉니다" : undefined}>
       <input type="datetime-local" value={draftDate(settings.closesAt)} onChange={e => change("closesAt", dateValue(e.target.value))} />
     </Field>
-    <Field label="정답·해설 공개" className="qb-exam-wide">
-      <select value={settings.release} onChange={e => change("release", e.target.value)}>
-        {Object.entries(RELEASES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-      </select>
-    </Field>
+    {practice ? <div className="qb-exam-field qb-exam-wide"><span>정답·해설 공개</span><p className="qb-exam-setting-fixed">제출 직후 <small>모의시험은 제출하면 바로 점수·정답·해설을 보여 줍니다</small></p></div> :
+      <Field label="정답·해설 공개" className="qb-exam-wide">
+        <select value={settings.release} onChange={e => change("release", e.target.value)}>
+          {Object.entries(RELEASES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </Field>}
     {pdf ? <p className="qb-exam-muted qb-exam-wide">PDF 시험은 원본의 문항과 선택지 순서를 유지합니다.</p> : <>
       <label className="qb-exam-check"><input type="checkbox" checked={settings.shuffleQuestions} onChange={e => change("shuffleQuestions", e.target.checked)} /> 문항 순서 섞기</label>
       <label className="qb-exam-check"><input type="checkbox" checked={settings.shuffleChoices} onChange={e => change("shuffleChoices", e.target.checked)} /> 선택지 순서 섞기</label>
@@ -243,7 +264,7 @@ function QuestionEditor({question, passages, update, showError, remember}) {
         <Field label="문항 유형"><select value={question.type} onChange={e => changeType(e.target.value)}>
           {Object.entries(TYPES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></Field>
-        <Field label="배점"><input type="number" min="0.01" max="100" step="0.01" value={question.points} onChange={e => update({points: Number(e.target.value)})} /></Field>
+        <Field label="배점" details="소수점 둘째 자리까지 (예: 2.5)"><DecimalInput min={0.01} max={100} value={question.points} onValue={points => update({points})} /></Field>
         <Field label="공통 지문" className="qb-exam-wide"><select value={question.passageId || ""} onChange={e => update({passageId: e.target.value || null})}>
           <option value="">연결된 지문 없음</option>
           {passages.map((passage, index) => <option key={passage.id} value={passage.id}>{passage.title || `지문 ${index + 1}`}</option>)}
@@ -519,7 +540,7 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
     <header className="qb-exam-page-heading qb-exam-editor-bar" ref={editorBar}>
       <div>
         <button type="button" className="qb-exam-back" disabled={Boolean(pending)} onClick={() => (!dirty || window.confirm("저장하지 않은 변경사항이 있습니다. 나갈까요?")) && onBack()}><ArrowLeft size={16} /> {exam?.id ? "시험 정보" : "시험 목록"}</button>
-        <div className="qb-exam-card-title"><h2>{draft.title || "새 시험 만들기"}</h2>{dirty && <span className="qb-exam-tag qb-exam-dirty">저장 안 됨</span>}</div>
+        <div className="qb-exam-card-title"><h2>{draft.title || "새 시험 만들기"}</h2>{isPractice(draft.settings) && <span className="qb-exam-tag qb-exam-tag-practice">모의시험</span>}{dirty && <span className="qb-exam-tag qb-exam-dirty">저장 안 됨</span>}</div>
         <p>{exam?.publishedAt ? "기존에 시작한 응시에는 게시 당시의 문항과 채점 기준이 유지됩니다." : "시험 설정을 정하고 클래스 학생에게 게시하세요."}</p>
       </div>
       <div className="qb-exam-inline-actions">
@@ -563,7 +584,7 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
           <Field label="시험 안내" className="qb-exam-wide"><textarea rows="3" value={draft.description} onChange={e => change({description: e.target.value})} placeholder="학생이 응시 전에 읽을 안내를 작성하세요" /></Field>
         </div>
         <hr />
-        <Settings pdf={pdf} settings={draft.settings} change={(key, value) => change({settings: {...draft.settings, [key]: value}})} />
+        <Settings pdf={pdf} settings={draft.settings} change={(key, value) => change({settings: {...draft.settings, ...(typeof key === "object" ? key : {[key]: value})}})} />
       </section>}
       {pdf && tab === "documents" && <ExamDocuments draft={draft} endpoint={`${base}/${draft.id}`} pending={pending} onUpload={uploadDocument} onDelete={deleteDocument} onMarking={() => setTab("questions")} />}
       {pdf && <div ref={questionPanel} hidden={tab !== "questions"}>

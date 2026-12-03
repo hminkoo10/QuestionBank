@@ -48,10 +48,8 @@ fieldset { min-width: 0; }
 .qb-form input[aria-invalid='true'] { border-color: #c4524d; box-shadow: 0 0 0 3px #c4524d1f; }
 .qb-auth-switch { display: flex; flex-wrap: wrap; gap: 12px; padding-top: 22px; margin-top: 23px; border-top: 1px solid var(--line); color: var(--muted); }
 .qb-auth-icon { display: grid; place-items: center; width: 48px; height: 48px; margin-bottom: 14px; border-radius: 13px; color: var(--accent); background: var(--accent-soft); }
-.qb-role-options { display: flex; flex-wrap: wrap; gap: 9px; margin: 0; padding: 0; border: 0; }
-.qb-role-options legend { margin-bottom: 7px; font-weight: 650; }
-.qb-role-options label { display: inline-flex !important; align-items: center; gap: 9px; padding: 7px 13px; border: 1px solid var(--line); border-radius: 7px; cursor: pointer; }
-.qb-role-options input { accent-color: var(--accent); width: auto !important; min-height: 0 !important; }
+.qb-invite-banner { display: flex; align-items: flex-start; gap: 9px; margin: 0 0 12px; padding: 12px 13px; border-radius: 8px; color: var(--accent-strong); background: var(--accent-soft); line-height: 1.5; }
+.qb-invite-banner svg { flex: none; margin-top: 2px; }
 
 .qb-preview-stage { position: relative; margin: 56px auto 0; width: min(100%, 540px); min-height: 280px; }
 .qb-sample-sheet { width: min(76%, 392px); padding: 19px 24px 27px; background: #fdfcf9; color: #222731; border: 1px solid #dfded9; border-radius: 3px; box-shadow: 0 10px 26px #252c3b24; transform: rotate(-3deg); font-family: 'Noto Serif CJK KR', Georgia, serif; }
@@ -192,7 +190,13 @@ fieldset { min-width: 0; }
 .qb-status { display: inline-block; padding: 3px 8px; background: #f1f2f4; color: #515966; border-radius: 4px; font-size: 12px; }
 .qb-status-active { background: #e7f2e9; color: #2d6245; }
 .qb-status-pending { background: #fbf0dc; color: #75561e; }
-.qb-copy-row { display: flex; gap: 8px; margin-top: 13px; }
+.qb-copy-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 13px; }
+.qb-copy-row input { flex: 1 1 260px; min-width: 0; }
+.qb-segmented { display: inline-flex; gap: 4px; margin-bottom: 10px; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--canvas); }
+.qb-segmented button { display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px; border: 0; border-radius: 7px; color: var(--muted); background: transparent; font: inherit; font-size: 13.5px; font-weight: 640; cursor: pointer; transition: background-color .16s ease, color .16s ease, box-shadow .2s ease; }
+.qb-segmented button[aria-pressed=true] { color: var(--ink); background: var(--paper); box-shadow: 0 1px 3px rgb(20 24 31 / .12); }
+.qb-segmented button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.qb-people-panel > .qb-hint { margin: 0 0 12px; color: var(--muted); font-size: 13px; line-height: 1.55; }
 .qb-invite-history { margin-top: 15px; }
 .qb-invite-history summary { margin-bottom: 10px; cursor: pointer; font-weight: 650; }
 .qb-settings-form { max-width: 620px; }

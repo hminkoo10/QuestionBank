@@ -38,8 +38,6 @@ const SHORTCUTS = {
     [['→', '2'], '알아요 (오른쪽으로 넘기기)'],
     [['Shift+←', 'Backspace'], '이전 카드'],
     [['Shift+→'], '건너뛰기'],
-    [['A'], '발음 듣기'],
-    [['S'], '즐겨찾기'],
   ],
   review: [
     [['Space', '↑', '↓'], '카드 뒤집기'],
@@ -48,14 +46,10 @@ const SHORTCUTS = {
     [['1', '2', '3', '4'], '뒤집은 뒤: 다시 · 어려움 · 기억함 · 쉬움'],
     [['Shift+←', 'Backspace'], '이전 카드'],
     [['Shift+→'], '건너뛰기'],
-    [['A'], '발음 듣기'],
-    [['S'], '즐겨찾기'],
   ],
   multiple: [
     [['1', '2', '3', '4'], '보기 고르기'],
     [['→', 'Enter'], '답한 뒤 다음 카드'],
-    [['A'], '발음 듣기'],
-    [['S'], '즐겨찾기'],
   ],
   write: [
     [['Enter'], '채점'],
@@ -69,7 +63,6 @@ const SHORTCUTS = {
   listen: [
     [['Enter'], '채점'],
     [['Enter', '→'], '채점한 뒤 다음 카드'],
-    [['A'], '채점한 뒤 다시 듣기'],
   ],
   test: [
     [['Enter'], '답안 제출'],
@@ -78,15 +71,35 @@ const SHORTCUTS = {
     [['Tab', 'Enter'], '타일 고르기'],
   ],
 }
+// Modes where letter keys type the answer (or pick letter tiles).
+const TYPING_MODES = new Set(['write', 'spell', 'listen', 'test'])
+// Audio and favorites use one combination in every mode, so it also works with the cursor
+// in an answer box.
+const SPEAK_KEY = 'Alt+A'
+const STAR_KEY = 'Alt+S'
 const COMMON_SHORTCUTS = [
-  [['?'], '단축키 보기'],
+  [['?'], '단축키 보기 (입력 칸이 비어 있을 때)'],
   [['Esc'], '학습 모드로 나가기'],
 ]
+function shortcutRows(mode, star) {
+  if (!SHORTCUTS[mode] || mode === 'match') return [...(SHORTCUTS[mode] ?? []), COMMON_SHORTCUTS[1]]
+  const typing = TYPING_MODES.has(mode)
+  return [
+    ...SHORTCUTS[mode],
+    [[SPEAK_KEY], mode === 'listen' ? '다시 듣기' : '발음 듣기'],
+    ...(star ? [[[STAR_KEY], '즐겨찾기']] : []),
+    typing && mode !== 'spell' ? COMMON_SHORTCUTS[0] : [['?'], '단축키 보기'],
+    COMMON_SHORTCUTS[1],
+  ]
+}
 const KEY_HINTS = {
-  flip: [['Space', '뒤집기'], ['←', '모르겠어요'], ['→', '알아요']],
-  review: [['Space', '뒤집기'], ['←', '다시'], ['→', '기억함']],
-  multiple: [['1–4', '고르기'], ['→', '다음']],
-  spell: [['글자 키', '고르기'], ['Backspace', '지우기'], ['Enter', '채점']],
+  flip: [['Space', '뒤집기'], ['←', '모르겠어요'], ['→', '알아요'], [STAR_KEY, '즐겨찾기']],
+  review: [['Space', '뒤집기'], ['←', '다시'], ['→', '기억함'], [STAR_KEY, '즐겨찾기']],
+  multiple: [['1–4', '고르기'], ['→', '다음'], [SPEAK_KEY, '발음'], [STAR_KEY, '즐겨찾기']],
+  write: [['Enter', '채점'], [SPEAK_KEY, '발음'], [STAR_KEY, '즐겨찾기']],
+  spell: [['글자 키', '고르기'], ['Backspace', '지우기'], ['Enter', '채점'], [STAR_KEY, '즐겨찾기']],
+  listen: [['Enter', '채점'], [SPEAK_KEY, '다시 듣기'], [STAR_KEY, '즐겨찾기']],
+  test: [['Enter', '제출'], [STAR_KEY, '즐겨찾기']],
 }
 
 function Keys({ keys }) {
@@ -96,8 +109,8 @@ function Keys({ keys }) {
   </span>)
 }
 
-function ShortcutDialog({ dialog, mode }) {
-  const rows = [...(SHORTCUTS[mode] ?? []), ...COMMON_SHORTCUTS]
+function ShortcutDialog({ dialog, mode, star }) {
+  const rows = shortcutRows(mode, star)
   return <dialog ref={dialog} className="qb-keyboard-dialog qb-fs-keys" aria-labelledby="qb-fs-keys-title" onClick={event => {
     // A click on the backdrop lands on the dialog element itself, outside its box.
     const box = event.currentTarget.getBoundingClientRect()
@@ -113,11 +126,11 @@ function ShortcutDialog({ dialog, mode }) {
 }
 
 // The one-line reminder under the card; only shown where a keyboard is likely (see the CSS).
-function KeyHint({ mode, onOpen }) {
-  const hints = KEY_HINTS[mode]
+function KeyHint({ mode, star, onOpen }) {
+  const hints = KEY_HINTS[mode]?.filter(([, label]) => star || label !== '즐겨찾기')
   if (!hints) return null
   return <p className="qb-fs-keyhint">
-    {hints.map(([key, label]) => <span key={key}><kbd>{key}</kbd> {label}</span>)}
+    {hints.map(([key, label]) => <span key={key}><Keys keys={[key]} /> {label}</span>)}
     <button type="button" className="qb-link" onClick={onOpen}><kbd>?</kbd> 모든 단축키</button>
   </p>
 }
@@ -1012,7 +1025,10 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
   useEffect(() => {
     if (!mode) return
     function handleKey(event) {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey) return
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey) return
+      // Alt+S / Alt+A in every mode, read by physical key so macOS Option letters count too.
+      const command = event.altKey && !event.shiftKey ? {KeyS: 'star', KeyA: 'speak'}[event.code] : null
+      if (event.altKey && !command) return
       const target = event.target
       if (target.closest?.('dialog, [role="dialog"]')) return
       const inStudy = target === document.body || target === document.documentElement || target.closest?.('.qb-study')
@@ -1030,6 +1046,22 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
         if (!busy && saveState !== 'saving') press(exit)
         return
       }
+      const speak = () => {
+        flash('speak')
+        if (mode === 'listen') speakCard(current, notify)
+        else speakFace(current, flipMode ? visibleSide : side, notify)
+      }
+      const star = () => { flash('star'); toggleFavorite(current) }
+      if (command) {
+        // Swallow the combination even when it does nothing, so it never types a letter.
+        return press(() => {
+          if (event.repeat || finished || !current) return
+          if (command === 'speak') speak()
+          else if (canStar && !starSaving && !busy) star()
+        })
+      }
+      // "?" in an empty answer box opens the list instead of typing itself.
+      if (typing && key === '?' && !target.value && !event.repeat) return press(openKeys)
       if (typing || event.repeat) return
       if (key === '?' || (event.shiftKey && event.code === 'Slash')) return press(openKeys)
       if (busy || finished || !current) return
@@ -1037,8 +1069,8 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
       // Answered quiz cards move on with → as well as Enter on the focused button.
       if (draftAnswer && quizMode && key === 'ArrowRight') return press(() => confirmCard(draftAnswer.correct ? 'good' : 'again'))
 
-      if (mode === 'spell') {
-        if (draftAnswer) return
+      // Until a spelling is checked, letter keys pick tiles.
+      if (mode === 'spell' && !draftAnswer) {
         if (key === 'Backspace' && picked.length) return press(() => setPicked(previous => previous.slice(0, -1)))
         if (key === 'Enter' && !target.matches?.('button, a') && picked.length) return press(() => submitAnswer(picked.map(item => item.value).join('')))
         if (key.length === 1) {
@@ -1058,7 +1090,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
         const keyboardControl = target.matches?.('button, a, summary') && target.matches?.(':focus-visible')
         const flipKey = (key === ' ' && !keyboardControl) || key === 'ArrowUp' || key === 'ArrowDown'
         if (flipKey) return press(() => setFlipped(value => !value))
-        if ((key === 'ArrowLeft' && event.shiftKey) || key === 'Backspace' || letter === 'z') {
+        if ((key === 'ArrowLeft' && event.shiftKey) || key === 'Backspace') {
           if (index > 0) press(() => { flash('previous'); moveDirection(-1) })
           return
         }
@@ -1089,11 +1121,6 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
       if (mode === 'multiple' && !draftAnswer && /^[1-4]$/.test(key) && choices[Number(key) - 1] != null) {
         return press(() => submitAnswer(choices[Number(key) - 1]))
       }
-      if (letter === 'a' || letter === 'p') {
-        if (mode === 'listen') return press(() => speakCard(current, notify))
-        if (flipMode || mode === 'multiple') return press(() => speakFace(current, flipMode ? visibleSide : side, notify))
-      }
-      if (letter === 's' && canStar && !starSaving) return press(() => { flash('star'); toggleFavorite(current) })
     }
     window.addEventListener('keydown', handleKey, true)
     return () => window.removeEventListener('keydown', handleKey, true)
@@ -1118,7 +1145,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
   }
 
   const currentStarred = current && favorites.includes(current.id)
-  const canStar = personalApi && current && !finished && mode !== 'test'
+  const canStar = personalApi && current && !finished
   const scopeCounts = {all: cards.length, favorites: favoriteCards.length, weak: weakCards.length, selected: selectedCards.length}
   const scopes = preview ? ['all', ...(selectedCards.length ? ['selected'] : [])]
     : ['all', 'favorites', 'weak', ...(selectedCards.length ? ['selected'] : [])]
@@ -1251,7 +1278,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
         {preview && <span className="qb-small-tag">교사 미리보기</span>}
         <button type="button" className="qb-action qb-fs-keys-button" onClick={openKeys} aria-keyshortcuts="?"><Keyboard size={16} /> 단축키</button>
       </div>
-      <ShortcutDialog dialog={keysDialog} mode={mode} />
+      <ShortcutDialog dialog={keysDialog} mode={mode} star={Boolean(personalApi)} />
       <div className="qb-fs-scene" ref={modeStage} key={mode}>
         {mode === 'test-setup' ? (
           <form className="qb-study-prompt qb-fs-test-setup" onSubmit={event => {event.preventDefault(); start('test')}}>
@@ -1279,7 +1306,8 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
                   {quizMode && streak >= 2 && !finished && <span className="qb-fs-combo" key={streak} aria-label={streak + '문제 연속 정답'}><Flame size={15} /> {streak}연속</span>}
                   {mode === 'test' && !finished && <span className={'qb-fs-timer' + (testRemaining <= 15 ? ' qb-fs-timer-low' : '')} role="timer" aria-label={'남은 시간 ' + timeText(testRemaining ?? 0)}><Clock3 size={16} />{timeText(testRemaining ?? 0)}</span>}
                   <span className="qb-fs-count">{finished ? queue.length : Math.min(index + 1, queue.length)} / {queue.length}</span>
-                  {canStar && <button type="button" className={'qb-action qb-fs-star' + (currentStarred ? ' qb-fs-starred' : '')} data-shortcut="star" aria-label="즐겨찾기" aria-keyshortcuts="S" title="즐겨찾기 (S)" aria-pressed={currentStarred} disabled={starSaving} onClick={() => toggleFavorite(current)}><Star size={18} /></button>}
+                  {['multiple', 'write', 'spell', 'test'].includes(mode) && !finished && current && <button type="button" className="qb-action qb-fs-star" data-shortcut="speak" aria-label="발음 듣기" aria-keyshortcuts={SPEAK_KEY} title={`발음 듣기 (${SPEAK_KEY})`} onClick={() => speakFace(current, side, notify)}><Volume2 size={18} /></button>}
+                  {canStar && <button type="button" className={'qb-action qb-fs-star' + (currentStarred ? ' qb-fs-starred' : '')} data-shortcut="star" aria-label="즐겨찾기" aria-keyshortcuts={STAR_KEY} title={`즐겨찾기 (${STAR_KEY})`} aria-pressed={currentStarred} disabled={starSaving} onClick={() => toggleFavorite(current)}><Star size={18} /></button>}
                 </div>
               </div>
               <progress className="qb-visually-hidden" aria-label="학습 진도" max={queue.length || 1} value={position} />
@@ -1339,10 +1367,10 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
                     cardRef={cardFace} wrapRef={swipeWrap} />
                   {mode === 'flip' ? <div className="qb-fs-know">
                     <button type="button" className="qb-fs-know-button" data-tone="bad" data-shortcut="again" aria-keyshortcuts="ArrowLeft 1" onClick={() => confirmCard('again', null)} disabled={busy || Boolean(currentResult)}><X size={18} /> 모르겠어요 <kbd aria-hidden="true">←</kbd></button>
-                    <button type="button" className="qb-action qb-fs-speak" title="A 키로 발음 듣기" aria-label="발음 듣기" aria-keyshortcuts="A" onClick={() => speakFace(current, visibleSide, notify)}><Volume2 size={18} /></button>
+                    <button type="button" className="qb-action qb-fs-speak" data-shortcut="speak" title={`발음 듣기 (${SPEAK_KEY})`} aria-label="발음 듣기" aria-keyshortcuts={SPEAK_KEY} onClick={() => speakFace(current, visibleSide, notify)}><Volume2 size={18} /></button>
                     <button type="button" className="qb-fs-know-button" data-tone="good" data-shortcut="good" aria-keyshortcuts="ArrowRight 2" onClick={() => confirmCard('good', null)} disabled={busy || Boolean(currentResult)}><Check size={18} /> 알아요 <kbd aria-hidden="true">→</kbd></button>
                   </div> : <div className="qb-study-ratings">
-                    <button type="button" className="qb-action" title="A 키로 발음 듣기" aria-keyshortcuts="A" onClick={() => speakFace(current, visibleSide, notify)}><Volume2 size={17} /> 발음</button>
+                    <button type="button" className="qb-action" data-shortcut="speak" title={`발음 듣기 (${SPEAK_KEY})`} aria-keyshortcuts={SPEAK_KEY} onClick={() => speakFace(current, visibleSide, notify)}><Volume2 size={17} /> 발음</button>
                     {ratings.map(([result, label], shortcut) => (
                       <button type="button" className={'qb-action' + (result === 'good' ? ' qb-primary' : '')} key={result} data-shortcut={result} aria-keyshortcuts={String(shortcut + 1) + (result === 'again' ? ' ArrowLeft' : result === 'good' ? ' ArrowRight' : '')} onClick={() => confirmCard(result, null)} disabled={!flipped || busy || Boolean(currentResult)}><kbd aria-hidden="true">{shortcut + 1}</kbd>{label}</button>
                     ))}
@@ -1352,11 +1380,11 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
                     {currentResult && <span><Check size={15} /> {mode === 'flip' ? (currentResult.correct ? '알아요' : '모르겠어요') : ratings.find(([name]) => name === currentResult.rating)?.[1]}로 표시함</span>}
                     <button type="button" className="qb-action" data-shortcut="next" onClick={() => moveDirection(1)} aria-keyshortcuts="Shift+ArrowRight" title="건너뛰기 (Shift+→)" disabled={busy}>{index === queue.length - 1 ? '결과 보기' : '건너뛰기'} <ChevronRight size={17} /></button>
                   </nav>
-                  <KeyHint mode={mode} onOpen={openKeys} />
+                  <KeyHint mode={mode} star={Boolean(personalApi)} onOpen={openKeys} />
                 </>
               ) : (
                 <form className="qb-study-prompt" data-answered={draftAnswer ? (draftAnswer.correct ? 'right' : 'wrong') : undefined} onSubmit={(event) => { event.preventDefault(); submitAnswer(mode === 'spell' ? picked.map((letter) => letter.value).join('') : input) }}>
-                  {mode === 'listen' ? <button type="button" className="qb-action qb-primary qb-fs-listen" onClick={() => speakCard(current, notify)}><Volume2 size={20} /> 다시 듣기</button> : <>
+                  {mode === 'listen' ? <button type="button" className="qb-action qb-primary qb-fs-listen" data-shortcut="speak" title={`다시 듣기 (${SPEAK_KEY})`} aria-keyshortcuts={SPEAK_KEY} onClick={() => speakCard(current, notify)}><Volume2 size={20} /> 다시 듣기</button> : <>
                     <span className="qb-fs-face-label">{side === 'back' ? '뒷면' : '앞면'}</span>
                     <CardImage value={faceOf(current, side).image} alt="문제 이미지" />
                     <h3>{faceOf(current, side).text}</h3>
@@ -1380,7 +1408,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
                     <input id={answerId} ref={answerField} key={current.id + ':' + index} className="qb-input" autoComplete="off" autoCapitalize="off" spellCheck="false" placeholder={mode === 'listen' ? '들은 단어를 입력하세요' : '답을 입력하세요'} value={input} onChange={(event) => setInput(event.target.value)} disabled={!!draftAnswer || busy} data-state={draftAnswer ? (draftAnswer.correct ? 'right' : 'wrong') : undefined} />
                     {!draftAnswer && <button type="submit" className="qb-action qb-primary" disabled={!input.trim() || busy}>{mode === 'test' ? '답안 제출' : '채점'}</button>}
                   </>}
-                  {!draftAnswer && <KeyHint mode={mode} onOpen={openKeys} />}
+                  {!draftAnswer && <KeyHint mode={mode} star={Boolean(personalApi)} onOpen={openKeys} />}
                   {draftAnswer && <div className="qb-study-feedback" data-correct={draftAnswer.correct} aria-live="polite">
                     <p>{draftAnswer.correct ? <><Check size={16} /> 정답입니다.</> : <><X size={16} /> 정답 · {draftAnswer.expected}</>}</p>
                     <button type="button" ref={nextAnswer} className="qb-action qb-primary" data-auto={draftAnswer.correct || undefined} onClick={() => confirmCard(draftAnswer.correct ? 'good' : 'again')} disabled={busy}>

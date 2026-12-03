@@ -50,20 +50,50 @@ test('account lifecycle, class access, ownership, requests, and invitations', { 
     assert.match(adminCookie, /HttpOnly; SameSite=Lax/);
     assert.match(adminCookie, /; Secure$/);
 
-    const student = { username: 'Pending.Student', password: 'test-student-password', name: '김학생', role: 'student' };
-    const signup = await call('auth/signup', { method: 'POST', input: student, status: 201 });
+    // Sign-up approval is off by default: a new account is active and signed in at once.
+    assert.equal((await call('auth/me')).body.signupApproval, false);
+    const quick = { username: 'Quick.User', password: 'test-quick-password', name: '최바로' };
+    const quickSignup = await call('auth/signup', { method: 'POST', input: quick, status: 201 });
+    assert.equal(quickSignup.body.user.status, 'active');
+    assert.equal(quickSignup.body.user.role, 'user');
+    assert.equal((await call('auth/me', { cookie: quickSignup.cookie })).body.user.username, 'quick.user');
+
+    // With QB_SIGNUP_APPROVAL=on a sign-up waits for an administrator.
+    const previousApproval = process.env.QB_SIGNUP_APPROVAL;
+    const student = { username: 'Pending.Student', password: 'test-student-password', name: '김학생' };
+    const waiting = { username: 'waiting.user', password: 'test-waiting-password', name: '정대기' };
+    let signup;
+    process.env.QB_SIGNUP_APPROVAL = 'on';
+    try {
+      assert.equal((await call('auth/me')).body.signupApproval, true);
+      signup = await call('auth/signup', { method: 'POST', input: student, status: 201 });
+      assert.equal(signup.body.user.status, 'pending');
+      assert.equal(signup.body.user.role, 'user');
+      assert.equal(signup.body.user.username, 'pending.student');
+      assert.equal('passwordHash' in signup.body.user, false);
+      assert.equal(signup.cookie, null);
+      await mustFail(() => login(student.username, student.password), 403);
+      assert.equal((await call('auth/signup', { method: 'POST', input: waiting, status: 201 })).body.user.status, 'pending');
+      await mustFail(() => login(waiting.username, waiting.password), 403);
+    } finally {
+      if (previousApproval === undefined) delete process.env.QB_SIGNUP_APPROVAL;
+      else process.env.QB_SIGNUP_APPROVAL = previousApproval;
+    }
     const studentId = signup.body.user.id;
-    assert.equal(signup.body.user.status, 'pending');
-    assert.equal(signup.body.user.username, 'pending.student');
-    assert.equal('passwordHash' in signup.body.user, false);
-    await mustFail(() => login(student.username, student.password), 403);
     await call(`admin/users/${studentId}`, { cookie: adminCookie, method: 'PATCH', input: { status: 'active' } });
     const { cookie: studentCookie } = await login(student.username, student.password);
+    // An account still waiting when approval is turned off can sign in, and stays active.
+    assert.equal((await login(waiting.username, waiting.password)).body.user.status, 'active');
+    assert.equal((await query("SELECT status FROM users WHERE username = 'waiting.user'")).rows[0].status, 'active');
+    // A rejected account stays locked out.
+    const rejected = { username: 'rejected.user', password: 'test-rejected-password', name: '반려됨' };
+    const { body: { user: rejectedUser } } = await call('auth/signup', { method: 'POST', input: rejected, status: 201 });
+    await call(`admin/users/${rejectedUser.id}`, { cookie: adminCookie, method: 'PATCH', input: { status: 'rejected' } });
+    await mustFail(() => login(rejected.username, rejected.password), 403);
     await mustFail(() => call('admin/users', { cookie: studentCookie }), 403);
-    await mustFail(() => call('classes', { cookie: studentCookie, method: 'POST', input: { name: '학생의 클래스' } }), 403);
 
-    const teacher = { username: 'good.teacher', password: 'test-teacher-temp-pass', name: '이선생', role: 'teacher' };
-    const extraStudent = { username: 'other.student', password: 'test-another-temp-pass', name: '박학생', role: 'student' };
+    const teacher = { username: 'good.teacher', password: 'test-teacher-temp-pass', name: '이선생' };
+    const extraStudent = { username: 'other.student', password: 'test-another-temp-pass', name: '박학생' };
     await call('admin/users', { cookie: adminCookie, method: 'POST', input: { accounts: [teacher, extraStudent] }, status: 201 });
     await mustFail(() => call('admin/users', { cookie: adminCookie, method: 'POST', input: { accounts: [
       { ...extraStudent, username: 'do.not.insert' }, teacher,
@@ -124,16 +154,56 @@ test('account lifecycle, class access, ownership, requests, and invitations', { 
     const { body: { invite: shareable } } = await call(`classes/${classroom.id}/invites`, { cookie: adminCookie, method: 'POST',
       input: { role: 'teacher', expiresInHours: 24 }, status: 201,
     });
-    await mustFail(() => call('classes/accept-invite', { cookie: studentCookie, method: 'POST', input: { token: shareable.token } }), 403);
+    assert.equal(shareable.maxUses, null);
+    // A student of the class who opens a teacher link becomes a teacher.
+    const promoted = await call('classes/accept-invite', { cookie: studentCookie, method: 'POST', input: { token: shareable.token } });
+    assert.equal(promoted.body.class.role, 'teacher');
     const accepted = await call('classes/accept-invite', { cookie: teacherCookie, method: 'POST', input: { token: shareable.token } });
     assert.equal(accepted.body.class.canManage, true);
     assert.equal(accepted.body.class.canAdminister, false);
     await mustFail(() => call(`classes/${classroom.id}/invites`, { cookie: teacherCookie, method: 'POST', input: { role: 'teacher' } }), 403);
 
+    // An open link: anyone holding it can see the class name, sign up without waiting
+    // for an administrator and land in the class as a student, signed in.
+    const { body: { invite: openLink } } = await call(`classes/${privateClass.id}/invites`, { cookie: teacherCookie, method: 'POST',
+      input: { role: 'student', expiresInHours: null, maxUses: null }, status: 201,
+    });
+    assert.equal(openLink.expiresAt, null);
+    assert.equal(openLink.maxUses, null);
+    assert.deepEqual((await call('auth/invite-preview', { method: 'POST', input: { token: openLink.token } })).body.invite,
+      { className: '국어 비공개반', role: 'student', expiresAt: null });
+    const linked = await call('auth/signup', { method: 'POST', status: 201,
+      input: { username: 'link.student', password: 'test-link-student-pass', name: '최학생', invite: openLink.token } });
+    assert.equal(linked.body.user.status, 'active');
+    assert.equal(linked.body.class.role, 'student');
+    assert.equal((await call('auth/me', { cookie: linked.cookie })).body.user.username, 'link.student');
+    const linkedUser = await requireUser(new Request('https://qbank.test', { headers: { cookie: linked.cookie } }));
+    assert.equal((await requireClass(linkedUser, privateClass.id)).role, 'student');
+
+    // A used-up link turns sign-ups away without creating the account.
+    const { body: { invite: single } } = await call(`classes/${privateClass.id}/invites`, { cookie: teacherCookie, method: 'POST',
+      input: { role: 'student', maxUses: 1 }, status: 201,
+    });
+    await call('auth/signup', { method: 'POST', status: 201, input: { username: 'first.seat', password: 'test-first-seat-pass', name: '한자리', invite: single.token } });
+    await mustFail(() => call('auth/signup', { method: 'POST', input: { username: 'second.seat', password: 'test-second-seat-pass', name: '두자리', invite: single.token } }), 410);
+    await mustFail(() => call('auth/invite-preview', { method: 'POST', input: { token: single.token } }), 410);
+    assert.equal((await query("SELECT count(*)::int AS n FROM users WHERE username = 'second.seat'")).rows[0].n, 0);
+
+    // The owner decides who teaches; a teacher cannot change roles.
+    await call(`classes/${privateClass.id}/members/${linkedUser.id}`, { cookie: teacherCookie, method: 'PATCH', input: { role: 'teacher' } });
+    assert.equal((await requireClass(linkedUser, privateClass.id)).canManage, true);
+    await mustFail(() => call(`classes/${privateClass.id}/members/${studentId}`, { cookie: linked.cookie, method: 'PATCH', input: { role: 'teacher' } }), 403);
+    await call(`classes/${privateClass.id}/members/${linkedUser.id}`, { cookie: teacherCookie, method: 'PATCH', input: { role: 'student' } });
+    assert.equal((await requireClass(linkedUser, privateClass.id)).canManage, false);
+
     const { cookie: temporaryExtraCookie } = await login(extraStudent.username, extraStudent.password);
     const { cookie: extraCookie } = await call('auth/password', { cookie: temporaryExtraCookie, method: 'POST', input: {
       currentPassword: extraStudent.password, newPassword: 'test-another-student-pass',
     } });
+    // Any account can open a class and owns it.
+    const { body: { class: ownClass } } = await call('classes', { cookie: extraCookie, method: 'POST', input: { name: '학생이 만든 스터디' }, status: 201 });
+    assert.equal(ownClass.role, 'owner');
+    assert.equal(ownClass.canAdminister, true);
     const { body: { class: limitedClass } } = await call('classes', { cookie: adminCookie, method: 'POST', input: {
       name: '한 자리 초대반',
     }, status: 201 });
@@ -154,7 +224,7 @@ test('account lifecycle, class access, ownership, requests, and invitations', { 
     await mustFail(() => call(`admin/users/${teacherUser.id}`, { cookie: adminCookie, method: 'DELETE' }), 409);
     assert.equal((await call('auth/me', { cookie: teacherCookie })).body.user.id, teacherUser.id);
 
-    const replacement = { username: 'new.owner', password: 'test-new-owner-password', name: '정선생', role: 'teacher' };
+    const replacement = { username: 'new.owner', password: 'test-new-owner-password', name: '정선생' };
     const { body: { user: { id: replacementId } } } = await call('auth/signup', { method: 'POST', input: replacement, status: 201 });
     await call(`admin/users/${replacementId}`, { cookie: adminCookie, method: 'PATCH', input: { status: 'active' } });
     const { cookie: replacementCookie } = await login(replacement.username, replacement.password);

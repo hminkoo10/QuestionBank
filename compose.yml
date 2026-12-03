@@ -29,6 +29,7 @@ services:
       APP_ORIGIN: ${APP_ORIGIN:-https://qbank.milky.kr}
       DATABASE_URL: postgresql://questionbank:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the server .env file}@db:5432/questionbank
       QB_RELEASE: ${QB_RELEASE:-development}
+      QB_SIGNUP_APPROVAL: ${QB_SIGNUP_APPROVAL:-off}
       XDG_CACHE_HOME: /tmp/cache
       XDG_CONFIG_HOME: /tmp/config
     ports:

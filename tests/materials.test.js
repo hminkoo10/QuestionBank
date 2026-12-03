@@ -74,7 +74,7 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
   }
 
   try {
-    for (const file of ['001-accounts.sql', '002-exams.sql', '003-materials.sql', '004-credential-epoch.sql', '006-card-study.sql', '009-card-modes.sql']) {
+    for (const file of ['001-accounts.sql', '002-exams.sql', '003-materials.sql', '004-credential-epoch.sql', '006-card-study.sql', '009-card-modes.sql', '010-decimal-points.sql']) {
       await query(await readFile(new URL(`../db/${file}`, import.meta.url), 'utf8'));
     }
     const teacher = await actor('teacher');
@@ -203,8 +203,12 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
     assert.equal(await duplicateDownload.text(), '%PDF-1.7\n%%EOF');
 
     const { material: assignment } = await call(path, {
-      method: 'POST', cookie: teacher.cookie, input: { type: 'assignment', title: '과제', points: 5 }, status: 201,
+      method: 'POST', cookie: teacher.cookie, input: { type: 'assignment', title: '과제', points: 7.5 }, status: 201,
     });
+    assert.equal(assignment.points, 7.5);
+    await fails(() => call(path, {
+      method: 'POST', cookie: teacher.cookie, input: { type: 'assignment', title: '세 자리 소수', points: 2.125 },
+    }), 400);
     const assignmentPath = `${path}/${assignment.id}`;
     await call(`${assignmentPath}/publish`, { method: 'POST', cookie: teacher.cookie, input: { published: true } });
     const assignmentRow = async (cookie) => {
@@ -219,20 +223,26 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
     const pending = (await assignmentRow(student.cookie)).row.progress;
     assert.ok(Number.isFinite(Date.parse(pending.submittedAt)));
     assert.deepEqual({ ...pending, submittedAt: null }, { submittedAt: null, score: null, graded: false });
+    await fails(() => call(`${assignmentPath}/submissions/${student.id}`, {
+      method: 'PATCH', cookie: teacher.cookie, input: { score: 7.75, feedback: '' },
+    }), 400);
     const result = await call(`${assignmentPath}/submissions/${student.id}`, {
-      method: 'PATCH', cookie: teacher.cookie, input: { score: 4, feedback: '좋아요.' },
+      method: 'PATCH', cookie: teacher.cookie, input: { score: 4.25, feedback: '좋아요.' },
     });
-    assert.equal(result.submission.score, 4);
+    assert.equal(result.submission.score, 4.25);
     assert.deepEqual((await assignmentRow(teacher.cookie)).row.progress, { submitted: 1, toGrade: 0 });
     const graded = (await assignmentRow(student.cookie)).row.progress;
-    assert.deepEqual({ score: graded.score, graded: graded.graded }, { score: 4, graded: true });
+    assert.deepEqual({ score: graded.score, graded: graded.graded }, { score: 4.25, graded: true });
     const { submissions } = await call(`${assignmentPath}/submissions`, { cookie: student.cookie });
     assert.equal(submissions[0].feedback, '좋아요.');
     await fails(() => call(`${assignmentPath}/submissions`, {
       method: 'POST', cookie: student.cookie, input: { content: '재제출' },
     }), 409);
 
-    await fails(() => call('mcp/tokens', { method: 'POST', cookie: student.cookie, input: { label: '학생' } }), 403);
+    // Any account may hold a token, but it only reaches classes the account teaches.
+    const { token: studentToken } = await call('mcp/tokens', {
+      method: 'POST', cookie: student.cookie, input: { label: '학생' }, status: 201,
+    });
     const { token } = await call('mcp/tokens', {
       method: 'POST', cookie: teacher.cookie, input: { label: '개발 테스트' }, status: 201,
     });
@@ -264,6 +274,11 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
     }, { token: outsiderToken });
     assert.equal(denied.result.isError, true);
     assert.equal('structuredContent' in denied.result, false);
+    const studentDenied = await rpc('tools/call', {
+      name: 'materials_create',
+      arguments: { classId, material: { type: 'notice', title: '학생 공지' } },
+    }, { token: studentToken });
+    assert.equal(studentDenied.result.isError, true);
     await query('UPDATE users SET credential_epoch=credential_epoch+1 WHERE id=$1', [teacher.id]);
     await rpc('tools/list', null, { status: 401, binary: true });
   } finally {

@@ -1,10 +1,14 @@
 "use client";
 
-import {useCallback, useEffect, useRef, useState} from "react";
+import {useCallback, useEffect, useEffectEvent, useRef, useState} from "react";
 import {ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, Clock3, Flag, RotateCcw} from "lucide-react";
 import {useUnsavedWarning} from "./workspaceNavigation.js";
 import ExamPdfViewer from "./ExamPdfViewer.jsx";
+import {PassageToolsContext} from "./ReadingPassage.jsx";
+import {createPassageTools} from "./passageInk.js";
+import {attemptShortcut, isTypingTarget} from "./examShortcuts.js";
 import {AnswerText, CountUp, ExamText, NUMBERS, PdfLinks, QuestionBody, TYPES, examPdfUrl, method, questionNumber} from "./examPresentation";
+import ExamRetry, {PracticeRestartButton, RetryLauncher} from "./ExamRetry.jsx";
 
 const hasAnswer = answer => Array.isArray(answer) ? answer.length > 0 : Boolean(answer?.trim());
 
@@ -43,10 +47,44 @@ function elapsedText(seconds) {
   return h ? `${padded(h)}:${padded(m)}:${padded(s)}` : `${padded(m)}:${padded(s)}`;
 }
 
-function ScanSheet({questions, answers, flags, current, navigate}) {
+const Keys = ({keys}) => keys.map((key, index) => <span key={index}>{index > 0 && " + "}<kbd>{key}</kbd></span>);
+
+// Keys shown in the attempt's shortcut list; `ink` adds the passage or PDF note tools.
+function shortcutRows(pdf, ink) {
+  return [
+    [[["←"], ["→"]], pdf ? "이전·다음 문항 (PDF 화면 밖에서)" : "이전·다음 문항"],
+    [[["1"], ["9"]], "답 번호 고르기", "–"],
+    [[["F"]], "다시 볼 문항 표시"],
+    ...(ink ? [
+      [[["H"]], pdf ? "형광펜" : "선택한 글 형광펜 표시 (선택한 글이 없으면 형광펜 도구)"],
+      [[["P"]], "펜"],
+      [[["E"]], "지우개"],
+      [[["V"], ["Esc"]], pdf ? "이동 (필기 끄기)" : "선택·스크롤 (필기 끄기)"],
+      [[["Ctrl/⌘", "Z"]], "되돌리기"],
+      [[["Ctrl/⌘", "Shift", "Z"], ["Ctrl", "Y"]], "다시 실행"],
+    ] : []),
+    [[["Ctrl/⌘", "S"]], "답안 바로 저장"],
+  ];
+}
+
+function ScanSheet({questions, answers, flags, current, navigate, pdf, ink}) {
   return <section aria-label="답안표" className="qb-exam-omr">
     <div className="qb-exam-subhead"><h3>OMR 답안표</h3><span>{questions.filter(item => hasAnswer(answers[item.id])).length} / {questions.length}</span></div>
-    <p><kbd>←</kbd> <kbd>→</kbd> 문항 이동 · <kbd>1</kbd>–<kbd>9</kbd> 보기 선택 · <kbd>F</kbd> 표시</p>
+    <p>{[
+      [<><kbd>←</kbd> <kbd>→</kbd></>, "문항 이동"],
+      [<><kbd>1</kbd>–<kbd>9</kbd></>, "답 고르기"],
+      [<kbd>F</kbd>, "다시 볼 문항"],
+      ...(ink ? [[<kbd>H</kbd>, "형광펜"], [<kbd>P</kbd>, "펜"]] : []),
+    ].map(([keys, label], index) => <span key={label}>{index > 0 && " · "}<span className="qb-exam-keyhint">{keys} {label}</span></span>)}</p>
+    <details className="qb-exam-shortcuts">
+      <summary>단축키 모두 보기</summary>
+      <dl>
+        {shortcutRows(pdf, ink).map(([combos, label, joiner = " / "]) => <div key={label}>
+          <dt>{combos.map((keys, index) => <span key={index}>{index > 0 && joiner}<Keys keys={keys} /></span>)}</dt>
+          <dd>{label}</dd>
+        </div>)}
+      </dl>
+    </details>
     <div className="qb-exam-omr-list">
       {questions.map((question, index) => <button type="button" key={question.id} className={index === current ? "qb-exam-omr-current" : ""} aria-current={index === current ? "step" : undefined} onClick={() => navigate(index)}>
         <strong>{questionNumber(question, index)}{flags.includes(question.id) && <Flag size={13} className="qb-exam-flag" aria-label="다시 볼 문항" />}</strong>
@@ -56,20 +94,35 @@ function ScanSheet({questions, answers, flags, current, navigate}) {
   </section>;
 }
 
+// onBack("restart") asks the exam workspace to start a fresh attempt of a practice exam.
 export function AttemptReview({exam, attempt, endpoint, onBack}) {
   const [mistakes, setMistakes] = useState(false);
   const [showOriginal, setShowOriginal] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const grades = attempt.grades ?? {};
   const visible = attempt.resultsVisible;
+  const practice = exam.settings?.mode === "practice";
   const isMissed = question => Number.isFinite(grades[question.id]?.score) && grades[question.id].score < question.points;
-  const missedCount = exam.questions.filter(isMissed).length;
+  const missed = exam.questions.filter(isMissed);
+  const missedCount = missed.length;
   const scored = attempt.score != null;
+  const startRetry = () => setRetrying(true);
+  if (retrying && visible && missedCount) {
+    return <ExamRetry exam={exam} attempt={attempt} questions={missed} endpoint={endpoint} onExit={() => {
+      setRetrying(false);
+      window.scrollTo({top: 0});
+    }} />;
+  }
   return <div className="qb-exam-workspace">
     <header className="qb-exam-page-heading">
-      <div><button type="button" className="qb-exam-back" onClick={onBack}><ArrowLeft size={16} /> 시험 상세</button><h2>{exam.title}</h2><p>{visible ? "응시 결과" : "답안이 제출되었습니다"}</p></div>
+      <div><button type="button" className="qb-exam-back" onClick={() => onBack()}><ArrowLeft size={16} /> 시험 상세</button><div className="qb-exam-card-title"><h2>{exam.title}</h2>{practice && <span className="qb-exam-tag qb-exam-tag-practice">모의시험</span>}</div><p>{visible ? practice ? "모의시험 결과 · 언제든 다시 풀 수 있어요" : "응시 결과" : "답안이 제출되었습니다"}</p></div>
       <div className="qb-exam-stack">
         {visible && scored && <div className="qb-exam-score"><strong><CountUp value={attempt.score} /></strong><span>/ {attempt.maxScore}점</span></div>}
         {visible && exam.format === "pdf" && endpoint && <PdfLinks exam={exam} results endpoint={endpoint} attemptId={attempt.id} />}
+        {visible && (missedCount > 0 || practice) && <div className="qb-exam-inline-actions qb-exam-review-actions">
+          {practice && <PracticeRestartButton onRestart={() => onBack("restart")} />}
+          {missedCount > 0 && <RetryLauncher attempt={attempt} questions={missed} onStart={startRetry} />}
+        </div>}
       </div>
     </header>
     {visible && exam.format === "pdf" && endpoint && exam.documents?.question && <>
@@ -85,6 +138,10 @@ export function AttemptReview({exam, attempt, endpoint, onBack}) {
       </div>
       <section className="qb-exam-review-list">
         {mistakes && missedCount === 0 && <div className="qb-exam-panel qb-exam-empty"><h3>오답노트에 문항이 없습니다</h3><p>채점에서 감점된 문항이 여기에 표시됩니다.</p></div>}
+        {mistakes && missedCount > 0 && <div className="qb-exam-panel qb-exam-retry-callout">
+          <p><strong>틀린 {missedCount}문항만 다시 풀어 보세요.</strong> 바로 채점하고 해설을 보여 주며, 기록된 점수는 바뀌지 않아요.</p>
+          <RetryLauncher attempt={attempt} questions={missed} onStart={startRetry} primary={false} />
+        </div>}
         {exam.questions.map((question, index) => ({question, index})).filter(({question}) => !mistakes || isMissed(question)).map(({question, index}) => {
           const grade = grades[question.id];
           const completed = Number.isFinite(grade?.score);
@@ -129,6 +186,8 @@ export default function ExamAttempt({exam, attempt, api, endpoint, onBack}) {
   const timerEnded = useRef(false);
   const heading = useRef(null);
   const confirmHeading = useRef(null);
+  const pdfNotes = useRef(null);
+  const [passageTools] = useState(createPassageTools);
   const [timeNotice, setTimeNotice] = useState("");
   const answerEndpoint = `${endpoint}/attempts/${attempt.id}`;
   const question = exam.questions[current];
@@ -262,29 +321,62 @@ export default function ExamAttempt({exam, attempt, api, endpoint, onBack}) {
     setFlags(current => current.includes(question.id) ? current.filter(id => id !== question.id) : [...current, question.id]);
   }
 
-  function keyboard(event) {
-    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat || confirm || submitting || event.target.closest?.(".qb-exam-pdf-view")) return;
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "s") {
-      event.preventDefault();
-      persist();
-      return;
-    }
-    if (event.altKey || event.ctrlKey || event.metaKey || event.target.closest("textarea, input, select, button, a, [contenteditable]")) return;
-    if (event.key.toLowerCase() === "f") {
-      event.preventDefault();
-      toggleFlag();
-      return;
-    }
-    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-      event.preventDefault();
-      navigate(current + (event.key === "ArrowLeft" ? -1 : 1));
-    }
-    const choice = Number(event.key) - 1;
-    if (["single", "multiple"].includes(question.type) && /^\d$/.test(event.key) && choice >= 0 && choice < question.choices.length) {
-      const previous = answers[question.id] ?? [];
-      setAnswer(question.type === "multiple" ? previous.includes(choice) ? previous.filter(value => value !== choice) : [...previous, choice].sort((a, b) => a - b) : [choice]);
-    }
+  function chooseByKey(choice) {
+    if (!["single", "multiple"].includes(question.type) || choice >= question.choices.length) return false;
+    const previous = answers[question.id] ?? [];
+    setAnswer(question.type === "multiple" ? previous.includes(choice) ? previous.filter(value => value !== choice) : [...previous, choice].sort((a, b) => a - b) : [choice]);
+    return true;
   }
+
+  // Note tools: the PDF viewer's on a PDF exam, otherwise the passages on screen.
+  function noteAction(action) {
+    if (exam.format === "pdf") {
+      const notes = pdfNotes.current;
+      if (!notes) return false;
+      if (action.type === "highlight") return notes.tool("highlight", true);
+      if (action.type === "tool") return notes.tool(action.tool === "select" ? "pan" : action.tool, action.toggle);
+      return notes[action.type]();
+    }
+    if (!passageTools.surfaces()) return false;
+    if (action.type === "highlight") return passageTools.markSelection() || passageTools.toggleTool("highlight");
+    if (action.type === "tool") return action.toggle ? passageTools.toggleTool(action.tool) : passageTools.setTool(action.tool);
+    return passageTools[action.type]();
+  }
+
+  // Window-wide, so the keys work after clicking passage text (focus on <body>) or a choice.
+  const keyboard = useEffectEvent(event => {
+    if (!question || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    const action = attemptShortcut(event);
+    if (!action) return;
+    if (action.type === "save") {
+      event.preventDefault();
+      if (!event.repeat && !submitting) persist();
+      return;
+    }
+    const repeatable = action.type === "undo" || action.type === "redo";
+    if (confirm || submitting || (event.repeat && !repeatable) || isTypingTarget(event.target) ||
+        event.target.closest?.("dialog, [role=dialog], [role=alertdialog]") || document.querySelector("dialog[open]")) return;
+    let handled = false;
+    if (action.type === "move") {
+      // Inside the PDF viewer the arrow keys scroll the page.
+      if (event.target.closest?.(".qb-exam-pdf-view")) return;
+      navigate(current + action.step);
+      handled = true;
+    } else if (action.type === "choice") handled = chooseByKey(action.index);
+    else if (action.type === "flag") {
+      toggleFlag();
+      handled = true;
+    } else handled = noteAction(action);
+    // Also stops a focused radio from changing the answer with its own arrow keys.
+    if (handled) event.preventDefault();
+  });
+
+  useEffect(() => {
+    if (review) return;
+    const listener = event => keyboard(event);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, [review]);
 
   async function back() {
     await persist();
@@ -295,6 +387,7 @@ export default function ExamAttempt({exam, attempt, api, endpoint, onBack}) {
   if (!question) return <div className="qb-exam-panel"><p>시험에 문항이 없습니다.</p><button type="button" className="qb-exam-button" onClick={onBack}>시험 상세로 돌아가기</button></div>;
 
   const pdf = exam.format === "pdf";
+  const ink = pdf || exam.passages.length > 0 || exam.questions.some(item => item.passage);
   const responses = <>
       <section className="qb-exam-panel qb-exam-attempt-paper">
         <div className="qb-exam-subhead">
@@ -320,12 +413,12 @@ export default function ExamAttempt({exam, attempt, api, endpoint, onBack}) {
         </div>
       </section>
       <aside className="qb-exam-panel qb-exam-attempt-side">
-        <ScanSheet questions={exam.questions} answers={answers} flags={flags} current={current} navigate={navigate} />
+        <ScanSheet questions={exam.questions} answers={answers} flags={flags} current={current} navigate={navigate} pdf={pdf} ink={ink} />
         <div className="qb-exam-save-line"><span role="status">{status}</span>{status === "저장 실패" && <button type="button" className="qb-exam-back" onClick={persist}>다시 저장</button>}</div>
       </aside>
   </>;
 
-  return <div className="qb-exam-workspace" onKeyDown={keyboard}>
+  return <PassageToolsContext value={passageTools}><div className="qb-exam-workspace">
     <header className="qb-exam-page-heading qb-exam-attempt-bar">
       <div><button type="button" className="qb-exam-back" onClick={back} disabled={submitting}><ArrowLeft size={16} /> 나가기</button><h2>{exam.title}</h2><p>{exam.subjectLabel || exam.subject} · {exam.questions.length}문항 · {exam.questions.length - unanswered}/{exam.questions.length} 답함</p></div>
       <div className="qb-exam-attempt-header-actions">
@@ -352,9 +445,9 @@ export default function ExamAttempt({exam, attempt, api, endpoint, onBack}) {
     </section>}
     <div className={`qb-exam-attempt-layout${pdf ? " qb-exam-pdf-layout" : ""}`}>
       {pdf ? <>
-        <ExamPdfViewer url={examPdfUrl(endpoint, "question", attempt.id)} requestedPage={question.page} jumpKey={question.id} annotationKey={attempt.id} />
+        <ExamPdfViewer url={examPdfUrl(endpoint, "question", attempt.id)} requestedPage={question.page} jumpKey={question.id} annotationKey={attempt.id} controlRef={pdfNotes} />
         <div className="qb-exam-pdf-responses">{responses}</div>
       </> : responses}
     </div>
-  </div>;
+  </div></PassageToolsContext>;
 }
