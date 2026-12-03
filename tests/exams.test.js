@@ -248,7 +248,7 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
   const fails = (fn, status) => assert.rejects(fn, {status});
 
   try {
-    for (const name of ["001-accounts", "002-exams", "003-materials", "004-credential-epoch", "008-exam-documents"]) {
+    for (const name of ["001-accounts", "002-exams", "003-materials", "004-credential-epoch", "008-exam-documents", "014-one-by-one"]) {
       await query(await readFile(new URL("../db/" + name + ".sql", import.meta.url), "utf8"));
     }
     await query("INSERT INTO classes(id,name,visibility) VALUES ($1,'모의고사 클래스','private')", [classId]);
@@ -542,6 +542,49 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       }}});
       assert.equal(made.result.isError, undefined);
       assert.deepEqual([made.result.structuredContent.exam.settings.mode, made.result.structuredContent.exam.settings.release], ["practice", "immediate"]);
+    });
+
+    await t.test("한 문제씩 풀기 grades one question at a time and keeps its answer", async () => {
+      const practice = (await call(teacher, "", "POST", {...examInput, title:"한 문제씩", settings:{mode:"practice", shuffleChoices:true}})).exam;
+      const practicePath = "/" + practice.id;
+      await call(teacher, practicePath + "/publish", "POST");
+      const regular = (await call(teacher, "", "POST", {...examInput, title:"일반 시험"})).exam;
+      await call(teacher, "/" + regular.id + "/publish", "POST");
+      await fails(() => call(student, "/" + regular.id + "/attempts", "POST", {oneByOne:true}), 400);
+
+      const begun = await call(student, practicePath + "/attempts", "POST", {oneByOne:true});
+      assert.equal(begun.attempt.oneByOne, true);
+      assert.deepEqual(begun.attempt.checked, {});
+      assert.ok(begun.exam.questions.every((question) => !("correct" in question) && !("explanation" in question)));
+      const onePath = practicePath + "/attempts/" + begun.attempt.id;
+      const shown = Object.fromEntries(begun.exam.questions.map((question) => [question.id, question]));
+      const wrong = shown.choice.choices.indexOf("2");
+      const right = shown.choice.choices.indexOf("4");
+
+      const first = await call(student, onePath + "/check", "POST", {questionId:"choice", answers:{choice:[wrong], word:"bar baz"}});
+      assert.deepEqual(first.attempt.checked, {choice:{score:0, feedback:""}});
+      const keyed = Object.fromEntries(first.exam.questions.map((question) => [question.id, question]));
+      assert.deepEqual(keyed.choice.correct, [right], "a checked question shows its key in display order");
+      assert.equal(keyed.choice.explanation, "정답은 4입니다.");
+      assert.equal("correct" in keyed.word, false, "other questions keep their keys hidden");
+      assert.equal(first.attempt.resultsVisible, false);
+
+      // The checked answer is final: saving, checking again and submitting keep it.
+      assert.deepEqual((await call(student, onePath, "PUT", {answers:{choice:[right], word:"bar baz"}})).attempt.answers.choice, [wrong]);
+      assert.deepEqual((await call(student, onePath + "/check", "POST", {questionId:"choice", answers:{choice:[right]}})).attempt.checked.choice, {score:0, feedback:""});
+      const essay = await call(student, onePath + "/check", "POST", {questionId:"write", answers:{choice:[right], write:"설명"}});
+      assert.deepEqual(essay.attempt.checked.write, {}, "an essay waits for the teacher");
+      await fails(() => call(student, onePath + "/check", "POST", {questionId:"nope", answers:{}}), 404);
+      await fails(() => call(classmate, onePath + "/check", "POST", {questionId:"word", answers:{}}), 404);
+
+      const finished = await call(student, onePath + "/submit", "POST", {answers:{choice:[right], word:"bar baz", write:"설명"}});
+      assert.deepEqual(finished.attempt.answers.choice, [wrong]);
+      assert.equal(finished.attempt.grades.choice.score, 0);
+      assert.equal(finished.attempt.grades.word.score, 2);
+
+      const plain = await call(student, practicePath + "/attempts", "POST");
+      assert.equal(plain.attempt.oneByOne, undefined);
+      await fails(() => call(student, practicePath + "/attempts/" + plain.attempt.id + "/check", "POST", {questionId:"choice", answers:{}}), 409);
     });
   } finally {
     await getPool().end();
