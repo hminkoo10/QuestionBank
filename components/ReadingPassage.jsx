@@ -3,30 +3,70 @@
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Eraser, Highlighter, Minus, MousePointer2, NotebookPen, PenLine, Plus, Redo2, TextSelect, Undo2 } from 'lucide-react';
 import PassageInkLayer from './PassageInkLayer.jsx';
-import { createPassageTools, inkBoxWidth, inkStorageKey, inkWidthChanged, readPassageInk, writePassageInk } from './passageInk.js';
+import { READING_SIZES, createPassageTools, inkBoxWidth, inkStorageKey, inkWidthChanged, readPassageInk, writePassageInk } from './passageInk.js';
 import './reading-passage.css';
 
-// The attempt screen provides one controller so every passage on it shares the tool and Ctrl+Z.
+// The attempt screen provides one controller so every note surface on it shares the tool, the
+// text size and Ctrl+Z.
 export const PassageToolsContext = createContext(null);
 
 const highlightName = 'qb-exam-reading';
-// Every passage on screen (a shared one and a question's own) shares one CSS highlight.
-const highlightRangesByPassage = new Map();
+// Every surface on screen (a shared passage, a question with its choices) shares one CSS highlight.
+const highlightRangesBySurface = new Map();
 function paintHighlights() {
-  if (highlightRangesByPassage.size) CSS.highlights.set(highlightName, new Highlight(...[...highlightRangesByPassage.values()].flat()));
+  if (highlightRangesBySurface.size) CSS.highlights.set(highlightName, new Highlight(...[...highlightRangesBySurface.values()].flat()));
   else CSS.highlights.delete(highlightName);
 }
-const textSizes = [16, 18, 20, 22];
 const markLimit = 120;
+const memoLimit = 6000;
+const sizeKey = 'qb:exam-reading-size';
 const emptySheet = { marks: [], strokes: [] };
 const supportsHighlights = () => Boolean(window.CSS?.highlights && window.Highlight);
 
 export const passageToolOptions = [
-  ['select', '선택', MousePointer2, 'V Escape', '선택·스크롤 (V 또는 Esc): 글을 고르고 화면을 움직입니다'],
-  ['pen', '펜', PenLine, 'P', '펜 (P)'],
+  ['select', '선택', MousePointer2, 'V Escape', '선택·스크롤 (V 또는 Esc): 글을 고르고 답을 누르고 화면을 움직입니다'],
+  ['pen', '펜', PenLine, 'P', '펜 (P): 휴대폰에서는 두 손가락으로 화면을 움직입니다'],
   ['highlight', '형광펜', Highlighter, 'H', '형광펜 (H): 글을 선택한 채 H를 누르면 그 글에 바로 표시합니다'],
   ['erase', '지우개', Eraser, 'E', '지우개 (E): 닿은 획을 통째로 지웁니다'],
 ];
+
+function useTools() {
+  const shared = useContext(PassageToolsContext);
+  const fallback = useRef(null);
+  return { tools: shared ?? (fallback.current ??= createPassageTools()), shared: Boolean(shared) };
+}
+
+// The text size this browser chose last, applied once the screen is shown.
+function useSavedReadingSize(tools, active) {
+  useEffect(() => {
+    if (!active) return;
+    try { tools.setSize(Number(localStorage.getItem(sizeKey))); } catch {}
+  }, [tools, active]);
+}
+
+function ReadingSizeControl({ tools, size, noun }) {
+  const index = READING_SIZES.indexOf(size);
+  function change(next) {
+    if (!tools.setSize(READING_SIZES[next])) return;
+    try { localStorage.setItem(sizeKey, String(READING_SIZES[next])); } catch {}
+  }
+  return <>
+    <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label={`${noun} 작게`} disabled={index <= 0} onClick={() => change(index - 1)}><Minus size={15} /></button>
+    <span className="qb-reading-fontsize" aria-label={`${noun} 크기 ${size}`}>{size}</span>
+    <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label={`${noun} 크게`} disabled={index === READING_SIZES.length - 1} onClick={() => change(index + 1)}><Plus size={15} /></button>
+  </>;
+}
+
+const elementOf = node => node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+
+// True while the page selection lies inside one note surface.
+function selectionInSurface() {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount || selection.isCollapsed) return false;
+  const range = selection.getRangeAt(0);
+  const surface = elementOf(range.startContainer)?.closest('.qb-ink-surface');
+  return Boolean(surface) && surface.contains(range.endContainer);
+}
 
 function selectedOffsets(root) {
   const selection = window.getSelection();
@@ -67,39 +107,103 @@ function readSaved(key) {
     const marks = Array.isArray(state?.marks) ? state.marks.filter(mark =>
       Number.isSafeInteger(mark?.start) && Number.isSafeInteger(mark?.end) && mark.start >= 0 && mark.end > mark.start
     ).slice(0, markLimit) : [];
-    return { note: typeof state?.note === 'string' ? state.note.slice(0, 6000) : '', marks };
+    return { note: typeof state?.note === 'string' ? state.note.slice(0, memoLimit) : '', marks };
   } catch {
     return { note: '', marks: [] };
   }
 }
 
-// `instruction` is the line over a shared passage ("[1~3] 다음 글을 읽고 물음에 답하시오.");
-// `showTitle` prints the title centred over the text, as a titled passage on a paper.
-export default function ReadingPassage({ title, showTitle = false, instruction, className, storageKey, children }) {
-  const shared = useContext(PassageToolsContext);
-  const fallback = useRef(null);
-  const tools = shared ?? (fallback.current ??= createPassageTools());
+// The note tools of the attempt screen: one strip at the top of the question that works on every
+// surface under it, and stays in reach while the question scrolls. The memo belongs to `memoKey`.
+export function NoteToolbar({ memoKey }) {
+  const { tools, shared } = useTools();
+  useSyncExternalStore(tools.subscribe, tools.version, tools.version);
+  useSavedReadingSize(tools, shared);
+  const [supportsHighlight, setSupportsHighlight] = useState(false);
+  const [hasSelection, setHasSelection] = useState(false);
+  const [memo, setMemo] = useState('');
+  const [showMemo, setShowMemo] = useState(false);
+  const tool = tools.tool();
+
+  useEffect(() => {
+    const supported = supportsHighlights();
+    setSupportsHighlight(supported);
+    if (!supported) return;
+    const track = () => setHasSelection(selectionInSurface());
+    document.addEventListener('selectionchange', track);
+    return () => document.removeEventListener('selectionchange', track);
+  }, []);
+
+  // A memo written earlier opens with its question.
+  useEffect(() => {
+    let saved = '';
+    try { saved = (localStorage.getItem(memoKey) ?? '').slice(0, memoLimit); } catch {}
+    setMemo(saved);
+    setShowMemo(Boolean(saved));
+  }, [memoKey]);
+
+  function updateMemo(value) {
+    setMemo(value);
+    try {
+      if (value) localStorage.setItem(memoKey, value);
+      else localStorage.removeItem(memoKey);
+    } catch {}
+  }
+
+  return <>
+    <div className="qb-reading-toolbar qb-note-toolbar">
+      <div className="qb-reading-marks">
+        <div className="qb-exam-inline-actions" role="group" aria-label="필기 도구">
+          {passageToolOptions.map(([value, label, Icon, keys, hint]) => <button
+            key={value} type="button" className="qb-exam-button qb-exam-note-tool qb-reading-tool" aria-pressed={tool === value}
+            aria-keyshortcuts={keys} title={hint} onClick={() => tools.setTool(value)}
+          ><Icon size={15} aria-hidden="true" /><span>{label}</span></button>)}
+        </div>
+        <div className="qb-exam-inline-actions">
+          {supportsHighlight && <button type="button" className="qb-exam-button qb-reading-mark" disabled={!hasSelection}
+            aria-keyshortcuts="H" title="선택한 글 표시 (H)" onPointerDown={event => event.preventDefault()} onClick={() => tools.markSelection(true)}><TextSelect size={15} aria-hidden="true" /><span>선택한 글 표시</span></button>}
+          <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="되돌리기" title="되돌리기 (Ctrl/⌘+Z)"
+            aria-keyshortcuts="Control+Z Meta+Z" disabled={!tools.canUndo()} onClick={() => tools.undo()}><Undo2 size={15} /></button>
+          <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="다시 실행" title="다시 실행 (Ctrl/⌘+Shift+Z, Ctrl+Y)"
+            aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" disabled={!tools.canRedo()} onClick={() => tools.redo()}><Redo2 size={15} /></button>
+        </div>
+      </div>
+      <div className="qb-exam-inline-actions qb-reading-view" role="group" aria-label="글자 크기와 메모">
+        <ReadingSizeControl tools={tools} size={tools.size()} noun="글자" />
+        <button type="button" className="qb-exam-button qb-reading-memo" aria-expanded={showMemo} aria-controls="qb-note-memo"
+          onClick={() => setShowMemo(value => !value)}><NotebookPen size={15} aria-hidden="true" /><span>메모</span></button>
+      </div>
+    </div>
+    {showMemo && <label className="qb-exam-field qb-note-memo" id="qb-note-memo">내 메모
+      <textarea rows={3} maxLength={memoLimit} value={memo} onChange={event => updateMemo(event.target.value)} placeholder="이 문항에 대한 생각을 적어 두세요." />
+      <small>이 브라우저에만 저장됩니다.</small>
+    </label>}
+  </>;
+}
+
+// A box that takes pen and highlighter strokes and text marks, saved in this browser under
+// `storageKey`. Its contents scale with the shared text size, so strokes (stored in units of
+// that size) stay on their words; `label` names it in notices.
+export function InkSurface({ storageKey, className, label = '지문', children }) {
+  const { tools } = useTools();
   useSyncExternalStore(tools.subscribe, tools.version, tools.version);
   const content = useRef(null);
   const rememberedSelection = useRef(null);
   const sheetRef = useRef(emptySheet);
   const noteRef = useRef('');
-  const [size, setSize] = useState(18);
-  const [note, setNote] = useState('');
   const [sheet, setSheet] = useState(emptySheet);
-  const [showNote, setShowNote] = useState(false);
   const [supportsHighlight, setSupportsHighlight] = useState(false);
-  const [hasSelection, setHasSelection] = useState(false);
   const [inkStored, setInkStored] = useState(true);
   const [inkFull, setInkFull] = useState(false);
-  const [boxWidth, setBoxWidth] = useState(0);
-  const storage = storageKey && 'qb:exam-passage:' + storageKey;
-  const inkKey = storage && inkStorageKey(storage);
-  const tool = storage ? tools.tool() : 'select';
-  const drawing = tool !== 'select';
+  const [boxPixels, setBoxPixels] = useState(0);
+  const storage = 'qb:exam-passage:' + storageKey;
+  const inkKey = inkStorageKey(storage);
+  const tool = tools.tool();
+  const size = tools.size();
 
-  function saveMarks(marks, value) {
-    try { localStorage.setItem(storage, JSON.stringify({ note: value, marks })); } catch {}
+  // Marks keep the note an older version saved with them.
+  function saveMarks(marks) {
+    try { localStorage.setItem(storage, JSON.stringify({ note: noteRef.current, marks })); } catch {}
   }
 
   // Shows a sheet (after a new mark or stroke, an undo or a redo) and saves the part that changed.
@@ -107,8 +211,7 @@ export default function ReadingPassage({ title, showTitle = false, instruction, 
     const previous = sheetRef.current;
     sheetRef.current = next;
     setSheet(next);
-    if (!storage) return;
-    if (next.marks !== previous.marks) saveMarks(next.marks, noteRef.current);
+    if (next.marks !== previous.marks) saveMarks(next.marks);
     if (next.strokes !== previous.strokes) {
       let stored;
       try { stored = writePassageInk(window.localStorage, inkKey, next.strokes); } catch { stored = false; }
@@ -118,7 +221,7 @@ export default function ReadingPassage({ title, showTitle = false, instruction, 
   }
 
   function commit(next) {
-    if (storage) tools.record(storage, sheetRef.current, next);
+    tools.record(storage, sheetRef.current, next);
     show(next);
   }
 
@@ -130,19 +233,12 @@ export default function ReadingPassage({ title, showTitle = false, instruction, 
     commit({ ...current, marks: [...current.marks, mark] });
     window.getSelection()?.removeAllRanges();
     rememberedSelection.current = null;
-    setHasSelection(false);
     return true;
   }
 
   useEffect(() => {
-    try {
-      const previous = Number(localStorage.getItem('qb:exam-reading-size'));
-      if (textSizes.includes(previous)) setSize(previous);
-    } catch {}
-    if (!storage) return;
     const saved = readSaved(storage);
     noteRef.current = saved.note;
-    setNote(saved.note);
     let strokes = [];
     try { strokes = readPassageInk(window.localStorage, inkKey); } catch {}
     const initial = tools.sheet(storage) ?? { marks: saved.marks, strokes };
@@ -150,103 +246,73 @@ export default function ReadingPassage({ title, showTitle = false, instruction, 
     setSheet(initial);
     setSupportsHighlight(supportsHighlights());
     // show and markSelection read only refs and this render's storage keys, so the handle stays valid.
-    return tools.mount(storage, { apply: show, markSelection: () => markSelection(false) }, initial);
+    return tools.mount(storage, { apply: show, markSelection }, initial);
   }, [storage, inkKey, tools]);
 
   useEffect(() => {
     if (!supportsHighlight) return;
-    function track() {
-      const next = selectedOffsets(content.current);
-      rememberedSelection.current = next;
-      setHasSelection(Boolean(next));
-    }
+    const track = () => { rememberedSelection.current = selectedOffsets(content.current); };
     document.addEventListener('selectionchange', track);
     return () => document.removeEventListener('selectionchange', track);
   }, [supportsHighlight]);
 
   useEffect(() => {
-    if (!storage || !content.current || !supportsHighlight) return;
+    if (!content.current || !supportsHighlight) return;
     const owner = content.current;
-    highlightRangesByPassage.set(owner, highlightRanges(owner, sheet.marks));
+    highlightRangesBySurface.set(owner, highlightRanges(owner, sheet.marks));
     paintHighlights();
     return () => {
-      highlightRangesByPassage.delete(owner);
+      highlightRangesBySurface.delete(owner);
       paintHighlights();
     };
-  }, [storage, supportsHighlight, sheet.marks]);
+  }, [supportsHighlight, sheet.marks]);
 
-  // The text box's width in em, to warn when strokes were drawn at another width.
+  // The box's width, to warn when strokes were drawn at another width.
   useEffect(() => {
     const node = content.current;
-    if (!storage || !node) return;
-    const observer = new ResizeObserver(([entry]) => {
-      const fontSize = parseFloat(getComputedStyle(node).fontSize);
-      if (fontSize > 0) setBoxWidth(inkBoxWidth(entry.contentRect.width, fontSize));
-    });
+    if (!node) return;
+    const observer = new ResizeObserver(([entry]) => setBoxPixels(entry.contentRect.width));
     observer.observe(node);
     return () => observer.disconnect();
-  }, [storage]);
+  }, []);
 
-  function updateSize(index) {
-    const target = textSizes[index];
-    if (!target) return;
-    setSize(target);
-    try { localStorage.setItem('qb:exam-reading-size', String(target)); } catch {}
-  }
-
-  function updateNote(value) {
-    noteRef.current = value;
-    setNote(value);
-    if (storage) saveMarks(sheetRef.current.marks, value);
-  }
-
-  const sizeIndex = textSizes.indexOf(size);
-  const canUndo = Boolean(storage) && tools.canUndo(storage);
-  const canRedo = Boolean(storage) && tools.canRedo(storage);
-  const offWidth = inkWidthChanged(sheet.strokes, boxWidth);
+  const offWidth = boxPixels > 0 && inkWidthChanged(sheet.strokes, inkBoxWidth(boxPixels, size));
   const notice = !inkStored ? '브라우저 저장 공간에 필기를 기록하지 못했습니다.' :
-    inkFull ? '이 지문에는 필기를 더 저장할 수 없습니다. 지우개로 일부를 지운 뒤 써 주세요.' :
+    inkFull ? `이 ${label}에는 필기를 더 저장할 수 없습니다. 지우개로 일부를 지운 뒤 써 주세요.` :
     offWidth ? '화면 폭이나 글자 크기가 필기할 때와 달라 일부 필기가 글자와 어긋날 수 있습니다.' : '';
+  return <>
+    {notice && <p className="qb-reading-notice" role="status">{notice}</p>}
+    <div ref={content} className={'qb-ink-surface' + (className ? ' ' + className : '')} data-drawing={tool !== 'select' || undefined}>
+      {children}
+      <PassageInkLayer strokes={sheet.strokes} size={size} tool={tool}
+        onChange={strokes => commit({ ...sheetRef.current, strokes })} onFull={() => setInkFull(true)} />
+    </div>
+  </>;
+}
+
+// `instruction` is the line over a shared passage ("[1~3] 다음 글을 읽고 물음에 답하시오.");
+// `showTitle` prints the title centred over the text, as a titled passage on a paper.
+// With `storageKey` (the attempt screen) the text takes notes; the tools sit in the NoteToolbar
+// at the top of the question. Elsewhere (results, editor preview) only a text-size control shows,
+// unless `toolbar` is off.
+export default function ReadingPassage({ title, showTitle = false, instruction, className, storageKey, toolbar = true, children }) {
+  const { tools, shared } = useTools();
+  const size = useSyncExternalStore(tools.subscribe, tools.size, tools.size);
+  useSavedReadingSize(tools, !shared);
   // The reading size is set on the whole passage so its title scales with the text.
   return (
     <aside className={'qb-exam-passage qb-reading-passage' + (className ? ' ' + className : '')} aria-label={title} style={{ '--qb-reading-size': size + 'px' }}>
       {instruction && <p className="qb-reading-instruction">{instruction}</p>}
       {!showTitle && <h4 className="qb-visually-hidden">{title}</h4>}
-      <div className="qb-reading-toolbar">
-        {!!storage && <div className="qb-reading-marks">
-          <div className="qb-exam-inline-actions" role="group" aria-label="필기 도구">
-            {passageToolOptions.map(([value, label, Icon, keys, hint]) => <button
-              key={value} type="button" className="qb-exam-button qb-exam-note-tool qb-reading-tool" aria-pressed={tool === value}
-              aria-keyshortcuts={keys} title={hint} onClick={() => tools.setTool(value)}
-            ><Icon size={15} aria-hidden="true" /><span>{label}</span></button>)}
-          </div>
-          <div className="qb-exam-inline-actions">
-            {supportsHighlight && <button type="button" className="qb-exam-button qb-reading-mark" disabled={!hasSelection || sheet.marks.length >= markLimit}
-              aria-keyshortcuts="H" title="선택한 글 표시 (H)" onPointerDown={event => event.preventDefault()} onClick={() => markSelection(true)}><TextSelect size={15} aria-hidden="true" /><span>선택한 글 표시</span></button>}
-            <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="되돌리기" title="되돌리기 (Ctrl/⌘+Z)"
-              aria-keyshortcuts="Control+Z Meta+Z" disabled={!canUndo} onClick={() => tools.undo(storage)}><Undo2 size={15} /></button>
-            <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="다시 실행" title="다시 실행 (Ctrl/⌘+Shift+Z, Ctrl+Y)"
-              aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" disabled={!canRedo} onClick={() => tools.redo(storage)}><Redo2 size={15} /></button>
-          </div>
-        </div>}
-        <div className="qb-exam-inline-actions qb-reading-view" aria-label="지문 읽기 도구">
-          <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="지문 글자 작게" disabled={sizeIndex === 0} onClick={() => updateSize(sizeIndex - 1)}><Minus size={15} /></button>
-          <span className="qb-reading-fontsize" aria-label={`지문 글자 크기 ${size}`}>{size}</span>
-          <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="지문 글자 크게" disabled={sizeIndex === textSizes.length - 1} onClick={() => updateSize(sizeIndex + 1)}><Plus size={15} /></button>
-          {!!storage && <button type="button" className="qb-exam-button" aria-expanded={showNote} onClick={() => setShowNote(value => !value)}><NotebookPen size={15} /> 메모</button>}
+      {toolbar && !storageKey && <div className="qb-reading-toolbar">
+        <div className="qb-exam-inline-actions qb-reading-view" role="group" aria-label="지문 읽기 도구">
+          <ReadingSizeControl tools={tools} size={size} noun="지문 글자" />
         </div>
-      </div>
-      {notice && <p className="qb-reading-notice" role="status">{notice}</p>}
+      </div>}
       {showTitle && <h4 className="qb-reading-title">{title}</h4>}
-      <div ref={content} className="qb-reading-content" data-drawing={drawing || undefined}>
-        {children}
-        {!!storage && <PassageInkLayer strokes={sheet.strokes} size={size} tool={tool}
-          onChange={strokes => commit({ ...sheetRef.current, strokes })} onFull={() => setInkFull(true)} />}
-      </div>
-      {showNote && <label className="qb-exam-field qb-reading-note">내 메모
-        <textarea rows={4} maxLength={6000} value={note} onChange={event => updateNote(event.target.value)} placeholder="이 지문에 대한 생각을 적어 두세요." />
-        <small>이 브라우저에만 저장됩니다.</small>
-      </label>}
+      {storageKey
+        ? <InkSurface storageKey={storageKey} className="qb-reading-content">{children}</InkSurface>
+        : <div className="qb-reading-content">{children}</div>}
     </aside>
   );
 }

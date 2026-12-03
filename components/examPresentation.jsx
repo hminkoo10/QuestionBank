@@ -5,7 +5,7 @@ import katex from "katex";
 // The 명조 face exam papers are set in. Split by unicode range, so a page loads only the
 // letters it shows; imported here so it comes with the exam screens, not the whole app.
 import "@fontsource-variable/noto-serif-kr";
-import ReadingPassage from "./ReadingPassage.jsx";
+import ReadingPassage, {InkSurface} from "./ReadingPassage.jsx";
 import {reducedMotion} from "./motion.js";
 import {CHOICE_MARKS, choiceColumns, parseExamMarkup, plainExamText} from "../lib/exam-markup.js";
 
@@ -218,22 +218,44 @@ export function passageInstruction(questions, passageId) {
 }
 
 // A question as printed: shared passage, then the numbered question sentence with its score,
-// then the question's own passage, figure and table. `number` is given on the exam screens;
-// without it (editor preview, grading) the sentence stands alone.
-export function QuestionBody({question, passage, annotationKey, number, instruction}) {
+// then the question's own passage, figure and table, then `children` (the answer field on the
+// exam screens). `number` is given on the exam screens; without it (editor preview, grading) the
+// sentence stands alone. With `annotationKey` (the attempt screen) everything takes notes: the
+// shared passage keeps its own ink, shown with each of its questions, and the rest of the question,
+// choices included, is one more surface. The tools sit in the NoteToolbar above.
+export function QuestionBody({question, passage, annotationKey, number, instruction, children}) {
   const points = number != null && <>{" "}<span className="qb-exam-points">[{question.points}점]</span></>;
+  const shared = passage && <ReadingPassage key={passage.id} title={passage.title || "공통 지문"} showTitle={Boolean(passage.title)} instruction={instruction}
+    storageKey={annotationKey && `${annotationKey}:${passage.id}`}>
+    <ExamText passage>{passage.content}</ExamText>
+  </ReadingPassage>;
+  const own = question.passage && <ReadingPassage key={question.id} title="지문" className="qb-reading-own" toolbar={!annotationKey}>
+    <ExamText passage>{question.passage}</ExamText>
+  </ReadingPassage>;
+  if (annotationKey) {
+    return <>
+      {shared}
+      <InkSurface key={question.id} storageKey={`${annotationKey}:sheet:${question.id}`} className="qb-exam-question-ink" label="문항">
+        <QuestionContent question={question} number={number} points={points}>{own}</QuestionContent>
+        {children}
+      </InkSurface>
+    </>;
+  }
   return <>
-    {passage && <ReadingPassage key={passage.id} title={passage.title || "공통 지문"} showTitle={Boolean(passage.title)} instruction={instruction}
-      storageKey={annotationKey && `${annotationKey}:${passage.id}`}>
-      <ExamText passage>{passage.content}</ExamText>
-    </ReadingPassage>}
+    {shared}
+    <QuestionContent question={question} number={number} points={points}>{own}</QuestionContent>
+    {children}
+  </>;
+}
+
+// The question sentence, then `children` (its own passage), then its figure and table.
+function QuestionContent({question, number, points, children}) {
+  return <>
     {question.prompt?.trim() && <div className="qb-exam-stem">
       {number != null && <span className="qb-exam-stem-number">{number}.</span>}
       <ExamText trailing={points}>{question.prompt}</ExamText>
     </div>}
-    {question.passage && <ReadingPassage key={question.id} title="지문" className="qb-reading-own" storageKey={annotationKey && `${annotationKey}:question:${question.id}`}>
-      <ExamText passage>{question.passage}</ExamText>
-    </ReadingPassage>}
+    {children}
     {question.imageUrl && <div className="qb-exam-figure"><img src={question.imageUrl} alt="문항 참고 자료" /></div>}
     {question.table?.length > 0 && <div className="qb-exam-table-wrap">
       <table aria-label="문항 참고 표"><tbody>{question.table.map((row, index) =>
