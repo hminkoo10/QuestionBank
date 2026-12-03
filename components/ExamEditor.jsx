@@ -11,7 +11,7 @@ import {newPdfQuestion} from "./pdfAnswerKey";
 import DecimalInput from "./DecimalInput.jsx";
 import {PRACTICE_ATTEMPT_LIMIT, isPractice} from "../lib/exam-modes.js";
 
-const emptySettings = {mode: "exam", durationMinutes: 50, opensAt: null, closesAt: null, maxAttempts: 1, shuffleQuestions: false, shuffleChoices: false, release: "manual", aiGrading: false};
+const emptySettings = {mode: "exam", durationMinutes: 50, opensAt: null, closesAt: null, maxAttempts: 1, shuffleQuestions: false, shuffleChoices: false, release: "manual", aiGrading: false, oneByOne: true};
 const MODES = [
   ["exam", "시험", "정해진 횟수와 기간 안에 응시하고, 정답은 설정한 시점에 공개합니다."],
   ["practice", "모의시험", "학생이 횟수 제한 없이 언제든 풀고, 제출하면 바로 점수·정답·해설을 봅니다."],
@@ -155,6 +155,10 @@ function Settings({settings, change, pdf}) {
       <label className="qb-exam-check"><input type="checkbox" checked={settings.shuffleQuestions} onChange={e => change("shuffleQuestions", e.target.checked)} /> 문항 순서 섞기</label>
       <label className="qb-exam-check"><input type="checkbox" checked={settings.shuffleChoices} onChange={e => change("shuffleChoices", e.target.checked)} /> 선택지 순서 섞기</label>
     </>}
+    {practice && <label className="qb-exam-check qb-exam-ai-grading qb-exam-wide">
+      <input type="checkbox" checked={settings.oneByOne !== false} onChange={e => change("oneByOne", e.target.checked)} />
+      <span><strong>한 문제씩 풀기 허용</strong><small>학생이 한 문제를 풀 때마다 바로 채점하고 정답·해설을 보며 풀 수 있어요. 풀던 중에도 한 번에 풀기와 서로 바꿀 수 있어요(바꾸면 풀던 내용은 지워져요). 끄면 시험지 전체를 풀고 제출하는 방식만 써요.</small></span>
+    </label>}
     <label className="qb-exam-check qb-exam-ai-grading qb-exam-wide">
       <input type="checkbox" checked={settings.aiGrading === true} onChange={e => change("aiGrading", e.target.checked)} />
       <span><strong>서술형 AI 채점</strong><small>제출하면 AI가 문항별 채점 기준에 맞춰 점수와 피드백을 매겨요. 선생님은 언제든 고칠 수 있어요. 관리자가 AI 도우미를 켜 두어야 해요.</small></span>

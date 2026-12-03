@@ -1007,3 +1007,5 @@ html[data-motion=reduce] .qb-exam-choice-mark { transition: none; }
   .qb-exam-attempt-side, .qb-exam-attempt-side[data-open] { transition: none; }
   .qb-exam-omr-backdrop { animation: none; }
 }
+.qb-exam-attempt-side .qb-exam-mode-button { display: flex; margin: 6px 0 0; font-size: 12.5px; }
+.qb-exam-attempt-side .qb-exam-mode-button:hover:not(:disabled) { color: var(--exam-accent); }

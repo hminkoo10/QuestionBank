@@ -616,6 +616,50 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       const plain = await call(student, practicePath + "/attempts", "POST");
       assert.equal(plain.attempt.oneByOne, undefined);
       await fails(() => call(student, practicePath + "/attempts/" + plain.attempt.id + "/check", "POST", {questionId:"choice", answers:{}}), 409);
+
+      // Mid-attempt, the student switches to 한 문제씩 풀기 and back: each time what was done so far
+      // (answers, checked questions, notes) is discarded and a new attempt starts.
+      const plainPath = practicePath + "/attempts/" + plain.attempt.id;
+      await call(student, plainPath, "PUT", {answers:{word:"bar baz"}});
+      await call(student, plainPath + "/notes", "PUT", {notes:{[`qb:exam-memo:${plain.attempt.id}:word`]: "메모"}, flags:["word"], position:2});
+      await fails(() => call(classmate, plainPath + "/mode", "POST", {oneByOne:true}), 404);
+      await fails(() => call(student, plainPath + "/mode", "POST", {}), 400);
+      const switched = await call(student, plainPath + "/mode", "POST", {oneByOne:true});
+      assert.equal(switched.attempt.oneByOne, true);
+      assert.notEqual(switched.attempt.id, plain.attempt.id);
+      assert.deepEqual(switched.attempt.answers, {});
+      assert.equal(switched.attempt.status, "active");
+      await fails(() => call(student, plainPath), 404, "the attempt switched from is gone");
+      const { rows: leftNotes } = await getPool().query("SELECT count(*)::integer AS count FROM exam_attempt_notes WHERE attempt_id = $1", [plain.attempt.id]);
+      assert.equal(leftNotes[0].count, 0, "its notes go with it");
+      const switchedPath = practicePath + "/attempts/" + switched.attempt.id;
+      assert.equal((await call(student, switchedPath + "/mode", "POST", {oneByOne:true})).attempt.id, switched.attempt.id, "already in that mode: nothing changes");
+      await call(student, switchedPath + "/check", "POST", {questionId:"word", answers:{word:"bar baz"}});
+      const back = await call(student, switchedPath + "/mode", "POST", {oneByOne:false});
+      assert.equal(back.attempt.oneByOne, undefined);
+      assert.deepEqual(back.attempt.answers, {});
+      assert.equal(back.attempt.checked, undefined, "the checked questions are discarded too");
+
+      // A submitted attempt cannot be switched; nor can a regular exam's.
+      await call(student, practicePath + "/attempts/" + back.attempt.id + "/submit", "POST", {answers:{}});
+      await fails(() => call(student, practicePath + "/attempts/" + back.attempt.id + "/mode", "POST", {oneByOne:true}), 409);
+      const exam = await call(student, "/" + regular.id + "/attempts", "POST");
+      await fails(() => call(student, "/" + regular.id + "/attempts/" + exam.attempt.id + "/mode", "POST", {oneByOne:true}), 400);
+      assert.equal((await call(student, "/" + regular.id + "/attempts/" + exam.attempt.id)).attempt.status, "active", "a refused switch keeps the attempt");
+
+      // Teachers may turn 한 문제씩 풀기 off for a practice exam: it can neither start nor be switched to.
+      const whole = (await call(teacher, "", "POST", {...examInput, title:"한 번에만", settings:{mode:"practice", oneByOne:false}})).exam;
+      assert.equal(whole.settings.oneByOne, false);
+      assert.equal(practice.settings.oneByOne, true, "on unless turned off");
+      await call(teacher, "/" + whole.id + "/publish", "POST");
+      await fails(() => call(student, "/" + whole.id + "/attempts", "POST", {oneByOne:true}), 400);
+      // A browser's POST with nothing to send arrives with an empty body.
+      const emptyPost = async (route) => (await routes({request:new Request("https://test.example/api/" + base + route, {method:"POST", body:"", headers:{cookie:student.cookie}})}, (base + route).split("/"))).json();
+      const wholeAttempt = await emptyPost("/" + whole.id + "/attempts");
+      assert.equal(wholeAttempt.attempt.status, "active", "an attempt starts from an empty body");
+      await fails(() => call(student, "/" + whole.id + "/attempts/" + wholeAttempt.attempt.id + "/mode", "POST", {oneByOne:true}), 400);
+      assert.equal((await call(student, "/" + whole.id + "/attempts/" + wholeAttempt.attempt.id)).attempt.status, "active");
+      assert.equal((await emptyPost("/" + whole.id + "/attempts/" + wholeAttempt.attempt.id + "/submit")).attempt.status, "graded", "and is submitted from one");
     });
 
     await t.test("임시저장 keeps the notes on the account and 초기화 starts over on the same clock", async () => {
