@@ -1,10 +1,13 @@
 "use client";
 
-import {Fragment, useEffect, useState} from "react";
+import {Fragment, useEffect, useMemo, useState} from "react";
 import katex from "katex";
 // The 명조 face exam papers are set in. Split by unicode range, so a page loads only the
 // letters it shows; imported here so it comes with the exam screens, not the whole app.
 import "@fontsource-variable/noto-serif-kr";
+// The code face; Korean in strings and comments falls back to the site's Noto Sans KR.
+import "@fontsource-variable/jetbrains-mono";
+import {codeBlockInfo, codeLines} from "../lib/code-highlight.js";
 import ReadingPassage, {InkSurface} from "./ReadingPassage.jsx";
 import {reducedMotion} from "./motion.js";
 import {CHOICE_MARKS, choiceColumns, parseExamMarkup, plainExamText} from "../lib/exam-markup.js";
@@ -48,9 +51,26 @@ function MathText({value, displayMode}) {
   }
 }
 
+// A fence with a language is drawn as a code editor (a tab, line numbers, colours), ```출력 as a
+// terminal. The tab and line numbers are CSS-generated and the line breaks stay in the DOM as
+// hidden text, so the block's text, and with it every saved highlight offset, is the code itself.
+function CodeBlock({info, value}) {
+  const block = codeBlockInfo(info);
+  const lines = useMemo(() => block.kind === "editor" ? codeLines(value, block.language) : [], [block.kind, block.language, value]);
+  if (block.kind === "plain") return <pre><code>{value}</code></pre>;
+  if (block.kind === "terminal") return <pre className="qb-code qb-code-terminal" data-label={block.label}><code>{value}</code></pre>;
+  return <pre className="qb-code qb-code-editor" data-label={block.label} data-language={block.languageName ?? undefined}
+    style={{"--qb-code-digits": String(lines.length).length}}>
+    <code className="hljs">{lines.map((html, index) => <Fragment key={index}>
+      {index > 0 && <span className="qb-code-break">{"\n"}</span>}
+      <span className="qb-code-line" dangerouslySetInnerHTML={{__html: html}} />
+    </Fragment>)}</code>
+  </pre>;
+}
+
 function markupNode(token, key) {
   switch (token.type) {
-    case "pre": return <pre key={key}><code>{token.value}</code></pre>;
+    case "pre": return <CodeBlock key={key} info={token.info} value={token.value} />;
     case "box": return <div className="qb-exam-box" key={key}><span className="qb-exam-box-label">&lt;{token.label}&gt;</span><div>{markupNodes(token.children)}</div></div>;
     case "math": return <MathText key={key} value={token.value} displayMode={token.display} />;
     case "code": return <code key={key}>{token.value}</code>;
