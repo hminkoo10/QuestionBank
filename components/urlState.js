@@ -1,24 +1,35 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { createContext, useContext, useEffect, useRef } from 'react';
+import { homeRoute, parseRoute, routePath } from '../lib/routes.js';
 
-// Views that live in the address bar. Each screen change writes them with writeQuery, and the
-// browser's back and forward buttons replay them through useHistoryNavigation.
+// The screen lives in the address bar as a path (lib/routes.js). Each screen change writes it
+// with writeRoute, and the browser's back and forward buttons replay it through useHistoryNavigation.
 const navigateEvent = 'qb:navigate';
 let committed = null;
 
-export function readQuery(name) {
-  return new URLSearchParams(window.location.search).get(name);
+export function readRoute() {
+  return parseRoute(window.location.pathname) ?? { ...homeRoute };
 }
 
-export function writeQuery(changes, { push = true } = {}) {
+// Merges the changes into the current route. Leaving out a tab, or setting it to null, means the exams.
+export function writeRoute(changes, { push = true } = {}) {
+  const next = { ...readRoute(), ...changes };
+  next.tab ??= 'exams';
   const url = new URL(window.location.href);
-  for (const [key, value] of Object.entries(changes)) {
-    if (value == null || value === '') url.searchParams.delete(key);
-    else url.searchParams.set(key, value);
-  }
+  url.pathname = routePath(next);
   if (url.href !== window.location.href) window.history[push ? 'pushState' : 'replaceState'](null, '', url);
   committed = window.location.href;
+}
+
+// The server draws the first screen from the request's path; the browser reads its own address.
+const ServerRoute = createContext(homeRoute);
+export const RouteProvider = ServerRoute.Provider;
+
+// The route a screen starts on, for its initial state.
+export function useStartingRoute() {
+  const serverRoute = useContext(ServerRoute);
+  return typeof window === 'undefined' ? serverRoute : readRoute();
 }
 
 // Called by the workspace when back/forward was allowed (or refused, with restore: true).

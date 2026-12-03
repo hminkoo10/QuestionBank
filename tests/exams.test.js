@@ -177,7 +177,8 @@ test("single PDF byte ranges accept closed, open and suffix forms without overfl
 
 test("production PDF rendering creates all three downloadable papers", {
   skip: !process.env.QB_CHROMIUM_PATH,
-  timeout: 45000,
+  // The first browser start on a fresh machine may take up to the 30-second launch limit.
+  timeout: 60000,
 }, async () => {
   for (const type of ["question", "answer", "explanation"]) {
     const bytes = await examPdf(exam, type);

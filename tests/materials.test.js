@@ -94,9 +94,11 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
     await fails(() => call(`${deckPath}/publish`, { method: 'POST', cookie: teacher.cookie, input: { published: true } }), 400);
 
     const imported = await call(`${deckPath}/cards/import`, {
-      method: 'POST', cookie: teacher.cookie, input: { text: '앞면,뒷면\nforest,숲\nriver,강' },
+      method: 'POST', cookie: teacher.cookie, input: { text: '앞면,예문,뒷면\nforest,We walked in the forest.,숲\nriver,,강' },
     });
     assert.equal(imported.imported, 2);
+    assert.deepEqual(imported.material.cards.map(({ front, back, example }) => [front, back, example]),
+      [['forest', '숲', 'We walked in the forest.'], ['river', '강', '']]);
     await call(`${deckPath}/publish`, { method: 'POST', cookie: teacher.cookie, input: { published: true } });
     const summary = (await call(path, { cookie: student.cookie })).materials[0];
     assert.equal(summary.cardCount, 2);
@@ -160,7 +162,7 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
     }), 409);
     const reversed = await call(`${deckPath}/sessions`, {
       method: 'POST', cookie: student.cookie, status: 201,
-      input: { ...testSession, id: randomUUID(), answerSide: 'front', answers: [{ cardId, answer: 'Forest' }, { cardId: otherCardId, answer: '강' }] },
+      input: { ...testSession, id: randomUUID(), answerSide: 'front', answers: [{ cardId, answer: ' FOREST. ' }, { cardId: otherCardId, answer: '강' }] },
     });
     assert.equal(reversed.session.correct, 1);
     await fails(() => call(`${deckPath}/sessions`, {

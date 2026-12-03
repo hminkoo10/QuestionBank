@@ -5,9 +5,9 @@ import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, BookOpen, CalendarDays, ClipboardList, Copy, Download, ImagePlus,
   FileText, GripVertical, KeyRound, Layers3, Link2, Megaphone, Pencil, Plus, Radio, Search, Target, Trash2, Undo2, Upload, X,
 } from 'lucide-react'
-import { isCardHeader, parseCardText } from '../lib/card-text.js'
+import { cardRecords, parseCardText } from '../lib/card-text.js'
 import { useUnsavedWarning } from './workspaceNavigation.js'
-import { readQuery, useHistoryNavigation, writeQuery } from './urlState.js'
+import { readRoute, useHistoryNavigation, useStartingRoute, writeRoute } from './urlState.js'
 import FlashcardStudy, { CardImage } from './FlashcardStudy'
 import CardDeckSheet from './CardDeckSheet.jsx'
 import ClassCopyDialog from "./ClassCopyDialog.jsx"
@@ -25,7 +25,7 @@ const types = [
 ]
 
 const typeDetails = Object.fromEntries(types.map((type) => [type.key, type]))
-const blankCard = () => ({ id: globalThis.crypto.randomUUID(), front: '', back: '', frontImage: '', backImage: '', pronunciation: '' })
+const blankCard = () => ({ id: globalThis.crypto.randomUUID(), front: '', back: '', frontImage: '', backImage: '', pronunciation: '', example: '' })
 const formatDate = (value) => value ? new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : '—'
 const formatBytes = (value) => value >= 1024 * 1024 ? (value / (1024 * 1024)).toFixed(1) + ' MB' : Math.max(1, Math.round(value / 1024)) + ' KB'
 const maxCardImageSize = 365_000
@@ -41,18 +41,17 @@ function pastedRows(text) {
   if (!text.trim()) return { rows: [] }
   if (text.length > 1_000_000) return { rows: [], error: '붙여넣을 내용은 100만 자 이하여야 합니다.' }
   try {
-    const parsed = parseCardText(text)
-    const rows = (isCardHeader(parsed[0]) ? parsed.slice(1) : parsed).map((row) => row.map((cell) => cell.trim()))
+    const rows = cardRecords(parseCardText(text))
     if (!rows.length) return { rows, error: '가져올 카드가 없습니다.' }
-    const incomplete = rows.findIndex(([front, back]) => !front || !back)
+    const incomplete = rows.findIndex(({ front, back }) => !front || !back)
     return incomplete < 0 ? { rows } : { rows: [], error: '가져올 ' + (incomplete + 1) + '번째 카드의 앞면과 뒷면을 입력해 주세요.' }
   } catch (error) {
     return { rows: [], error: error.message }
   }
 }
 
-function cardFromRow([front, back, pronunciation = '', frontImage = '', backImage = '']) {
-  return { ...blankCard(), front, back, pronunciation, frontImage, backImage }
+function cardFromRow(record) {
+  return { ...blankCard(), ...record }
 }
 const publishText = (published) => published ? '게시됨' : '초안'
 
@@ -414,7 +413,7 @@ function MaterialEditor({ material, type, route, api, notify, onSave, onClose })
                   <Action disabled={!!filter || index === 0} onClick={() => moveCard(card.id, draft.cards[index - 1].id)} title="위로 이동 (Alt+↑)" aria-label={index + 1 + '번 카드 위로 이동'} aria-keyshortcuts="Alt+ArrowUp"><ArrowUp size={15} /></Action>
                   <Action disabled={!!filter || index === draft.cards.length - 1} onClick={() => moveCard(card.id, draft.cards[index + 1].id)} title="아래로 이동 (Alt+↓)" aria-label={index + 1 + '번 카드 아래로 이동'} aria-keyshortcuts="Alt+ArrowDown"><ArrowDown size={15} /></Action>
                   <Action disabled={draft.cards.length >= cardLimit} onClick={() => appendCard({ ...card, id: blankCard().id }, card.id)} title="카드 복제" aria-label={index + 1 + '번 카드 복제'}><Copy size={15} /></Action>
-                  <Action onClick={() => setExpandedCard(expandedCard === card.id ? null : card.id)} aria-expanded={expandedCard === card.id}>이미지 · 발음</Action>
+                  <Action onClick={() => setExpandedCard(expandedCard === card.id ? null : card.id)} aria-expanded={expandedCard === card.id}>예문 · 이미지 · 발음</Action>
                   <Action onClick={() => removeCard(card, index)} title="카드 삭제" aria-label={index + 1 + '번 카드 삭제'}><Trash2 size={16} /></Action>
                 </div>
               </div>
@@ -429,12 +428,13 @@ function MaterialEditor({ material, type, route, api, notify, onSave, onClose })
                 </div>
                 <label>읽을 텍스트<input className="qb-input" value={card.pronunciation ?? ''} onChange={(event) => cardField(card.id, 'pronunciation', event.target.value)} placeholder="비워두면 앞면을 읽습니다" /></label>
               </>}
+              {(expandedCard === card.id || card.example) && <label className="qb-card-example">예문<textarea className="qb-input" rows={1} maxLength={2000} value={card.example ?? ''} onChange={(event) => cardField(card.id, 'example', event.target.value)} placeholder="앞면 단어가 들어간 문장 · 예문 제시 학습에서 단어를 빈칸으로 보여 줍니다" /></label>}
             </div>)}
             {!visibleCards.length && <p className="qb-hint">{filter ? '검색어와 일치하는 카드가 없습니다.' : '카드를 직접 추가하거나 엑셀에서 가져오세요.'}</p>}
           </div>
           <details className="qb-form-panel qb-import-panel" ref={bulkRef}>
             <summary>엑셀 · CSV에서 카드 가져오기</summary>
-            <p className="qb-hint">첫 열은 앞면, 둘째 열은 뒷면입니다. 셋째 열에는 발음할 문구를 넣을 수 있어요.</p>
+            <p className="qb-hint">첫 열은 앞면, 둘째 열은 뒷면입니다. 첫 행에 <b>앞면 · 뒷면 · 예문 · 발음</b>처럼 열 이름을 적으면 순서와 상관없이 가져옵니다.</p>
             <div className="qb-upload-box">
               <Upload size={20} />
               <div><strong>{importFile?.name ?? '카드 목록 파일'}</strong><span>CSV, TSV, XLSX 형식</span></div>
@@ -444,7 +444,7 @@ function MaterialEditor({ material, type, route, api, notify, onSave, onClose })
             <label>셀 범위 붙여넣기<textarea className="qb-input" ref={pasteRef} rows={4} disabled={!!importFile} value={paste} onChange={(event) => setPaste(event.target.value)} placeholder={'question\t뜻\nanswer\t답'} /></label>
             {pasteError && <p className="qb-error" role="status">{pasteError}</p>}
             {!!parsed.rows.length && !pasteError && <div className="qb-paste-preview">
-              <div><strong>{parsed.rows.length}개 카드</strong> <span>{parsed.rows.slice(0, 3).map(([front]) => front).join(' · ')}</span></div>
+              <div><strong>{parsed.rows.length}개 카드</strong> <span>{parsed.rows.slice(0, 3).map(({ front }) => front).join(' · ')}</span></div>
               <Action onClick={appendPaste}><Plus size={16} /> 편집에 추가</Action>
             </div>}
             {importFile && <p className="qb-hint qb-file-import-hint">자료를 저장할 때 파일의 카드를 가져옵니다.</p>}
@@ -836,6 +836,9 @@ function MaterialsView({ classroom, user, api, notify }) {
   const shown = useRef(null)
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
+  // An address naming a material shows a loading skeleton until it opens, not the list first.
+  const start = useStartingRoute()
+  const [arriving, setArriving] = useState(() => Boolean(start.material))
   const route = '/api/classes/' + encodeURIComponent(classroom.id) + '/materials'
   const manage = !!classroom.canManage || user?.role === 'admin'
 
@@ -885,18 +888,20 @@ function MaterialsView({ classroom, user, api, notify }) {
     try {
       const result = await api(route + '/' + id)
       setSelection(result.material)
-      if (record) writeQuery({ material: id })
+      if (record) writeRoute({ material: id })
     } catch (reason) {
       notify(reason.message, 'error')
+      if (!record) writeRoute({ material: null }, { push: false })
     } finally {
       opening.current = null
       setLoading(null)
+      setArriving(false)
     }
   }, [api, route, notify])
 
   // Opens the material named in the address bar (a shared link, or the browser's back/forward).
   const showAddress = useCallback(() => {
-    const id = readQuery('material')
+    const id = readRoute().material
     setEditor(null)
     if (!id) {
       if (shown.current) setReload((value) => value + 1)
@@ -907,13 +912,13 @@ function MaterialsView({ classroom, user, api, notify }) {
     shown.current = selection?.id ?? null
   }, [selection])
   useEffect(() => {
-    if (readQuery('material')) showAddress()
+    if (readRoute().material) showAddress()
   }, [showAddress])
   useHistoryNavigation(showAddress)
 
   function close() {
     setSelection(null)
-    writeQuery({ material: null })
+    writeRoute({ material: null })
     setReload((value) => value + 1)
   }
 
@@ -925,7 +930,7 @@ function MaterialsView({ classroom, user, api, notify }) {
         : [material, ...previous]
     })
     setSelection(material)
-    writeQuery({ material: material.id })
+    writeRoute({ material: material.id })
   }
 
   function store(material, message) {
@@ -942,11 +947,12 @@ function MaterialsView({ classroom, user, api, notify }) {
   if (editor) {
     return <div className="qb-materials"><MaterialEditor key={editor.material?.id ?? editor.type} material={editor.material} type={editor.type} route={route} api={api} notify={notify} onClose={closeEditor} onSave={store} /></div>
   }
+  if (arriving && !selection) return <div className="qb-materials"><MotionSkeleton label="자료를 여는 중입니다." /></div>
   if (selection) return <div className="qb-materials"><MaterialDetails
     key={selection.id} material={selection} route={route + '/' + selection.id} api={api} notify={notify} manage={manage} user={user}
     onEdit={() => setEditor({ type: selection.type, material: selection })} onClose={close} onSave={store}
     onDuplicate={(material) => { cache(material); setEditor({ type: material.type, material }); notify('복제본을 초안으로 만들었습니다.') }}
-    onDelete={() => { setMaterials((list) => list.filter((item) => item.id !== selection.id)); setSelection(null); writeQuery({ material: null }, { push: false }); notify('자료를 삭제했습니다.') }}
+    onDelete={() => { setMaterials((list) => list.filter((item) => item.id !== selection.id)); setSelection(null); writeRoute({ material: null }, { push: false }); notify('자료를 삭제했습니다.') }}
   /></div>
 
   const visible = (materials ?? []).filter((material) => {

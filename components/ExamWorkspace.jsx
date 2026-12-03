@@ -7,7 +7,7 @@ import ExamEditor from "./ExamEditor";
 import ExamPdfViewer from "./ExamPdfViewer.jsx";
 import MotionSkeleton from "./MotionSkeleton.jsx";
 import {ExamText, PdfLinks, QuestionBody, RELEASES, SUBJECTS, TYPES, answerText, dateText, examPdfUrl, plainPreview, shortDateText, method, questionNumber} from "./examPresentation";
-import {readQuery, useHistoryNavigation, writeQuery} from "./urlState.js";
+import {readRoute, useHistoryNavigation, useStartingRoute, writeRoute} from "./urlState.js";
 import {attemptLimit, isPractice} from "../lib/exam-modes.js";
 import "./exams.css";
 
@@ -393,8 +393,11 @@ function ClassExams({classroom, api, notify}) {
   const [studentCount, setStudentCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [view, setView] = useState({name: "index"});
-  const [detailsLoading, setDetailsLoading] = useState(false);
+  // An address naming an exam opens on its loading notice, never on the list first.
+  const start = useStartingRoute();
+  const [view, setView] = useState(() => start.exam ? {name: "opening"} : {name: "index"});
+  const [detailsLoading, setDetailsLoading] = useState(() => Boolean(start.exam));
+  const fallBackToIndex = useCallback(() => setView(current => current.name === "opening" ? {name: "index"} : current), []);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -416,25 +419,25 @@ function ClassExams({classroom, api, notify}) {
     try {
       const detail = await api(`${base}/${id}`);
       setView({name: "detail", detail});
-      if (record) writeQuery({exam: id, attempt: null});
+      if (record) writeRoute({exam: id, attempt: null});
     } catch (failure) {
       setError(failure.message || "시험을 불러오지 못했습니다.");
+      fallBackToIndex();
     } finally {
       setDetailsLoading(false);
     }
-  }, [api, base]);
+  }, [api, base, fallBackToIndex]);
 
   const loadAttempt = useCallback(async (examId, attemptId, {record = true} = {}) => {
     const endpoint = `${base}/${examId}/attempts`;
     const result = attemptId ? await api(`${endpoint}/${attemptId}`) : await api(endpoint, method("POST"));
     setView({name: "attempt", ...result});
-    if (record) writeQuery({exam: examId, attempt: result.attempt.id});
+    if (record) writeRoute({exam: examId, attempt: result.attempt.id});
   }, [api, base]);
 
   // Opens the exam or attempt named in the address bar (a shared link, or the browser's back/forward).
   const showAddress = useCallback(() => {
-    const examId = readQuery("exam");
-    const attemptId = readQuery("attempt");
+    const {exam: examId, attempt: attemptId} = readRoute();
     if (!examId) {
       setView({name: "index"});
       refresh();
@@ -442,22 +445,25 @@ function ClassExams({classroom, api, notify}) {
       setError("");
       setDetailsLoading(true);
       loadAttempt(examId, attemptId, {record: false})
-        .catch(failure => setError(failure.message || "답안을 불러오지 못했습니다."))
+        .catch(failure => {
+          setError(failure.message || "답안을 불러오지 못했습니다.");
+          fallBackToIndex();
+        })
         .finally(() => setDetailsLoading(false));
     } else {
       open(examId, {record: false});
     }
-  }, [loadAttempt, open, refresh]);
+  }, [loadAttempt, open, refresh, fallBackToIndex]);
 
   useEffect(() => {
-    if (readQuery("exam")) refresh();
+    if (readRoute().exam) refresh();
     showAddress();
   }, [showAddress, refresh]);
   useHistoryNavigation(showAddress);
 
   function back() {
     setView({name: "index"});
-    writeQuery({exam: null, attempt: null});
+    writeRoute({exam: null, attempt: null});
     refresh();
   }
 
@@ -484,7 +490,7 @@ function ClassExams({classroom, api, notify}) {
 
   return <section className="qb-exam" aria-label="클래스 시험">
     {error && <p className="qb-exam-error" role="alert">{error}</p>}
-    {detailsLoading && view.name !== "index" ? <div className="qb-exam-panel qb-exam-empty" role="status"><p>시험 정보를 불러오는 중입니다.</p></div> :
+    {(detailsLoading && view.name !== "index") || view.name === "opening" ? <div className="qb-exam-panel qb-exam-empty" role="status"><p>시험 정보를 불러오는 중입니다.</p></div> :
       view.name === "index" ? <ExamIndex teacher={classroom.canManage} exams={exams} studentCount={studentCount} loading={loading} opening={detailsLoading} refresh={refresh} onOpen={open} onCreate={() => setView({name: "edit"})} /> :
         view.name === "edit" ? <ExamEditor key={view.exam?.id ?? "new"} base={base} exam={view.exam} api={api} onBack={view.exam?.id ? () => open(view.exam.id) : back} onSaved={saved} /> :
           view.name === "detail" ? <Details key={view.detail.exam.id} detail={view.detail} classroom={classroom} api={api} endpoint={`${base}/${view.detail.exam.id}`} notify={notify} onBack={back} onEdit={() => setView({name: "edit", exam: view.detail.exam})} onOpen={open} onRemoved={back} onBegin={() => loadAttempt(view.detail.exam.id)} onView={id => loadAttempt(view.detail.exam.id, id)} /> :
