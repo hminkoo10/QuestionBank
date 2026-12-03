@@ -1,7 +1,7 @@
 "use client";
 
 import {useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore} from "react";
-import {ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, CircleCheck, CircleX, Clock3, Eye, Flag, ListRestart, RotateCcw, Save, X} from "lucide-react";
+import {ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, CircleCheck, CircleX, Clock3, Eye, Flag, ListRestart, RotateCcw, Save, Sparkles, X} from "lucide-react";
 import {useUnsavedWarning} from "./workspaceNavigation.js";
 import ExamPdfViewer from "./ExamPdfViewer.jsx";
 import {NoteToolbar, PassageToolsContext} from "./ReadingPassage.jsx";
@@ -53,7 +53,7 @@ function AnswerInput({question, answer, setAnswer, pdf, checked, grade}) {
 }
 
 // 한 문제씩 풀기: what a checked question shows under its answer.
-function CheckFeedback({question, answer, grade, headingRef}) {
+function CheckFeedback({question, answer, grade, headingRef, aiGrading}) {
   const verdict = !Number.isFinite(grade?.score) ? "reveal" : grade.score >= question.points ? "correct" : "wrong";
   const title = verdict === "correct" ? "정답입니다"
     : verdict === "reveal" ? "모범 답안과 비교해 보세요"
@@ -62,7 +62,7 @@ function CheckFeedback({question, answer, grade, headingRef}) {
   const Icon = verdict === "correct" ? CircleCheck : verdict === "wrong" ? CircleX : Eye;
   return <section className={`qb-exam-retry-feedback qb-exam-retry-${verdict} qb-exam-check-feedback qb-reveal`} aria-labelledby={`check-${question.id}`}>
     <h4 id={`check-${question.id}`} tabIndex={-1} ref={headingRef}><Icon size={19} aria-hidden="true" /> {title}</h4>
-    {verdict === "reveal" && <p>{question.type === "essay" ? "서술형은 제출한 뒤 선생님이 채점해요." : "이 문항은 제출한 뒤 선생님이 채점해요."}</p>}
+    {verdict === "reveal" && <p>{question.type === "essay" ? aiGrading ? "서술형은 제출하면 AI가 채점 기준에 맞춰 채점해요." : "서술형은 제출한 뒤 선생님이 채점해요." : "이 문항은 제출한 뒤 선생님이 채점해요."}</p>}
     <dl>
       {verdict !== "correct" && <div><dt>내 답</dt><dd><AnswerText question={question} answer={answer} /></dd></div>}
       {question.correct?.length > 0 && <div><dt>정답</dt><dd>{question.type === "short" ? <ExamText>{question.correct.join(" 또는 ")}</ExamText> : <AnswerText question={question} answer={question.correct} />}</dd></div>}
@@ -145,7 +145,41 @@ function ExplanationRow({question, label = "해설"}) {
 
 // onBack("restart") asks the exam workspace to start a fresh attempt of a practice exam.
 export function AttemptReview(props) {
-  return <AiAssistantProvider exam={props.exam} attempt={props.attempt} endpoint={props.endpoint}><ReviewScreen {...props} /></AiAssistantProvider>;
+  const attempt = useAiGradedAttempt(props.attempt, props.endpoint);
+  return <AiAssistantProvider exam={props.exam} attempt={attempt} endpoint={props.endpoint}><ReviewScreen {...props} attempt={attempt} /></AiAssistantProvider>;
+}
+
+// While the AI grades the essays of a submitted attempt, the results check back every few
+// seconds and show the AI's grades as they come.
+function useAiGradedAttempt(initial, endpoint) {
+  const [attempt, setAttempt] = useState(initial);
+  const grading = Boolean(attempt.aiGrading) && Boolean(endpoint);
+  useEffect(() => {
+    if (!grading) return;
+    let stopped = false;
+    let timer = null;
+    let tries = 0;
+    const check = async () => {
+      tries += 1;
+      try {
+        const response = await fetch(`${endpoint}/attempts/${attempt.id}`, {credentials: "same-origin", cache: "no-store"});
+        const result = response.ok ? await response.json() : null;
+        if (stopped) return;
+        if (result?.attempt) {
+          setAttempt(result.attempt);
+          if (!result.attempt.aiGrading) return;
+        }
+      } catch {}
+      // Gives up after about five minutes; the grades show the next time the results open.
+      if (!stopped && tries < 100) timer = setTimeout(check, 3000);
+    };
+    timer = setTimeout(check, 2000);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [grading, endpoint, attempt.id]);
+  return attempt;
 }
 
 function ReviewScreen({exam, attempt, endpoint, onBack}) {
@@ -184,6 +218,7 @@ function ReviewScreen({exam, attempt, endpoint, onBack}) {
       </button>
       {showOriginal && <ExamPdfViewer url={examPdfUrl(endpoint, "question", attempt.id)} annotationKey={attempt.id} />}
     </>}
+    {visible && attempt.aiGrading && <p className="qb-exam-panel qb-exam-ai-grading-note" role="status"><Sparkles size={17} aria-hidden="true" /> AI가 서술형 답안을 채점 기준에 맞춰 채점하고 있어요. 잠시 뒤 점수와 피드백이 나와요.</p>}
     {!visible ? <section className="qb-exam-panel qb-exam-empty"><h3>결과 공개 대기 중</h3><p>선생님이 설정한 공개 시점에 정답과 해설을 볼 수 있습니다.</p></section> : <>
       <div className="qb-exam-tabs" aria-label="결과 보기">
         <button type="button" aria-pressed={!mistakes} onClick={() => setMistakes(false)}>전체 문항</button>
@@ -201,7 +236,10 @@ function ReviewScreen({exam, attempt, endpoint, onBack}) {
           // As on the paper, a shared passage is printed once, over the first of its questions in a row.
           const passage = shown[position - 1]?.question.passageId === question.passageId ? null : exam.passages.find(item => item.id === question.passageId);
           return <article className="qb-exam-panel qb-exam-review qb-exam-sheet" key={question.id}>
-            <div className="qb-exam-subhead"><h3>문항 {questionNumber(question, index)}</h3><span className={isMissed(question) ? "qb-exam-tag qb-exam-tag-danger" : "qb-exam-tag"}>{completed ? `${grade.score} / ${question.points}점` : "채점 대기"}</span></div>
+            <div className="qb-exam-subhead"><h3>문항 {questionNumber(question, index)}</h3><span className="qb-exam-review-tags">
+              {grade?.ai && <span className="qb-exam-tag qb-exam-ai-tag" title="AI가 채점 기준에 맞춰 매긴 점수예요. 선생님이 바꿀 수 있어요.">AI 채점</span>}
+              <span className={isMissed(question) ? "qb-exam-tag qb-exam-tag-danger" : "qb-exam-tag"}>{completed ? `${grade.score} / ${question.points}점` : attempt.aiGrading && question.type === "essay" ? "AI 채점 중" : "채점 대기"}</span>
+            </span></div>
             <div className="qb-exam-sheet-body">
               <QuestionBody question={question} passage={passage} number={questionNumber(question, index)} instruction={passage && passageInstruction(exam.questions, question.passageId)}>
                 {/* The choices as on the paper, with the key and a wrong pick marked. */}
@@ -211,8 +249,8 @@ function ReviewScreen({exam, attempt, endpoint, onBack}) {
               <dl>
                 <div><dt>내 답안</dt><dd><AnswerText question={question} answer={attempt.answers?.[question.id]} /></dd></div>
                 {question.correct?.length > 0 && <div><dt>정답</dt><dd>{question.type === "short" ? <ExamText>{question.correct.join(" 또는 ")}</ExamText> : <AnswerText question={question} answer={question.correct} />}</dd></div>}
-                <ExplanationRow question={question} />
-                {grade?.feedback && <div><dt>피드백</dt><dd><ExamText>{grade.feedback}</ExamText></dd></div>}
+                {grade?.feedback && <div><dt>{grade.ai ? "AI 피드백" : "피드백"}</dt><dd><ExamText>{grade.feedback}</ExamText></dd></div>}
+                <ExplanationRow question={question} label={question.type === "essay" ? "모범 답안" : "해설"} />
               </dl>
             </div>
           </article>;
@@ -657,7 +695,7 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
               <AnswerInput question={question} answer={answers[question.id]} setAnswer={setAnswer} pdf={pdf} checked={isChecked} grade={checked[question.id]} />
               {!isChecked && hasAnswer(answers[question.id]) && <button type="button" className="qb-exam-back" onClick={() => setAnswer(["single", "multiple"].includes(question.type) ? [] : "")}><RotateCcw size={14} /> 답안 지우기</button>}
             </fieldset>
-            {isChecked && <CheckFeedback question={question} answer={answers[question.id]} grade={checked[question.id]} headingRef={feedbackHeading} />}
+            {isChecked && <CheckFeedback question={question} answer={answers[question.id]} grade={checked[question.id]} headingRef={feedbackHeading} aiGrading={exam.settings?.aiGrading === true} />}
           </QuestionBody>
         </div>
         <div className="qb-exam-attempt-nav">

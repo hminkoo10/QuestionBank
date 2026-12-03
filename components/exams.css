@@ -793,3 +793,21 @@ html[data-motion=reduce] .qb-exam-choice-mark { transition: none; }
   html[data-qb-focus] .qb-exam-save-button { width: 38px; padding-inline: 0; justify-content: center; }
   html[data-qb-focus] .qb-exam-save-button .qb-exam-save-label { display: none; }
 }
+
+/* AI grading of essays */
+.qb-exam-ai-grading { align-items: flex-start; gap: 9px; padding: 10px 12px; border: 1px solid var(--exam-border); border-radius: 8px; background: var(--exam-canvas); }
+.qb-exam-ai-grading input { margin-top: 3px; }
+.qb-exam-ai-grading span { display: grid; gap: 3px; }
+.qb-exam-ai-grading small { color: var(--exam-muted, #5f6b7a); font-size: 12.5px; line-height: 1.5; }
+.qb-exam-ai-tag { color: var(--exam-practice); background: var(--exam-practice-soft); border-color: var(--exam-practice-border); }
+.qb-exam-review-tags { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.qb-exam-ai-grading-note { display: flex; align-items: center; gap: 8px; margin: 0; padding: 12px 14px; color: var(--exam-practice); background: var(--exam-practice-soft); border-color: var(--exam-practice-border); font-size: 14px; }
+.qb-exam-ai-grading-note svg { flex: none; animation: qb-exam-ai-pulse 1.6s ease-in-out infinite; }
+@keyframes qb-exam-ai-pulse { 50% { opacity: .35; } }
+.qb-exam-ai-grade-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.qb-exam-ai-grade-row .qb-exam-error { margin: 0; font-size: 13px; }
+.qb-exam-ai-grade-all { color: var(--exam-practice); border-color: var(--exam-practice-border); background: var(--exam-practice-soft); }
+.qb-exam-ai-grade-hint { margin: 0; font-size: 13px; }
+.qb-exam-rubric { display: grid; gap: 4px; padding: 10px 12px; border-left: 3px solid var(--exam-practice-border); background: var(--exam-canvas); border-radius: 0 8px 8px 0; font-size: 14px; white-space: pre-wrap; }
+.qb-exam-rubric strong { font-size: 12.5px; color: var(--exam-practice); }
+@media (prefers-reduced-motion: reduce) { .qb-exam-ai-grading-note svg { animation: none; } }

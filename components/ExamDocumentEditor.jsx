@@ -94,10 +94,13 @@ function MarkingKey({question, update, label, CodeCases}) {
     {question.type === "essay" && <span className="qb-exam-muted">수동 채점</span>}
     {question.type === "code" && <span className="qb-exam-muted">{question.testCases?.length ? "테스트 " + question.testCases.length + "개" : "수동 채점"}</span>}
     <details className="qb-exam-editor-details" onToggle={event => setExpanded(event.currentTarget.open)}>
-      <summary>{question.type === "code" ? "코드 테스트와 해설" : "해설 또는 채점 기준"}</summary>
+      <summary>{question.type === "code" ? "코드 테스트와 해설" : question.type === "essay" ? "모범 답안과 채점 기준" : "해설 또는 채점 기준"}</summary>
       {expanded && <div className="qb-exam-stack">
         {question.type === "code" && <CodeCases cases={question.testCases ?? []} update={testCases => update({testCases, language: "javascript"})} />}
-        <textarea rows="3" aria-label={label + " 해설 또는 채점 기준"} placeholder="해설 또는 채점 기준" value={question.explanation} onChange={event => update({explanation: event.target.value})} />
+        {question.type === "essay" ? <>
+          <textarea rows="3" aria-label={label + " 모범 답안"} placeholder="모범 답안 (정답 공개 때 학생도 봅니다)" value={question.explanation} onChange={event => update({explanation: event.target.value})} />
+          <textarea rows="3" aria-label={label + " 채점 기준"} placeholder="채점 기준 (AI 채점용 · 학생에게 보이지 않음) 예) 핵심 개념 2점, 근거 2점" value={question.rubric ?? ""} onChange={event => update({rubric: event.target.value})} />
+        </> : <textarea rows="3" aria-label={label + " 해설 또는 채점 기준"} placeholder="해설 또는 채점 기준" value={question.explanation} onChange={event => update({explanation: event.target.value})} />}
       </div>}
     </details>
   </div>;

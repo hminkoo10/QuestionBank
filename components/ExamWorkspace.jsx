@@ -1,7 +1,7 @@
 "use client";
 
 import {useCallback, useEffect, useRef, useState} from "react";
-import {ArrowLeft, ArrowRight, CalendarDays, ClipboardList, Clock3, Copy, Download, FileText, ListChecks, NotebookPen, Plus, RefreshCw, RotateCcw, Search, Trash2} from "lucide-react";
+import {ArrowLeft, ArrowRight, CalendarDays, ClipboardList, Clock3, Copy, Download, FileText, ListChecks, NotebookPen, Plus, RefreshCw, RotateCcw, Search, Sparkles, Trash2} from "lucide-react";
 import ExamAttempt, {AttemptReview} from "./ExamAttempt";
 import ExamEditor from "./ExamEditor";
 import ExamPdfViewer from "./ExamPdfViewer.jsx";
@@ -125,13 +125,36 @@ function ExamIndex({exams, studentCount, teacher, loading, opening, refresh, onO
   </>;
 }
 
+// The essays the AI can grade: answered ones.
+const aiGradable = (question, answers) => question.type === "essay" && typeof answers?.[question.id] === "string" && answers[question.id].trim() !== "";
+
 function ManualGrade({exam, attempt, api, endpoint, onSaved, onBack}) {
   const [grades, setGrades] = useState(attempt.grades ?? {});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  // The AI's suggestions: which question it is grading ("all" for every essay) and what failed.
+  const [aiBusy, setAiBusy] = useState(null);
+  const [aiErrors, setAiErrors] = useState({});
   const manual = exam.questions.filter(question => question.type === "essay" || question.type === "code" || (exam.format === "pdf" && !question.correct?.length));
+  const gradable = exam.questions.filter(question => aiGradable(question, attempt.answers));
   function edit(id, field, value) {
-    setGrades(current => ({...current, [id]: {...current[id], [field]: value}}));
+    // A grade the teacher changes is the teacher's own.
+    setGrades(current => ({...current, [id]: {...current[id], [field]: value, ai: false}}));
+  }
+  async function suggest(questionId = null) {
+    setAiBusy(questionId ?? "all");
+    setError("");
+    setAiErrors(current => questionId ? {...current, [questionId]: ""} : {});
+    try {
+      const result = await api(`${endpoint}/attempts/${attempt.id}/ai-grade`, method("POST", questionId ? {questionId} : {}));
+      setGrades(current => ({...current, ...result.suggestions}));
+      setAiErrors(current => ({...current, ...result.errors}));
+    } catch (failure) {
+      if (questionId) setAiErrors(current => ({...current, [questionId]: failure.message || "AI가 채점하지 못했어요."}));
+      else setError(failure.message || "AI가 채점하지 못했어요.");
+    } finally {
+      setAiBusy(null);
+    }
   }
   async function save(event) {
     event.preventDefault();
@@ -139,7 +162,7 @@ function ManualGrade({exam, attempt, api, endpoint, onSaved, onBack}) {
     setError("");
     try {
       const edits = Object.fromEntries(manual.filter(question => grades[question.id]?.score !== "" && grades[question.id]?.score != null)
-        .map(question => [question.id, {...grades[question.id], score: Number(grades[question.id].score)}]));
+        .map(question => [question.id, {score: Number(grades[question.id].score), feedback: grades[question.id].feedback ?? "", ai: grades[question.id].ai === true}]));
       const result = await api(`${endpoint}/attempts/${attempt.id}/grade`, method("PUT", {grades: edits}));
       onSaved(result.attempt);
     } catch (failure) {
@@ -149,17 +172,35 @@ function ManualGrade({exam, attempt, api, endpoint, onSaved, onBack}) {
     }
   }
   return <form className="qb-exam-stack" onSubmit={save}>
-    <div className="qb-exam-subhead qb-exam-editor-bar"><div><button type="button" className="qb-exam-back" onClick={onBack}><ArrowLeft size={16} /> 응시 결과</button><h3>{attempt.studentName || attempt.userName || attempt.name || attempt.username || "응시자"} 답안 채점</h3></div><button type="submit" className="qb-exam-button qb-exam-primary" disabled={saving || !manual.length}>{saving ? "저장 중…" : "채점 저장"}</button></div>
+    <div className="qb-exam-subhead qb-exam-editor-bar"><div><button type="button" className="qb-exam-back" onClick={onBack}><ArrowLeft size={16} /> 응시 결과</button><h3>{attempt.studentName || attempt.userName || attempt.name || attempt.username || "응시자"} 답안 채점</h3></div>
+      <div className="qb-exam-inline-actions">
+        {gradable.length > 0 && <button type="button" className="qb-exam-button qb-exam-ai-grade-all" disabled={aiBusy !== null || saving} onClick={() => suggest()}>
+          <Sparkles size={16} aria-hidden="true" />{aiBusy === "all" ? "AI 채점 중…" : `서술형 ${gradable.length}문항 AI 채점`}
+        </button>}
+        <button type="submit" className="qb-exam-button qb-exam-primary" disabled={saving || aiBusy !== null || !manual.length}>{saving ? "저장 중…" : "채점 저장"}</button>
+      </div>
+    </div>
     {error && <p className="qb-exam-error" role="alert">{error}</p>}
+    {gradable.length > 0 && <p className="qb-exam-muted qb-exam-ai-grade-hint">AI 채점은 제안이에요. 점수와 피드백을 확인하고 고친 뒤 <strong>채점 저장</strong>을 눌러야 학생에게 반영돼요.</p>}
     {!manual.length && <p className="qb-exam-muted">모든 문항이 자동 채점되었습니다.</p>}
     {exam.questions.map((question, index) => <section className="qb-exam-panel qb-exam-stack" key={question.id}>
       <div className="qb-exam-subhead"><h4>문항 {questionNumber(question, index)}</h4><span className="qb-exam-tag">{TYPES[question.type]} · {question.points}점</span></div>
       <QuestionBody question={question} passage={exam.passages.find(item => item.id === question.passageId)} />
+      {question.rubric && <div className="qb-exam-rubric"><strong>채점 기준</strong><ExamText>{question.rubric}</ExamText></div>}
       <div className="qb-exam-grade-answer"><strong>학생 답안</strong><div className={question.type === "code" ? "qb-exam-code-input" : ""}>{question.type === "code" ? answerText(question, attempt.answers?.[question.id]) : <ExamText>{answerText(question, attempt.answers?.[question.id])}</ExamText>}</div></div>
-      {manual.includes(question) ? <div className="qb-exam-form-grid">
-        <label className="qb-exam-field"><span>획득 점수 · 최대 {question.points}점</span><input type="number" min="0" max={question.points} step="0.01" value={grades[question.id]?.score ?? ""} onChange={event => edit(question.id, "score", event.target.value)} /></label>
-        <label className="qb-exam-field"><span>피드백</span><textarea rows="3" value={grades[question.id]?.feedback ?? ""} onChange={event => edit(question.id, "feedback", event.target.value)} /></label>
-      </div> : <p>자동 채점 <strong>{grades[question.id]?.score ?? "—"} / {question.points}점</strong></p>}
+      {manual.includes(question) ? <>
+        {aiGradable(question, attempt.answers) && <div className="qb-exam-ai-grade-row">
+          <button type="button" className="qb-exam-button" disabled={aiBusy !== null || saving} onClick={() => suggest(question.id)}>
+            <Sparkles size={15} aria-hidden="true" />{aiBusy === question.id || aiBusy === "all" ? "AI 채점 중…" : grades[question.id]?.ai ? "AI로 다시 채점" : "AI 채점 제안"}
+          </button>
+          {grades[question.id]?.ai && <span className="qb-exam-tag qb-exam-ai-tag">AI 채점</span>}
+          {aiErrors[question.id] && <span className="qb-exam-error" role="alert">{aiErrors[question.id]}</span>}
+        </div>}
+        <div className="qb-exam-form-grid">
+          <label className="qb-exam-field"><span>획득 점수 · 최대 {question.points}점</span><input type="number" min="0" max={question.points} step="0.01" value={grades[question.id]?.score ?? ""} onChange={event => edit(question.id, "score", event.target.value)} /></label>
+          <label className="qb-exam-field"><span>피드백</span><textarea rows="3" value={grades[question.id]?.feedback ?? ""} onChange={event => edit(question.id, "feedback", event.target.value)} /></label>
+        </div>
+      </> : <p>자동 채점 <strong>{grades[question.id]?.score ?? "—"} / {question.points}점</strong></p>}
     </section>)}
   </form>;
 }
