@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useId, useState } from 'react';
-import { CircleCheck, CircleX, Sparkles } from 'lucide-react';
+import { CircleCheck, CircleX, RefreshCw, Sparkles, TriangleAlert } from 'lucide-react';
 import { AI_PROVIDERS, DEFAULT_DAILY_LIMIT, MAX_DAILY_LIMIT } from '../lib/ai-options.js';
 import './ai-assistant.css';
 
@@ -29,6 +29,7 @@ export default function AiSettingsPanel({ api, notify }) {
   const [form, setForm] = useState(null);
   const [busy, setBusy] = useState(false);
   const [test, setTest] = useState(null);
+  const [models, setModels] = useState(null);
   const [loadError, setLoadError] = useState('');
   const load = useCallback(() => api('/api/admin/ai').then(result => {
     setSaved(result.settings);
@@ -58,6 +59,23 @@ export default function AiSettingsPanel({ api, notify }) {
     baseUrl: value === 'compatible' ? (saved.provider === 'compatible' ? saved.baseUrl : '') : '',
   }));
   const dirty = JSON.stringify({ ...form, apiKey: form.apiKey.trim() }) !== JSON.stringify(formFrom(saved));
+  // The list the provider gave for the AI now chosen (a list for another AI is put aside).
+  const loaded = models?.provider === form.provider && (form.provider !== 'compatible' || models.baseUrl === form.baseUrl.trim()) ? models : null;
+  const canList = (!keyNeeded || form.apiKey.trim() || (sameProvider && saved.hasKey)) && (form.provider !== 'compatible' || form.baseUrl.trim());
+  const suggested = loaded?.list ?? provider.models?.map(model => ({ id: model, name: modelNotes[model] ?? '' })) ?? null;
+
+  async function listModels() {
+    const asked = { provider: form.provider, baseUrl: form.baseUrl.trim() };
+    setModels({ ...asked, pending: true });
+    try {
+      const result = await api('/api/admin/ai/models', {
+        method: 'POST', body: { ...asked, ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}) },
+      });
+      setModels(result.ok ? { ...asked, list: result.models } : { ...asked, error: result.error });
+    } catch (error) {
+      setModels({ ...asked, error: error.message });
+    }
+  }
 
   async function save(event) {
     event.preventDefault();
@@ -113,11 +131,28 @@ export default function AiSettingsPanel({ api, notify }) {
             </select>
           </label>
           <label>모델
-            <input value={form.model} onChange={event => change('model', event.target.value)} list={provider.models ? `${id}-models` : undefined}
+            <input value={form.model} onChange={event => change('model', event.target.value)} list={suggested ? `${id}-models` : undefined}
               placeholder={provider.modelHint ?? provider.defaultModel} required={form.enabled} maxLength={120} autoComplete="off" spellCheck="false" />
-            {provider.models && <datalist id={`${id}-models`}>{provider.models.map(model => <option key={model} value={model}>{modelNotes[model]}</option>)}</datalist>}
+            {suggested && <datalist id={`${id}-models`}>{suggested.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}</datalist>}
           </label>
         </div>
+        <div className="qb-ai-models">
+          <button type="button" className="qb-button small" onClick={listModels} disabled={busy || loaded?.pending || !canList}
+            title={canList ? undefined : form.provider === 'compatible' ? 'API 주소를 먼저 입력해 주세요' : 'API 키를 먼저 입력해 주세요'}>
+            <RefreshCw size={15} aria-hidden="true" className={loaded?.pending ? 'qb-ai-spin' : undefined} /> {loaded?.list ? '모델 목록 다시 불러오기' : '모델 목록 불러오기'}
+          </button>
+          {loaded?.list && (loaded.list.length
+            ? <label className="qb-ai-model-pick"><span className="qb-visually-hidden">불러온 모델에서 고르기</span>
+              <select value={loaded.list.some(model => model.id === form.model) ? form.model : ''} onChange={event => event.target.value && change('model', event.target.value)}>
+                <option value="">불러온 모델 {loaded.list.length}개에서 고르기</option>
+                {loaded.list.map(model => <option key={model.id} value={model.id}>{model.name ? `${model.name} · ${model.id}` : model.id}</option>)}
+              </select>
+            </label>
+            : <span className="qb-hint">이 키로 쓸 수 있는 대화 모델이 없어요.</span>)}
+          {loaded?.pending && <span className="qb-hint" role="status">모델 목록을 불러오는 중…</span>}
+          {loaded?.error && <span className="qb-ai-models-error" role="alert">{loaded.error}</span>}
+        </div>
+        <span className="qb-hint">입력한 키{keyNeeded && sameProvider && saved.hasKey ? '(비워 두면 저장된 키)' : ''}로 {provider.label}에서 지금 쓸 수 있는 모델을 불러와요.</span>
         {form.provider === 'anthropic' && <p className="qb-hint">기본은 <code>claude-opus-5-5</code>예요. 더 빠르고 저렴하게 쓰려면 <code>claude-haiku-5-5</code>를 입력하세요.</p>}
         {form.provider === 'compatible' && <label>API 주소
           <input type="url" value={form.baseUrl} onChange={event => change('baseUrl', event.target.value)} placeholder={provider.baseUrlHint} required maxLength={300} autoComplete="off" spellCheck="false" />
@@ -153,6 +188,52 @@ export default function AiSettingsPanel({ api, notify }) {
               : <><CircleX size={17} aria-hidden="true" /><span><b>연결하지 못했습니다</b><br /><small>{test.error}</small></span></>}
         </div>}
       </form>
+      <AiWarnings api={api} notify={notify} />
     </section>
   );
+}
+
+const timeFormat = new Intl.DateTimeFormat('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' });
+
+// Who asked the helper about things other than studying: their warnings so far, and who is
+// blocked for today. Clearing lifts the block at once.
+function AiWarnings({ api, notify }) {
+  const id = useId();
+  const [state, setState] = useState(null);
+  const [busy, setBusy] = useState(null);
+  const load = useCallback(() => api('/api/admin/ai/warnings')
+    .then(result => setState(result))
+    .catch(error => setState({ error: error.message || '경고 목록을 불러오지 못했습니다.' })), [api]);
+  useEffect(() => { load(); }, [load]);
+
+  async function clear(person) {
+    setBusy(person.userId);
+    try {
+      setState(await api(`/api/admin/ai/warnings/${person.userId}`, { method: 'DELETE' }));
+      notify(person.blocked ? `${person.name} 님의 차단을 풀고 경고를 지웠습니다.` : `${person.name} 님의 경고를 지웠습니다.`);
+    } catch (error) {
+      notify(error.message, 'error');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return <section className="qb-ai-warnings" aria-labelledby={`${id}-title`}>
+    <h3 id={`${id}-title`}><TriangleAlert size={17} aria-hidden="true" /> 공부와 관계없는 질문 경고</h3>
+    <p className="qb-hint">AI가 공부와 관계없는 질문이라고 판단하면 답하지 않고 경고를 줘요. 경고는 날짜가 바뀌어도 쌓이고, {state?.limit ?? 3}번째 경고를 받으면 그날 하루 AI 도우미를 쓸 수 없어요(다음 날 경고 0회부터 다시 시작). 잘못 받은 경고는 지워 줄 수 있어요.</p>
+    {!state ? <p className="qb-hint" role="status">불러오는 중…</p>
+      : state.error ? <div className="qb-load-error" role="alert"><p>{state.error}</p><button className="qb-button small" onClick={load}>다시 시도</button></div>
+        : !state.warnings.length ? <p className="qb-ai-warnings-empty">경고를 받은 사용자가 없어요.</p>
+          : <ul className="qb-ai-warnings-list">
+            {state.warnings.map(person => <li key={person.userId}>
+              <div>
+                <b>{person.name}</b> <span className="qb-hint">{person.username}</span>
+                <span className={`qb-ai-warn-badge${person.blocked ? ' qb-ai-warn-blocked' : ''}`}>{person.blocked ? '오늘 사용 차단' : `경고 ${person.warnings}/${state.limit}`}</span>
+                <small>지금까지 경고 {person.total}회 · 마지막 {timeFormat.format(new Date(person.warnedAt))}</small>
+                {person.lastQuestion && <q title="마지막으로 경고를 받은 질문">{person.lastQuestion}</q>}
+              </div>
+              <button type="button" className="qb-button small" disabled={busy === person.userId} onClick={() => clear(person)}>{person.blocked ? '차단 풀기' : '경고 지우기'}</button>
+            </li>)}
+          </ul>}
+  </section>;
 }

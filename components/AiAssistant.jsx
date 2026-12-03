@@ -1,11 +1,11 @@
 "use client";
 
 import {createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState} from "react";
-import {ArrowUp, RotateCcw, Sparkles, Square, X} from "lucide-react";
+import {ArrowUp, Ban, RotateCcw, Sparkles, Square, TriangleAlert, X} from "lucide-react";
 import AiMarkdown from "./AiMarkdown.jsx";
 import {readEvents} from "./aiAnswer.js";
 import {questionNumber} from "./examPresentation";
-import {MAX_HISTORY_MESSAGES, MAX_MESSAGE_LENGTH} from "../lib/ai-options.js";
+import {MAX_HISTORY_MESSAGES, MAX_MESSAGE_LENGTH, WARNING_LIMIT} from "../lib/ai-options.js";
 import "./ai-assistant.css";
 
 // The AI helper on an exam's results, like a support chat on a website: a small launcher at the
@@ -73,7 +73,8 @@ export function AiAssistantProvider({exam, attempt, endpoint, children, askable 
     const content = text.trim();
     if (!content || busy || !current) return;
     const id = current.id;
-    const history = threads[id] ?? [];
+    // Off-topic questions and their warnings are not part of the conversation the AI sees.
+    const history = (threads[id] ?? []).filter(message => message.role !== "warning" && !message.offTopic);
     const messages = [...history, {role: "user", content}].slice(-MAX_HISTORY_MESSAGES)
       .map(message => ({role: message.role, content: message.content.slice(0, HISTORY_ANSWER_LENGTH)}));
     const update = change => setThreads(all => ({...all, [id]: change(all[id] ?? [])}));
@@ -96,17 +97,24 @@ export function AiAssistantProvider({exam, attempt, endpoint, children, askable 
         const result = await response.json().catch(() => null);
         if (response.status === 503) setStatus(value => ({...value, available: false}));
         if (response.status === 429) setStatus(value => ({...value, remaining: 0}));
+        if (response.status === 423) setStatus(value => ({...value, blocked: true}));
         throw new Failure(result?.error || "AI 도우미가 답하지 못했어요. 잠시 뒤에 다시 시도해 주세요.");
       }
+      let warned = false;
       for await (const event of readEvents(response.body)) {
         if (Number.isInteger(event.remaining)) setStatus(value => ({...value, remaining: event.remaining}));
         if (event.type === "text") {
           answer += event.text;
           const now = answer;
           update(thread => [...thread.slice(0, -1), {role: "assistant", content: now}]);
+        } else if (event.type === "warning") {
+          // Not about studying: the AI did not answer, and the question counts as a warning.
+          warned = true;
+          setStatus(value => ({...value, warnings: event.warnings, blocked: event.blocked}));
+          update(thread => [...thread.slice(0, -2), {role: "user", content, offTopic: true}, {role: "warning", content: event.message}]);
         } else if (event.type === "error") throw new Failure(event.message);
       }
-      if (!answer) throw new Failure("AI 답변이 끊겼어요. 다시 물어봐 주세요.");
+      if (!answer && !warned) throw new Failure("AI 답변이 끊겼어요. 다시 물어봐 주세요.");
     } catch (failure) {
       const stopped = request.signal.aborted;
       if (!answer) {
@@ -131,6 +139,7 @@ export function AiAssistantProvider({exam, attempt, endpoint, children, askable 
       open={open} exam={exam} questions={questions} question={current} missed={missed(current)} thread={threads[current.id] ?? []}
       draft={drafts[current.id] ?? ""} setDraft={text => setDrafts(all => ({...all, [current.id]: text}))}
       busy={busy} error={error?.id === current.id ? error.message : ""} remaining={status.remaining} dailyLimit={status.dailyLimit}
+      warnings={status.warnings ?? 0} warningLimit={status.warningLimit ?? WARNING_LIMIT} blocked={Boolean(status.blocked)}
       onPick={id => { setQuestionId(id); setError(null); }}
       onSend={send} onStop={() => controller.current?.abort()} onClose={close}
       onClear={() => { setThreads(all => ({...all, [current.id]: []})); setError(null); }}
@@ -147,7 +156,7 @@ function suggestions(question, missed) {
   ].filter(Boolean);
 }
 
-function ChatPanel({open, exam, questions, question, missed, thread, draft, setDraft, busy, error, remaining, dailyLimit, onPick, onSend, onStop, onClose, onClear}) {
+function ChatPanel({open, exam, questions, question, missed, thread, draft, setDraft, busy, error, remaining, dailyLimit, warnings, warningLimit, blocked, onPick, onSend, onStop, onClose, onClear}) {
   const titleId = useId();
   const panel = useRef(null);
   const log = useRef(null);
@@ -158,6 +167,7 @@ function ChatPanel({open, exam, questions, question, missed, thread, draft, setD
   const streaming = busy === question.id;
   const waiting = streaming && !thread.at(-1)?.content;
   const pdf = exam.format === "pdf";
+  const closed = remaining === 0 || blocked;
 
   // On a phone the keyboard would cover the answers, so the box is focused only with a mouse or pen.
   useEffect(() => {
@@ -214,23 +224,29 @@ function ChatPanel({open, exam, questions, question, missed, thread, draft, setD
       <div className="qb-ai-message qb-ai-message-assistant qb-ai-welcome">
         <AiMarkdown text={`**${number}번 문항**에서 궁금한 점을 물어보세요.\n해설을 바탕으로 ==쉽고 짧게== 풀어 드릴게요.`} />
         {pdf && <p className="qb-ai-note">PDF 시험지는 AI가 문제 글을 읽지 못해요. 문제 내용을 같이 적어 주면 더 정확해요.</p>}
+        <p className="qb-ai-note">문항과 교과 공부에 대한 질문만 받아요. 관계없는 질문은 경고를 받고, 경고가 {warningLimit}번 쌓이면 그날은 AI 도우미를 쓸 수 없어요.</p>
       </div>
       {thread.map((message, position) => message.role === "user"
-        ? <div key={position} className="qb-ai-message qb-ai-message-user"><p>{message.content}</p></div>
-        : message.content
-          ? <div key={position} className="qb-ai-message qb-ai-message-assistant"><AiMarkdown text={message.content} /></div>
-          : null)}
+        ? <div key={position} className={`qb-ai-message qb-ai-message-user${message.offTopic ? " qb-ai-off-topic" : ""}`}><p>{message.content}</p></div>
+        : message.role === "warning"
+          ? <div key={position} className="qb-ai-warning" role="alert"><TriangleAlert size={17} aria-hidden="true" /><p>{message.content}</p></div>
+          : message.content
+            ? <div key={position} className="qb-ai-message qb-ai-message-assistant"><AiMarkdown text={message.content} /></div>
+            : null)}
       {waiting && <div className="qb-ai-message qb-ai-message-assistant qb-ai-typing" aria-label="AI가 답을 쓰는 중"><span /><span /><span /></div>}
       {error && <p className="qb-ai-error" role="alert">{error}</p>}
-      {thread.length === 0 && !streaming && <div className="qb-ai-suggestions" aria-label="질문 예시">
-        {suggestions(question, missed).map(text => <button type="button" key={text} disabled={Boolean(busy) || remaining === 0} onClick={() => onSend(text)}>{text}</button>)}
+      {blocked && thread.at(-1)?.role !== "warning" && !error && <div className="qb-ai-warning qb-ai-blocked" role="status">
+        <Ban size={17} aria-hidden="true" /><p>공부와 관계없는 질문으로 경고를 {warningLimit}번 받아 오늘은 AI 도우미를 쓸 수 없어요. 내일 다시 이용할 수 있어요.</p>
+      </div>}
+      {thread.length === 0 && !streaming && !blocked && <div className="qb-ai-suggestions" aria-label="질문 예시">
+        {suggestions(question, missed).map(text => <button type="button" key={text} disabled={Boolean(busy) || closed} onClick={() => onSend(text)}>{text}</button>)}
       </div>}
     </div>
     <form className="qb-ai-compose" onSubmit={submit}>
       <label className="qb-visually-hidden" htmlFor={`${titleId}-input`}>질문</label>
       <textarea ref={input} id={`${titleId}-input`} rows={1} maxLength={MAX_MESSAGE_LENGTH} value={draft}
-        placeholder={remaining === 0 ? "오늘 질문을 모두 썼어요" : `${number}번 문항에 대해 물어보세요`}
-        disabled={remaining === 0}
+        placeholder={blocked ? "오늘은 AI 도우미를 쓸 수 없어요" : remaining === 0 ? "오늘 질문을 모두 썼어요" : `${number}번 문항에 대해 물어보세요`}
+        disabled={closed}
         onChange={event => setDraft(event.target.value)}
         onKeyDown={event => {
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
@@ -240,9 +256,12 @@ function ChatPanel({open, exam, questions, question, missed, thread, draft, setD
         }} />
       {streaming
         ? <button type="button" className="qb-ai-send qb-ai-stop" onClick={onStop} aria-label="답변 멈추기" title="답변 멈추기"><Square size={14} fill="currentColor" /></button>
-        : <button type="submit" className="qb-ai-send" disabled={!draft.trim() || Boolean(busy) || remaining === 0} aria-label="보내기" title="보내기 (Enter)"><ArrowUp size={18} /></button>}
+        : <button type="submit" className="qb-ai-send" disabled={!draft.trim() || Boolean(busy) || closed} aria-label="보내기" title="보내기 (Enter)"><ArrowUp size={18} /></button>}
     </form>
-    <p className="qb-ai-foot">AI 답변은 틀릴 수 있어요 · 오늘 {Number.isInteger(remaining) ? `${remaining}/${dailyLimit}번 남음` : "질문 수 확인 중"}</p>
+    <p className="qb-ai-foot">
+      AI 답변은 틀릴 수 있어요 · {blocked ? "오늘은 사용 중지" : `오늘 ${Number.isInteger(remaining) ? `${remaining}/${dailyLimit}번 남음` : "질문 수 확인 중"}`}
+      {warnings > 0 && !blocked && <b className="qb-ai-foot-warn"> · 경고 {warnings}/{warningLimit}</b>}
+    </p>
   </section>;
 }
 

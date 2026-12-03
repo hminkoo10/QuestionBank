@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {answerBlocks, readEvents, splitMarks} from "../components/aiAnswer.js";
-import {parseConversation, parseSettings, questionBrief} from "../lib/ai-assistant.js";
+import {chatModels, offTopicStart, parseConversation, parseSettings, questionBrief} from "../lib/ai-assistant.js";
 import {MAX_HISTORY_MESSAGES} from "../lib/ai-options.js";
 
 const saved = {provider: "anthropic", model: "claude-opus-5-5", base_url: "", api_key: "sk-ant-saved-1234", daily_limit: 30, enabled: true};
@@ -122,4 +122,28 @@ test("the question brief gives the AI the question as the student saw it", () =>
   assert.ok(bare.includes("PDF 문제지로 출제"), "a PDF exam says the question text is not there");
   assert.ok(!bare.includes("[선지]"), "a PDF exam has no choice texts to list");
   assert.ok(bare.includes("(등록된 해설 없음)") && bare.includes("(답하지 않음)") && bare.includes("아직 채점 전"));
+});
+
+test("an off-topic answer is told by its marker, however the AI dresses it", () => {
+  for (const text of ["[[OFF_TOPIC]]", "  [[OFF_TOPIC]]\n", "`[[off_topic]]`", "**[[OFF_TOPIC]]**", "[[OFF_TOPIC]] 공부 질문을 해 주세요"]) {
+    assert.equal(offTopicStart(text), true, JSON.stringify(text));
+  }
+  for (const text of ["", " ", "[", "[[OFF", "`[[off_to"]) assert.equal(offTopicStart(text), null, `${JSON.stringify(text)} waits for more`);
+  for (const text of ["핵심은", "[[수식]]", "[1] 첫째", "OFF_TOPIC이라는 말은"]) assert.equal(offTopicStart(text), false, JSON.stringify(text));
+});
+
+test("the model list keeps the models that can chat, newest first", () => {
+  const openai = chatModels("openai", [
+    {id: "text-embedding-3-small", created: 10}, {id: "gpt-5-mini", created: 30}, {id: "tts-1", created: 40},
+    {id: "gpt-5", created: 50}, {id: "gpt-image-1", created: 60}, {id: "whisper-1", created: 5}, {id: "gpt-5", created: 50},
+  ]);
+  assert.deepEqual(openai.map(model => model.id), ["gpt-5", "gpt-5-mini"]);
+  const gemini = chatModels("gemini", [{id: "models/gemini-2.5-flash"}, {id: "models/text-embedding-004"}, {id: "models/imagen-4"}, {id: "models/gemma-3-27b-it"}]);
+  assert.deepEqual(gemini.map(model => model.id).sort(), ["gemini-2.5-flash", "gemma-3-27b-it"], "Gemini's ids lose their models/ prefix");
+  const claude = chatModels("anthropic", [
+    {id: "claude-opus-5-5", display_name: "Claude Opus 5.5", created_at: "2026-10-01T00:00:00Z"},
+    {id: "claude-haiku-5-5", display_name: "Claude Haiku 5.5", created_at: "2026-09-01T00:00:00Z"},
+  ]);
+  assert.deepEqual(claude, [{id: "claude-opus-5-5", name: "Claude Opus 5.5"}, {id: "claude-haiku-5-5", name: "Claude Haiku 5.5"}]);
+  assert.deepEqual(chatModels("compatible", [{id: "llama3"}, {id: "bad id; drop"}, {id: "nomic-embed-text"}]).map(model => model.id), ["llama3"]);
 });
