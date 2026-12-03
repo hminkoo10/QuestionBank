@@ -420,9 +420,12 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
     });
 
     await t.test("teachers take their class's exams like a student, outside the students' results", async () => {
-      const created = (await call(teacher, "", "POST", {...examInput, title:"선생님도 푸는 시험", settings:{...examInput.settings, maxAttempts:1}})).exam;
+      // Not open yet and only one attempt each: the schedule and the limit hold students only.
+      const opensAt = new Date(Date.now() + 86400000).toISOString();
+      const created = (await call(teacher, "", "POST", {...examInput, title:"선생님도 푸는 시험", settings:{...examInput.settings, maxAttempts:1, opensAt}})).exam;
       const examPath = "/" + created.id;
       await call(teacher, examPath + "/publish", "POST");
+      await assert.rejects(() => call(student, examPath + "/attempts", "POST"), {status:409, message:/아직/});
       const started = await call(teacher, examPath + "/attempts", "POST");
       assert.equal(started.attempt.status, "active");
       const ownPath = examPath + "/attempts/" + started.attempt.id;
@@ -437,7 +440,20 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       const detail = await call(teacher, examPath);
       assert.deepEqual(detail.attempts.map((attempt) => [attempt.id, attempt.score]), [[started.attempt.id, 2]]);
       assert.equal(detail.attemptCount, 0);
-      await assert.rejects(() => call(teacher, examPath + "/attempts", "POST"), {status:409, message:/모두 사용/});
+      const again = await call(teacher, examPath + "/attempts", "POST");
+      assert.notEqual(again.attempt.id, started.attempt.id);
+      await call(teacher, examPath + "/attempts/" + again.attempt.id + "/submit", "POST", {answers:{}});
+
+      // After the deadline a teacher still starts, with only the time limit on the attempt.
+      const closed = (await call(teacher, "", "POST", {...examInput, title:"마감된 시험", settings:{...examInput.settings, closesAt:"2026-11-30T00:00:00Z"}})).exam;
+      await call(teacher, "/" + closed.id + "/publish", "POST");
+      await assert.rejects(() => call(student, "/" + closed.id + "/attempts", "POST"), {status:409, message:/종료/});
+      const late = await call(teacher, "/" + closed.id + "/attempts", "POST");
+      const minutes = (Date.parse(late.attempt.expiresAt) - Date.parse(late.attempt.startedAt)) / 60000;
+      assert.equal(minutes, examInput.settings.durationMinutes);
+      await call(teacher, "/" + closed.id + "/attempts/" + late.attempt.id + "/submit", "POST", {answers:{}});
+      await call(teacher, "/" + closed.id + "/unpublish", "POST");
+      await call(teacher, "/" + closed.id, "DELETE");
 
       // Student counts, results, analytics and exports leave the teacher's attempt out.
       assert.equal((await call(teacher, "")).exams.find((item) => item.id === created.id).progress, null);
