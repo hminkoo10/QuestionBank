@@ -1,12 +1,14 @@
 'use client';
 
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { Copy, Link2, Plus, UserRoundCheck } from 'lucide-react';
+import { Copy, Link2, Plus, Share2, UserRoundCheck } from 'lucide-react';
 
-const roles = { admin: '관리자', owner: '소유자', teacher: '선생님', student: '학생' };
+const roles = { admin: '관리자', user: '일반', owner: '소유자', teacher: '선생님', student: '학생' };
 const statuses = { active: '승인됨', pending: '승인 대기', rejected: '반려됨', disabled: '사용 중지' };
 const dateFormat = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' });
-const blankAccount = () => ({ name: '', username: '', password: '', role: 'student' });
+const blankAccount = () => ({ name: '', username: '', password: '' });
+const inviteUrl = token => `${window.location.origin}/#invite=${encodeURIComponent(token)}`;
+const optionalNumber = value => (value === '' || value == null ? null : Number(value));
 
 function Panel({ title, action, children }) {
   return <section className="qb-panel qb-people-panel"><header><h2>{title}</h2>{action}</header>{children}</section>;
@@ -19,7 +21,6 @@ function AccountRow({ account, onChange, onRemove, index }) {
       <label>실명<input required value={account.name} onChange={event => onChange('name', event.target.value)} maxLength={80} autoComplete="off" /></label>
       <label>아이디<input required value={account.username} onChange={event => onChange('username', event.target.value)} maxLength={32} autoComplete="off" /></label>
       <label>임시 비밀번호<input required value={account.password} onChange={event => onChange('password', event.target.value)} type="password" minLength={8} maxLength={128} autoComplete="new-password" /></label>
-      <label>계정 유형<select value={account.role} onChange={event => onChange('role', event.target.value)}><option value="student">학생</option><option value="teacher">선생님</option></select></label>
       {onRemove && <button type="button" className="qb-link" onClick={onRemove}>행 삭제</button>}
     </fieldset>
   );
@@ -77,13 +78,13 @@ export function AccountPanel({ api, notify }) {
   async function save(event) {
     event.preventDefault();
     const lines = bulk.trim() ? bulk.trim().split(/\r?\n/) : [];
+    // A fourth column (an old 학생/선생님 role) is ignored: roles are given per class.
     const pasted = lines.map(line => {
-      const [name, username, password, requestedRole] = line.split('\t');
-      const role = { 학생: 'student', 선생님: 'teacher' }[requestedRole?.trim()] || requestedRole?.trim();
-      return { name, username, password, role };
+      const [name, username, password] = line.split('\t').map(value => value?.trim());
+      return { name, username, password };
     });
-    if (pasted.some(row => !row.name || !row.username || !row.password || !['student', 'teacher'].includes(row.role))) {
-      notify('붙여넣은 각 줄에 실명, 아이디, 임시 비밀번호, 역할을 입력해 주세요.', 'error');
+    if (pasted.some(row => !row.name || !row.username || !row.password)) {
+      notify('붙여넣은 각 줄에 실명, 아이디, 임시 비밀번호를 입력해 주세요.', 'error');
       return;
     }
     const rows = [...accounts.filter(row => row.name || row.username || row.password), ...pasted];
@@ -148,15 +149,15 @@ export function AccountPanel({ api, notify }) {
             />
           ))}
           <div><button type="button" className="qb-link" onClick={() => setAccounts(current => [...current, blankAccount()])}><Plus size={16} /> 행 추가</button></div>
-          <label>스프레드시트에서 붙여넣기<textarea rows={3} value={bulk} onChange={event => setBulk(event.target.value)} placeholder="실명, 아이디, 임시 비밀번호, 역할 순서의 탭 구분 데이터" /></label>
-          <p className="qb-hint">한 번에 100명까지 등록할 수 있습니다. 새 계정은 첫 로그인 때 비밀번호를 바꿉니다.</p>
+          <label>스프레드시트에서 붙여넣기<textarea rows={3} value={bulk} onChange={event => setBulk(event.target.value)} placeholder="실명, 아이디, 임시 비밀번호 순서의 탭 구분 데이터" /></label>
+          <p className="qb-hint">한 번에 100명까지 등록할 수 있습니다. 새 계정은 첫 로그인 때 비밀번호를 바꿉니다. 선생님·학생 역할은 클래스마다 정해집니다.</p>
           <div className="qb-actions"><button className="qb-button primary" disabled={busy} formNoValidate>계정 등록</button><button type="button" className="qb-button" onClick={() => { setCreating(false); setAccounts([blankAccount()]); setBulk(''); }}>취소</button></div>
         </form>
       </Panel>}
       <Panel title="계정 목록" action={!creating && <button className="qb-button primary" onClick={() => setCreating(true)}><Plus size={17} /> 계정 등록</button>}>
         <label className="qb-filter">계정 상태<select value={filter} onChange={event => setFilter(event.target.value)}><option value="all">전체</option>{Object.entries(statuses).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
         {rows?.length ? <div className="qb-table-scroll"><table className="qb-table">
-          <thead><tr><th scope="col">실명 / 아이디</th><th scope="col">역할</th><th scope="col">상태</th><th scope="col">관리</th></tr></thead>
+          <thead><tr><th scope="col">실명 / 아이디</th><th scope="col">계정</th><th scope="col">상태</th><th scope="col">관리</th></tr></thead>
           <tbody>{rows.map(item => <Fragment key={item.id}><tr data-open={reset?.id === item.id || undefined}>
             <td><b>{item.name}</b><small>{item.username}</small></td><td>{roles[item.role]}</td><td><span className={`qb-status qb-status-${item.status}`}>{statuses[item.status]}</span></td>
             <td>{item.role !== 'admin' && <div className="qb-actions">
@@ -179,8 +180,19 @@ export function AccountPanel({ api, notify }) {
 
 export function ClassPeople({ classroom, user, api, notify }) {
   const [overview, setOverview] = useState({ members: [], requests: [], invites: [] });
-  const [inviteMode, setInviteMode] = useState('account');
+  const [inviteMode, setInviteMode] = useState('link');
   const [lastInvite, setLastInvite] = useState('');
+  // The server keeps only a hash of each link, so the links made in this browser are
+  // remembered here to be copied again later.
+  const linkStore = `qb-invite-links:${classroom.id}`;
+  const [links, setLinks] = useState({});
+  useEffect(() => {
+    try { setLinks(JSON.parse(localStorage.getItem(linkStore)) || {}); } catch { setLinks({}); }
+  }, [linkStore]);
+  function rememberLinks(next) {
+    setLinks(next);
+    try { localStorage.setItem(linkStore, JSON.stringify(next)); } catch {}
+  }
   const [confirm, setConfirm] = useState(null);
   const [busy, setBusy] = useState(false);
   const base = `/api/classes/${classroom.id}`;
@@ -215,29 +227,61 @@ export function ClassPeople({ classroom, user, api, notify }) {
   function invite(event) {
     event.preventDefault();
     const data = Object.fromEntries(new FormData(event.currentTarget));
-    const body = { ...data, expiresInHours: Number(data.expiresInHours), maxUses: Number(data.maxUses || 1) };
+    const byAccount = inviteMode === 'account';
+    const body = byAccount
+      ? { role: data.role, username: data.username, expiresInHours: Number(data.expiresInHours) }
+      : { role: data.role, expiresInHours: optionalNumber(data.expiresInHours), maxUses: optionalNumber(data.maxUses) };
     run(async () => {
       const { invite } = await api(`${base}/invites`, { method: 'POST', body });
-      setLastInvite(data.username ? '' : `${window.location.origin}/#invite=${encodeURIComponent(invite.token)}`);
-      notify(data.username ? '계정에 초대를 보냈습니다.' : '초대 링크를 만들었습니다.');
+      if (byAccount) {
+        setLastInvite('');
+        event.target.reset?.();
+        notify('계정에 초대를 보냈습니다. 그 계정으로 로그인하면 내 클래스에서 수락할 수 있습니다.');
+        return;
+      }
+      const url = inviteUrl(invite.token);
+      setLastInvite(url);
+      rememberLinks({ ...links, [invite.id]: url });
+      notify('초대 링크를 만들었습니다.');
     });
   }
 
-  async function copyInvite() {
+  async function copyInvite(url) {
     try {
-      await navigator.clipboard.writeText(lastInvite);
+      await navigator.clipboard.writeText(url);
       notify('초대 링크를 복사했습니다.');
     } catch {
       notify('링크를 선택해 복사해 주세요.', 'error');
     }
   }
 
+  async function shareInvite(url) {
+    try {
+      await navigator.share({ title: `${classroom.name} 초대`, text: `${classroom.name} 클래스 초대 링크입니다.`, url });
+    } catch (error) {
+      if (error?.name !== 'AbortError') copyInvite(url);
+    }
+  }
+
+  function changeRole(item, role) {
+    run(async () => {
+      await api(`${base}/members/${item.id}`, { method: 'PATCH', body: { role } });
+      notify(role === 'teacher' ? `${item.name}님을 선생님으로 지정했습니다.` : `${item.name}님을 학생으로 바꿨습니다.`);
+    });
+  }
+
   const { members, requests, invites } = overview;
+  const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+  const inviteState = item => {
+    if (item.expiresAt && new Date(item.expiresAt) <= new Date()) return '만료됨';
+    if (item.maxUses != null && item.uses >= item.maxUses) return '사용 완료';
+    return null;
+  };
   return (
     <div className="qb-people-stack">
       <Panel title="가입 요청">
         {requests.length ? requests.map(item => (
-          <div className="qb-inline-row" key={item.userId}><span>{item.name} · {roles[item.role]} <small>{item.username}</small></span>
+          <div className="qb-inline-row" key={item.userId}><span>{item.name} <small>{item.username} · 학생으로 참여</small></span>
             <div className="qb-actions">{['approved', 'rejected'].map(status => <button key={status} className={`qb-button small ${status === 'approved' ? 'primary' : ''}`} disabled={busy}
               onClick={() => run(async () => { await api(`${base}/requests/${item.userId}`, { method: 'PATCH', body: { status } }); notify(status === 'approved' ? '가입을 승인했습니다.' : '가입 요청을 반려했습니다.'); })}>
               {status === 'approved' ? '승인' : '반려'}</button>)}</div>
@@ -245,20 +289,47 @@ export function ClassPeople({ classroom, user, api, notify }) {
         )) : loaded ? <p>대기 중인 가입 요청이 없습니다.</p> : pending}
       </Panel>
       <Panel title="구성원 초대">
-        <form className="qb-form" onSubmit={invite}>
+        <div className="qb-segmented" role="group" aria-label="초대 방법">
+          {[['link', '링크로 초대', Link2], ['account', '아이디로 초대', UserRoundCheck]].map(([mode, label, Icon]) => (
+            <button key={mode} type="button" aria-pressed={inviteMode === mode} onClick={() => { setInviteMode(mode); setLastInvite(''); }}><Icon size={16} /> {label}</button>
+          ))}
+        </div>
+        <p className="qb-hint">{inviteMode === 'link'
+          ? '아이디를 몰라도 됩니다. 링크를 받은 사람이 로그인하거나 새로 가입하면 바로 이 클래스에 들어옵니다. 링크로 가입한 계정은 관리자 승인을 기다리지 않습니다.'
+          : '이미 가입한 사람의 아이디로 초대를 보냅니다. 그 사람의 내 클래스 화면에 초대가 표시됩니다.'}</p>
+        <form className="qb-form" onSubmit={invite} key={inviteMode}>
           <div className="qb-trio">
-            <label>초대 방법<select value={inviteMode} onChange={event => { setInviteMode(event.target.value); setLastInvite(''); }}><option value="account">계정 지정</option><option value="link">초대 링크</option></select></label>
             <label>역할<select name="role"><option value="student">학생</option>{classroom.canAdminister && <option value="teacher">선생님</option>}</select></label>
-            <label>만료 시간<select name="expiresInHours"><option value="24">1일</option><option value="72">3일</option><option value="168">7일</option></select></label>
+            {inviteMode === 'link' ? <>
+              <label>유효 기간<select name="expiresInHours" defaultValue="168"><option value="24">1일</option><option value="168">7일</option><option value="720">30일</option><option value="">만료 없음</option></select></label>
+              <label>인원<select name="maxUses" defaultValue=""><option value="">제한 없음</option>{[1, 10, 30, 50, 100].map(count => <option key={count} value={count}>{count}명까지</option>)}</select></label>
+            </> : <>
+              <label>초대할 아이디<input name="username" required maxLength={32} autoComplete="off" spellCheck={false} autoCapitalize="none" /></label>
+              <label>유효 기간<select name="expiresInHours" defaultValue="72"><option value="24">1일</option><option value="72">3일</option><option value="168">7일</option></select></label>
+            </>}
           </div>
-          {inviteMode === 'account' ? <label>초대할 아이디<input name="username" required maxLength={32} /></label> : <label>최대 사용 횟수<input name="maxUses" required type="number" min="1" max="100" defaultValue="1" /></label>}
           <div><button className="qb-button primary" disabled={busy}>{inviteMode === 'account' ? <UserRoundCheck size={17} /> : <Link2 size={17} />}{inviteMode === 'account' ? '초대 보내기' : '초대 링크 만들기'}</button></div>
         </form>
-        {lastInvite && <div className="qb-copy-row"><input readOnly value={lastInvite} aria-label="초대 링크" onFocus={event => event.target.select()} /><button className="qb-button" onClick={copyInvite}><Copy size={16} /> 복사</button></div>}
-        {!!invites.length && <details className="qb-invite-history"><summary>발급한 초대</summary>{invites.map(item => <div className="qb-inline-row" key={item.id}>
-          <span>{item.targetUsername || '초대 링크'} · {roles[item.role]} <small>{item.uses}/{item.maxUses}회 · {dateFormat.format(new Date(item.expiresAt))} 만료</small></span>
-          <button className="qb-button small" disabled={busy} onClick={() => run(async () => { await api(`${base}/invites/${item.id}`, { method: 'DELETE' }); notify('초대를 취소했습니다.'); })}>초대 취소</button>
-        </div>)}</details>}
+        {lastInvite && <div className="qb-copy-row"><input readOnly value={lastInvite} aria-label="초대 링크" onFocus={event => event.target.select()} />
+          <button className="qb-button" onClick={() => copyInvite(lastInvite)}><Copy size={16} /> 복사</button>
+          {canShare && <button className="qb-button" onClick={() => shareInvite(lastInvite)}><Share2 size={16} /> 공유</button>}
+        </div>}
+        {!!invites.length && <details className="qb-invite-history" open={invites.some(item => !item.targetUsername && !inviteState(item))}><summary>발급한 초대 {invites.length}</summary>{invites.map(item => {
+          const state = inviteState(item);
+          const saved = !item.targetUsername && !state && links[item.id];
+          return <div className="qb-inline-row" key={item.id}>
+            <span>{item.targetUsername ? `${item.targetUsername} 계정` : '초대 링크'} · {roles[item.role]}{' '}
+              <small>{item.maxUses == null ? `${item.uses}명 참여` : `${item.uses}/${item.maxUses}명`} · {item.expiresAt ? `${dateFormat.format(new Date(item.expiresAt))} 만료` : '만료 없음'}{state ? ` · ${state}` : ''}</small></span>
+            <div className="qb-actions">
+              {saved && <button className="qb-button small" onClick={() => copyInvite(saved)}><Copy size={14} /> 링크 복사</button>}
+              <button className="qb-button small" disabled={busy} onClick={() => run(async () => {
+                await api(`${base}/invites/${item.id}`, { method: 'DELETE' });
+                if (links[item.id]) { const { [item.id]: _removed, ...rest } = links; rememberLinks(rest); }
+                notify('초대를 취소했습니다.');
+              })}>{state ? '삭제' : '초대 취소'}</button>
+            </div>
+          </div>;
+        })}</details>}
       </Panel>
       <Panel title="구성원">
         {members.length ? <div className="qb-table-scroll"><table className="qb-table">
@@ -266,6 +337,8 @@ export function ClassPeople({ classroom, user, api, notify }) {
           <tbody>{members.map(item => <Fragment key={item.id}><tr data-open={confirm?.item.id === item.id || undefined}>
             <td><b>{item.name}</b><small>{item.username}{item.id === user.id ? ' · 나' : ''}</small></td><td>{roles[item.classRole]}</td>
             <td><div className="qb-actions">
+              {classroom.canAdminister && item.classRole === 'student' && <button className="qb-button small" disabled={busy} onClick={() => changeRole(item, 'teacher')}>선생님으로 지정</button>}
+              {classroom.canAdminister && item.classRole === 'teacher' && <button className="qb-button small" disabled={busy} onClick={() => changeRole(item, 'student')}>학생으로 변경</button>}
               {classroom.canAdminister && item.classRole === 'teacher' && item.status === 'active' && <button className="qb-button small" onClick={() => setConfirm({ item, action: 'transfer' })}>소유권 넘기기</button>}
               {item.classRole !== 'owner' && item.id !== user.id && (classroom.canAdminister || item.classRole === 'student') && <button className="qb-button small" onClick={() => setConfirm({ item, action: 'remove' })}>내보내기</button>}
             </div></td>

@@ -239,7 +239,10 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
       method: 'POST', cookie: student.cookie, input: { content: '재제출' },
     }), 409);
 
-    await fails(() => call('mcp/tokens', { method: 'POST', cookie: student.cookie, input: { label: '학생' } }), 403);
+    // Any account may hold a token, but it only reaches classes the account teaches.
+    const { token: studentToken } = await call('mcp/tokens', {
+      method: 'POST', cookie: student.cookie, input: { label: '학생' }, status: 201,
+    });
     const { token } = await call('mcp/tokens', {
       method: 'POST', cookie: teacher.cookie, input: { label: '개발 테스트' }, status: 201,
     });
@@ -271,6 +274,11 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
     }, { token: outsiderToken });
     assert.equal(denied.result.isError, true);
     assert.equal('structuredContent' in denied.result, false);
+    const studentDenied = await rpc('tools/call', {
+      name: 'materials_create',
+      arguments: { classId, material: { type: 'notice', title: '학생 공지' } },
+    }, { token: studentToken });
+    assert.equal(studentDenied.result.isError, true);
     await query('UPDATE users SET credential_epoch=credential_epoch+1 WHERE id=$1', [teacher.id]);
     await rpc('tools/list', null, { status: 401, binary: true });
   } finally {

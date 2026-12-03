@@ -23,7 +23,7 @@ const ClassPeople = dynamic(() => import('./PeopleWorkspace.jsx').then(module =>
 const ClassSettings = dynamic(() => import('./PeopleWorkspace.jsx').then(module => module.ClassSettings), { loading: loadingWorkspace });
 
 const roleNames = { admin: '관리자', teacher: '선생님', student: '학생', owner: '클래스 소유자' };
-const initialSignup = { username: '', password: '', name: '', role: 'student' };
+const initialSignup = { username: '', password: '', name: '' };
 
 async function api(path, { method = 'GET', body, signal } = {}) {
   const formData = body instanceof FormData;
@@ -63,18 +63,30 @@ function PreviewSheet() {
   );
 }
 
-function Entry({ onLogin, invite }) {
+function Entry({ onLogin, onInvited, invite, invitePreview }) {
   const [mode, setMode] = useState('login');
   const [form, setForm] = useState(initialSignup);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // Someone arriving through a working invite link most likely needs an account.
+  const invitedTo = invitePreview?.className ? invitePreview : null;
+  const viaInvite = Boolean(invite && invitedTo);
+  const prompted = useRef(false);
+  useEffect(() => {
+    if (!invitedTo || prompted.current) return;
+    prompted.current = true;
+    setMode(current => current === 'login' ? 'signup' : current);
+  }, [invitedTo]);
 
   async function submit(event) {
     event.preventDefault();
     setBusy(true);
     setError('');
     try {
-      if (mode === 'signup') {
+      if (mode === 'signup' && viaInvite) {
+        const { user, class: classroom } = await api('/api/auth/signup', { method: 'POST', body: { ...form, invite } });
+        onInvited(user, classroom);
+      } else if (mode === 'signup') {
         await api('/api/auth/signup', { method: 'POST', body: form });
         setForm(initialSignup);
         setMode('sent');
@@ -127,27 +139,21 @@ function Entry({ onLogin, invite }) {
             </>
           ) : (
             <>
-              <h2>{mode === 'login' ? '로그인' : '가입 신청'}</h2>
-              {invite && <p className="qb-inline-note">클래스 초대가 있습니다. 승인된 계정으로 로그인해 주세요.</p>}
-              {mode === 'signup' && <p>관리자가 승인한 뒤 클래스에 참여할 수 있습니다.</p>}
+              <h2>{mode === 'login' ? '로그인' : viaInvite ? '가입하고 참여하기' : '가입 신청'}</h2>
+              {invitedTo && <p className="qb-invite-banner"><Users size={16} aria-hidden="true" /><span><b>{invitedTo.className}</b> 클래스에 {roleNames[invitedTo.role]}(으)로 초대되었습니다.</span></p>}
+              {invite && invitePreview?.error && <p className="qb-inline-note">{invitePreview.error}</p>}
+              {mode === 'signup' && <p>{viaInvite ? '가입하면 바로 로그인되어 클래스에 들어갑니다. 계정이 있으면 로그인해 주세요.' : '관리자가 승인한 뒤 로그인할 수 있습니다. 클래스를 만들면 그 클래스의 선생님이 되고, 초대받아 들어간 클래스에서는 학생이 됩니다.'}</p>}
+              {mode === 'login' && invitedTo && <p>로그인하면 초대를 수락할 수 있습니다.</p>}
               <form className="qb-form" onSubmit={submit}>
-                {mode === 'signup' && <>
-                  <label>실명<input {...field('name')} required maxLength={80} autoComplete="name" /></label>
-                  <fieldset className="qb-role-options">
-                    <legend>계정 유형</legend>
-                    {['student', 'teacher'].map(role => (
-                      <label key={role}><input type="radio" name="role" value={role} checked={form.role === role} onChange={field('role').onChange} />{roleNames[role]}</label>
-                    ))}
-                  </fieldset>
-                </>}
+                {mode === 'signup' && <label>실명<input {...field('name')} required maxLength={80} autoComplete="name" /></label>}
                 <label>아이디<input {...field('username')} required autoComplete="username" maxLength={32} spellCheck={false} autoCapitalize="none" /></label>
                 <label>비밀번호<input {...field('password')} required type="password" minLength={8} maxLength={128} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} /></label>
                 {error && <p className="qb-auth-error" id="qb-auth-error" role="alert"><CircleAlert size={16} aria-hidden="true" />{error}</p>}
-                <button className="qb-button primary" type="submit" disabled={busy}>{busy ? '처리 중…' : mode === 'login' ? '로그인' : '가입 신청 보내기'} <ArrowRight size={16} /></button>
+                <button className="qb-button primary" type="submit" disabled={busy}>{busy ? '처리 중…' : mode === 'login' ? '로그인' : viaInvite ? '가입하고 참여하기' : '가입 신청 보내기'} <ArrowRight size={16} /></button>
               </form>
               <div className="qb-auth-switch">
-                <span>{mode === 'login' ? '계정이 없나요?' : '이미 승인된 계정이 있나요?'}</span>
-                <button className="qb-link" onClick={() => switchMode(mode === 'login' ? 'signup' : 'login')}>{mode === 'login' ? '가입 신청' : '로그인'}</button>
+                <span>{mode === 'login' ? '계정이 없나요?' : '이미 계정이 있나요?'}</span>
+                <button className="qb-link" onClick={() => switchMode(mode === 'login' ? 'signup' : 'login')}>{mode === 'login' ? (viaInvite ? '가입하고 참여하기' : '가입 신청') : '로그인'}</button>
               </div>
             </>
           )}
@@ -227,12 +233,14 @@ function ClassCard({ classroom, onOpen, onJoin, index = 0 }) {
   );
 }
 
-function InviteSection({ invite, invitations, accept }) {
+function InviteSection({ invite, invitePreview, invitations, accept, dismiss }) {
   if (!invite && !invitations.length) return null;
   return (
     <div className="qb-invites qb-panel">
       <h2>클래스 초대</h2>
-      {invite && <div className="qb-inline-row"><span>초대 링크로 클래스에 참여할 수 있습니다.</span><button className="qb-button primary" onClick={() => accept('/api/classes/accept-invite', { token: invite })}>초대 수락</button></div>}
+      {invite && (invitePreview?.error
+        ? <div className="qb-inline-row"><span>{invitePreview.error}</span><button className="qb-button" onClick={dismiss}>닫기</button></div>
+        : <div className="qb-inline-row"><span>{invitePreview?.className ? <><b>{invitePreview.className}</b> · {roleNames[invitePreview.role]}(으)로 초대</> : '초대 링크로 클래스에 참여할 수 있습니다.'}</span><button className="qb-button primary" onClick={() => accept('/api/classes/accept-invite', { token: invite })}>참여하기</button></div>)}
       {invitations.map(entry => <div className="qb-inline-row" key={entry.id}><span>{entry.className} · {roleNames[entry.role]}</span><button className="qb-button" onClick={() => accept(`/api/auth/invitations/${entry.id}`)}>초대 수락</button></div>)}
     </div>
   );
@@ -497,10 +505,38 @@ export default function Workspace({ initialUser }) {
   const helpDialog = useRef(null);
   const notify = useCallback((message, type = 'success') => setToast({ message, type, id: ++toastSequence.current }), []);
   const { classes, invitations, loading } = useClassrooms(user, search, revision, notify);
+  // The class an invite link leads to, or why it no longer works.
+  const [invitePreview, setInvitePreview] = useState(null);
+  useEffect(() => {
+    setInvitePreview(null);
+    if (!invite) return;
+    let live = true;
+    api('/api/auth/invite-preview', { method: 'POST', body: { token: invite } })
+      .then(({ invite: item }) => live && setInvitePreview(item))
+      .catch(error => live && setInvitePreview({ error: error.message }));
+    return () => { live = false; };
+  }, [invite]);
+
+  function clearInvite() {
+    const url = new URL(window.location.href);
+    url.hash = '';
+    url.searchParams.delete('invite');
+    window.history.replaceState(null, '', url);
+    setInvite('');
+  }
+
+  // An invite link opened in a tab that already shows the app only changes the hash.
+  useEffect(() => {
+    function readInvite() {
+      const { hash, search: query } = window.location;
+      setInvite(new URLSearchParams(hash.slice(1)).get('invite') || new URLSearchParams(query).get('invite') || '');
+    }
+    readInvite();
+    window.addEventListener('hashchange', readInvite);
+    return () => window.removeEventListener('hashchange', readInvite);
+  }, []);
 
   useEffect(() => {
-    const { hash, search: query } = window.location;
-    setInvite(new URLSearchParams(hash.slice(1)).get('invite') || new URLSearchParams(query).get('invite') || '');
     if (initialUser !== undefined) return;
     api('/api/auth/me').then(({ user: current }) => {
       setUser(current);
@@ -631,13 +667,7 @@ export default function Workspace({ initialUser }) {
   async function accept(path, body) {
     try {
       const { class: item } = await api(path, { method: 'POST', body });
-      if (body?.token) {
-        const url = new URL(window.location.href);
-        url.hash = '';
-        url.searchParams.delete('invite');
-        window.history.replaceState(null, '', url);
-        setInvite('');
-      }
+      if (body?.token) clearInvite();
       setRevision(value => value + 1);
       navigate('classes', item);
       notify('클래스에 참여했습니다.');
@@ -650,7 +680,7 @@ export default function Workspace({ initialUser }) {
     { id: 'classes', label: '내 클래스', icon: SquareStack },
     { id: 'discover', label: '클래스 찾기', icon: Compass },
     ...(user?.role === 'admin' ? [{ id: 'admin', label: '계정 관리', icon: ShieldCheck }] : []),
-    ...(user && user.role !== 'student' ? [{ id: 'mcp', label: 'MCP 연결', icon: Workflow }] : []),
+    ...(user ? [{ id: 'mcp', label: 'MCP 연결', icon: Workflow }] : []),
   ];
   const listed = classes.filter(item => page === 'classes' ? item.role || item.canManage : item.visibility === 'public');
   let content;
@@ -658,7 +688,13 @@ export default function Workspace({ initialUser }) {
   if (user === undefined) {
     content = <main className="qb-loading"><Wordmark /><p role="status">학습실을 열고 있습니다.</p></main>;
   } else if (!user) {
-    content = <Entry onLogin={setUser} invite={invite} />;
+    content = <Entry onLogin={setUser} invite={invite} invitePreview={invitePreview} onInvited={(account, item) => {
+      clearInvite();
+      setRevision(value => value + 1);
+      navigate('classes', item, true);
+      setUser(account);
+      notify(`${item.name} 클래스에 들어왔습니다.`);
+    }} />;
   } else if (user.mustChangePassword) {
     content = <main className="qb-loading"><Wordmark /><PasswordForm user={user} onChange={setUser} notify={notify} onLogout={logout} /></main>;
   } else {
@@ -676,7 +712,7 @@ export default function Workspace({ initialUser }) {
           <div className="qb-side-bottom">
             <button className="qb-profile" aria-label="내 계정" onClick={() => navigate('account')}>
               <span className="qb-avatar">{user.name.slice(0, 1)}</span>
-              <span><b>{user.name}</b><small>{roleNames[user.role]}</small></span>
+              <span><b>{user.name}</b><small>{user.role === 'admin' ? roleNames.admin : user.username}</small></span>
               <Settings size={16} />
             </button>
             <button className="qb-sign-out qb-keyboard-trigger" onClick={() => helpDialog.current?.showModal()} aria-keyshortcuts="?"><Keyboard size={17} /><span>단축키</span></button>
@@ -689,11 +725,12 @@ export default function Workspace({ initialUser }) {
               {(page === 'classes' || page === 'discover') && <>
                 <header className="qb-page-heading">
                   <div><h1>{page === 'classes' ? '내 클래스' : '클래스 찾기'}</h1><p>{page === 'classes' ? '클래스를 열어 시험과 학습 자료를 확인하세요.' : '공개 클래스를 찾아 가입을 신청하세요.'}</p></div>
-                  {page === 'classes' && user.role !== 'student' && <button className="qb-button primary" onClick={() => setCreateOpen(open => !open)}><Plus size={18} /> 클래스 만들기</button>}
+                  {page === 'classes' && <button className="qb-button primary" onClick={() => setCreateOpen(open => !open)}><Plus size={18} /> 클래스 만들기</button>}
                 </header>
-                {page === 'classes' && <InviteSection invite={invite} invitations={invitations} accept={accept} />}
+                {page === 'classes' && <InviteSection invite={invite} invitePreview={invitePreview} invitations={invitations} accept={accept} dismiss={clearInvite} />}
                 {page === 'classes' && createOpen && <section className="qb-panel qb-create">
                   <h2>새 클래스</h2>
+                  <p className="qb-hint">만든 클래스에서는 내가 선생님(소유자)이 됩니다. 학생은 구성원 메뉴의 초대 링크로 부르세요.</p>
                   <form className="qb-form" onSubmit={createClass}>
                     <label>클래스 이름<input name="name" required maxLength="100" /></label>
                     <label>설명<textarea name="description" rows={3} maxLength="1000" /></label>
@@ -714,8 +751,8 @@ export default function Workspace({ initialUser }) {
                   </div>
                 )}
               </>}
-              {page === 'admin' && user.role === 'admin' && <><header className="qb-page-heading"><div><h1>계정 관리</h1><p>가입 신청을 검토하고 선생님과 학생 계정을 관리하세요.</p></div></header><AccountPanel api={api} notify={notify} /></>}
-              {page === 'mcp' && user.role !== 'student' && <><header className="qb-page-heading"><div><h1>MCP 연결</h1><p>외부 도구에서 클래스의 시험과 학습 자료를 관리하세요.</p></div></header><McpWorkspace api={api} notify={notify} /></>}
+              {page === 'admin' && user.role === 'admin' && <><header className="qb-page-heading"><div><h1>계정 관리</h1><p>가입 신청을 검토하고 계정을 관리하세요. 선생님·학생 역할은 클래스마다 정해집니다.</p></div></header><AccountPanel api={api} notify={notify} /></>}
+              {page === 'mcp' && <><header className="qb-page-heading"><div><h1>MCP 연결</h1><p>외부 도구에서 클래스의 시험과 학습 자료를 관리하세요.</p></div></header><McpWorkspace api={api} notify={notify} /></>}
               {page === 'account' && <><header className="qb-page-heading"><div><h1>내 계정</h1><p>{user.name} · {user.username}</p></div></header>
                 <div className="qb-account-stack">
                   <section className="qb-panel qb-display-settings" aria-labelledby="qb-display-title">
