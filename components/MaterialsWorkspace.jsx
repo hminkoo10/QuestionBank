@@ -7,7 +7,7 @@ import {
 } from 'lucide-react'
 import { isCardHeader, parseCardText } from '../lib/card-text.js'
 import { useUnsavedWarning } from './workspaceNavigation.js'
-import { readQuery, useHistoryNavigation, writeQuery } from './urlState.js'
+import { readRoute, useHistoryNavigation, useStartingRoute, writeRoute } from './urlState.js'
 import FlashcardStudy, { CardImage } from './FlashcardStudy'
 import CardDeckSheet from './CardDeckSheet.jsx'
 import ClassCopyDialog from "./ClassCopyDialog.jsx"
@@ -836,6 +836,9 @@ function MaterialsView({ classroom, user, api, notify }) {
   const shown = useRef(null)
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
+  // An address naming a material shows a loading skeleton until it opens, not the list first.
+  const start = useStartingRoute()
+  const [arriving, setArriving] = useState(() => Boolean(start.material))
   const route = '/api/classes/' + encodeURIComponent(classroom.id) + '/materials'
   const manage = !!classroom.canManage || user?.role === 'admin'
 
@@ -885,18 +888,20 @@ function MaterialsView({ classroom, user, api, notify }) {
     try {
       const result = await api(route + '/' + id)
       setSelection(result.material)
-      if (record) writeQuery({ material: id })
+      if (record) writeRoute({ material: id })
     } catch (reason) {
       notify(reason.message, 'error')
+      if (!record) writeRoute({ material: null }, { push: false })
     } finally {
       opening.current = null
       setLoading(null)
+      setArriving(false)
     }
   }, [api, route, notify])
 
   // Opens the material named in the address bar (a shared link, or the browser's back/forward).
   const showAddress = useCallback(() => {
-    const id = readQuery('material')
+    const id = readRoute().material
     setEditor(null)
     if (!id) {
       if (shown.current) setReload((value) => value + 1)
@@ -907,13 +912,13 @@ function MaterialsView({ classroom, user, api, notify }) {
     shown.current = selection?.id ?? null
   }, [selection])
   useEffect(() => {
-    if (readQuery('material')) showAddress()
+    if (readRoute().material) showAddress()
   }, [showAddress])
   useHistoryNavigation(showAddress)
 
   function close() {
     setSelection(null)
-    writeQuery({ material: null })
+    writeRoute({ material: null })
     setReload((value) => value + 1)
   }
 
@@ -925,7 +930,7 @@ function MaterialsView({ classroom, user, api, notify }) {
         : [material, ...previous]
     })
     setSelection(material)
-    writeQuery({ material: material.id })
+    writeRoute({ material: material.id })
   }
 
   function store(material, message) {
@@ -942,11 +947,12 @@ function MaterialsView({ classroom, user, api, notify }) {
   if (editor) {
     return <div className="qb-materials"><MaterialEditor key={editor.material?.id ?? editor.type} material={editor.material} type={editor.type} route={route} api={api} notify={notify} onClose={closeEditor} onSave={store} /></div>
   }
+  if (arriving && !selection) return <div className="qb-materials"><MotionSkeleton label="자료를 여는 중입니다." /></div>
   if (selection) return <div className="qb-materials"><MaterialDetails
     key={selection.id} material={selection} route={route + '/' + selection.id} api={api} notify={notify} manage={manage} user={user}
     onEdit={() => setEditor({ type: selection.type, material: selection })} onClose={close} onSave={store}
     onDuplicate={(material) => { cache(material); setEditor({ type: material.type, material }); notify('복제본을 초안으로 만들었습니다.') }}
-    onDelete={() => { setMaterials((list) => list.filter((item) => item.id !== selection.id)); setSelection(null); writeQuery({ material: null }, { push: false }); notify('자료를 삭제했습니다.') }}
+    onDelete={() => { setMaterials((list) => list.filter((item) => item.id !== selection.id)); setSelection(null); writeRoute({ material: null }, { push: false }); notify('자료를 삭제했습니다.') }}
   /></div>
 
   const visible = (materials ?? []).filter((material) => {

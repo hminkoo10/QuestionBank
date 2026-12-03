@@ -11,7 +11,8 @@ import MotionSkeleton from './MotionSkeleton.jsx';
 import MotionSetting from './MotionSetting.jsx';
 import { VisibilityCaption, VisibilityField } from './classVisibility.jsx';
 import { mayLeaveWorkspace } from './workspaceNavigation.js';
-import { readQuery, settleHistory, useHistoryNavigation, writeQuery } from './urlState.js';
+import { readRoute, RouteProvider, settleHistory, useHistoryNavigation, useStartingRoute, writeRoute } from './urlState.js';
+import { homeRoute } from '../lib/routes.js';
 
 const loadingWorkspace = () => <MotionSkeleton label="화면을 불러오는 중입니다." rows={2} />;
 const ExamWorkspace = dynamic(() => import('./ExamWorkspace.jsx'), { loading: loadingWorkspace });
@@ -328,7 +329,8 @@ const rejoinHints = {
 };
 
 function ClassPage({ classroom, user, notify, updateClass, goBack, onLeave }) {
-  const [selected, setSelected] = useState(() => new URLSearchParams(window.location.search).get('tab') || 'exams');
+  const start = useStartingRoute();
+  const [selected, setSelected] = useState(start.tab);
   const [leaving, setLeaving] = useState(false);
   // The owner hands the class to another teacher first (구성원 → 소유권 넘기기).
   const canLeave = Boolean(classroom.role) && classroom.role !== 'owner';
@@ -357,7 +359,7 @@ function ClassPage({ classroom, user, notify, updateClass, goBack, onLeave }) {
   const tab = visibleTabs.find(item => item.id === selected)?.id ?? visibleTabs[0].id;
   useHistoryNavigation(() => {
     setDirection(0);
-    setSelected(readQuery('tab') || 'exams');
+    setSelected(readRoute().tab);
   });
   useLayoutEffect(() => {
     const list = tabList.current;
@@ -386,7 +388,7 @@ function ClassPage({ classroom, user, notify, updateClass, goBack, onLeave }) {
     if (!mayLeaveWorkspace()) return false;
     setDirection(classTabs.findIndex(item => item.id === id) > classTabs.findIndex(item => item.id === tab) ? 1 : -1);
     setSelected(id);
-    writeQuery({ tab: id === 'exams' ? null : id, exam: null, attempt: null, material: null });
+    writeRoute({ tab: id, exam: null, attempt: null, material: null });
     return true;
   }, [tab]);
 
@@ -468,8 +470,6 @@ function ClassPage({ classroom, user, notify, updateClass, goBack, onLeave }) {
   );
 }
 
-const pages = ['classes', 'discover', 'admin', 'mcp', 'account'];
-
 // A notice that closes itself: it waits while the pointer or focus is on it, and slides out when it goes.
 function Toast({ toast, onClose }) {
   const [paused, setPaused] = useState(false);
@@ -500,11 +500,12 @@ function Toast({ toast, onClose }) {
   </div>;
 }
 
-export default function Workspace({ initialUser, signupApproval: initialApproval = false }) {
+export default function Workspace({ initialUser, initialRoute = homeRoute, initialClass = null, signupApproval: initialApproval = false }) {
   const [user, setUser] = useState(initialUser);
   const [signupApproval, setSignupApproval] = useState(initialApproval);
-  const [page, setPage] = useState('classes');
-  const [classroom, setClassroom] = useState(null);
+  // The server has already read the page and class the address names (app/[[...path]]/page.jsx).
+  const [page, setPage] = useState(initialRoute.page);
+  const [classroom, setClassroom] = useState(initialClass);
   const [toast, setToast] = useState(null);
   const toastSequence = useRef(0);
   const [invite, setInvite] = useState('');
@@ -567,7 +568,7 @@ export default function Workspace({ initialUser, signupApproval: initialApproval
     });
   }, [initialUser, notify]);
 
-  const openedClass = useRef(null);
+  const openedClass = useRef(initialClass?.id ?? null);
   useEffect(() => {
     openedClass.current = classroom?.id ?? null;
   }, [classroom]);
@@ -577,11 +578,11 @@ export default function Workspace({ initialUser, signupApproval: initialApproval
     let controller = new AbortController();
     // Shows the page and class named in the address bar: on load, and when back/forward moves between them.
     function show() {
-      const requested = readQuery('page');
-      setPage(pages.includes(requested) ? requested : 'classes');
+      const route = readRoute();
+      setPage(route.page);
       setSearch('');
       setSearchInput('');
-      const classId = readQuery('class');
+      const classId = route.class;
       if (!classId) {
         setClassroom(null);
         return;
@@ -590,9 +591,14 @@ export default function Workspace({ initialUser, signupApproval: initialApproval
       controller.abort();
       controller = new AbortController();
       api(`/api/classes/${encodeURIComponent(classId)}`, { signal: controller.signal }).then(({ class: item }) => {
-        if (readQuery('class') === classId && (item.role || item.canManage)) setClassroom(item);
+        if (readRoute().class !== classId) return;
+        if (item.role || item.canManage) setClassroom(item);
+        else writeRoute({ class: null }, { push: false });
       }).catch(error => {
-        if (error.name !== 'AbortError') notify(error.message, 'error');
+        if (error.name === 'AbortError') return;
+        notify(error.message, 'error');
+        // The list is what shows, so the address says so too.
+        if (readRoute().class === classId) writeRoute({ class: null }, { push: false });
       });
     }
     function historyMoved() {
@@ -600,7 +606,7 @@ export default function Workspace({ initialUser, signupApproval: initialApproval
         settleHistory(true);
         return;
       }
-      const classId = readQuery('class');
+      const classId = readRoute().class;
       if (openedClass.current && openedClass.current !== classId) setClassroom(null);
       show();
       settleHistory();
@@ -643,7 +649,7 @@ export default function Workspace({ initialUser, signupApproval: initialApproval
     setClassroom(item);
     setSearch('');
     setSearchInput('');
-    writeQuery({ page: next === 'classes' ? null : next, class: item?.id, tab: null, exam: null, attempt: null, material: null });
+    writeRoute({ page: next, class: item?.id ?? null, tab: 'exams', exam: null, attempt: null, material: null });
     window.scrollTo(0, 0);
   }
 
@@ -799,8 +805,8 @@ export default function Workspace({ initialUser, signupApproval: initialApproval
       </div>
     );
   }
-  return <>
+  return <RouteProvider value={initialRoute}>
     {content}
     {toast && <Toast key={toast.id} toast={toast} onClose={() => setToast(current => current?.id === toast.id ? null : current)} />}
-  </>;
+  </RouteProvider>;
 }
