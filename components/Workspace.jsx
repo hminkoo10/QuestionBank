@@ -328,7 +328,7 @@ const rejoinHints = {
   private: '다시 들어오려면 초대를 받아야 합니다.',
 };
 
-function ClassPage({ classroom, user, notify, updateClass, goBack, onLeave }) {
+function ClassPage({ classroom, user, notify, updateClass, goBack, onLeave, onDelete }) {
   const start = useStartingRoute();
   const [selected, setSelected] = useState(start.tab);
   const [leaving, setLeaving] = useState(false);
@@ -462,7 +462,7 @@ function ClassPage({ classroom, user, notify, updateClass, goBack, onLeave }) {
             {id === 'exams' && <ExamWorkspace classroom={classroom} user={user} api={api} notify={notify} />}
             {id === 'materials' && <MaterialsWorkspace classroom={classroom} user={user} api={api} notify={notify} />}
             {id === 'people' && <ClassPeople classroom={classroom} user={user} api={api} notify={notify} />}
-            {id === 'settings' && <ClassSettings classroom={classroom} api={api} notify={notify} onSave={updateClass} />}
+            {id === 'settings' && <ClassSettings classroom={classroom} user={user} api={api} notify={notify} onSave={updateClass} onDelete={onDelete} />}
           </>}
         </div>
       ))}
@@ -756,6 +756,10 @@ export default function Workspace({ initialUser, initialRoute = homeRoute, initi
             setRevision(value => value + 1);
             navigate('classes', null, true);
             notify(`${item.name} 클래스에서 나왔습니다.`);
+          }} onDelete={item => {
+            setRevision(value => value + 1);
+            navigate('classes', null, true);
+            notify(`${item.name} 클래스를 삭제했습니다.`);
           }} /> : (
             <>
               {(page === 'classes' || page === 'discover') && <>

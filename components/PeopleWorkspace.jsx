@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { Copy, Link2, Plus, Share2, UserRoundCheck } from 'lucide-react';
+import { Copy, Link2, Plus, Share2, Trash2, UserRoundCheck } from 'lucide-react';
 import { VisibilityField } from './classVisibility.jsx';
 
 const roles = { admin: '관리자', user: '일반', owner: '소유자', teacher: '선생님', student: '학생' };
@@ -359,7 +359,46 @@ export function ClassPeople({ classroom, user, api, notify }) {
   );
 }
 
-export function ClassSettings({ classroom, api, notify, onSave }) {
+// Only a site administrator sees this. The class's name, typed again, unlocks the button.
+function DeleteClass({ classroom, api, notify, onDelete }) {
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState('');
+  const [busy, setBusy] = useState(false);
+  const matches = typed.trim() === classroom.name.trim();
+  function close() {
+    setOpen(false);
+    setTyped('');
+  }
+  async function remove(event) {
+    event.preventDefault();
+    if (!matches || busy) return;
+    setBusy(true);
+    try {
+      await api(`/api/classes/${classroom.id}`, { method: 'DELETE', body: { confirm: typed } });
+      onDelete(classroom);
+    } catch (error) {
+      notify(error.message, 'error');
+      setBusy(false);
+    }
+  }
+  return <Panel title="클래스 삭제">
+    <div className="qb-delete-class">
+      <p>시험과 응시 기록, 학습 자료와 제출물, 카드 학습 기록, 구성원과 초대 링크까지 이 클래스의 모든 내용이 지워집니다. <b>삭제한 클래스는 되돌릴 수 없습니다.</b></p>
+      {open ? <form className="qb-form qb-delete-class-confirm" onSubmit={remove} onKeyDown={event => { if (event.key === 'Escape' && !busy) close(); }}>
+        <label><span>확인을 위해 클래스 이름 <b className="qb-delete-class-name">{classroom.name}</b>을(를) 입력하세요</span>
+          <input value={typed} onChange={event => setTyped(event.target.value)} autoFocus autoComplete="off" spellCheck={false} disabled={busy} aria-describedby="qb-delete-class-help" />
+        </label>
+        <small id="qb-delete-class-help">{matches ? '이름이 맞습니다. 삭제 버튼을 누르면 바로 지워집니다.' : '이름이 정확히 같아야 삭제 버튼이 켜집니다.'}</small>
+        <div className="qb-actions">
+          <button type="button" className="qb-button" onClick={close} disabled={busy}>취소</button>
+          <button className="qb-button qb-danger-button" disabled={!matches || busy}><Trash2 size={15} /> {busy ? '삭제하는 중…' : '클래스 영구 삭제'}</button>
+        </div>
+      </form> : <div><button type="button" className="qb-button qb-delete-class-open" onClick={() => setOpen(true)}><Trash2 size={15} /> 클래스 삭제…</button></div>}
+    </div>
+  </Panel>;
+}
+
+export function ClassSettings({ classroom, user, api, notify, onSave, onDelete }) {
   const [busy, setBusy] = useState(false);
   async function submit(event) {
     event.preventDefault();
@@ -388,5 +427,6 @@ export function ClassSettings({ classroom, api, notify, onSave }) {
     {classroom.role === 'owner' && <Panel title="클래스 나가기">
       <p className="qb-leave-hint">소유자는 바로 나갈 수 없습니다. <b>구성원</b>에서 다른 선생님에게 소유권을 넘기면 이 클래스에서 나갈 수 있습니다.</p>
     </Panel>}
+    {user?.role === 'admin' && onDelete && <DeleteClass classroom={classroom} api={api} notify={notify} onDelete={onDelete} />}
   </div>;
 }

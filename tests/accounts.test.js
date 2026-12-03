@@ -323,6 +323,22 @@ test('account lifecycle, class access, ownership, requests, and invitations', { 
     assert.equal(users.some(account => [studentId, teacherUser.id].includes(account.id)), false);
     assert.equal((await query('SELECT 1 FROM exam_attempts WHERE user_id = $1', [studentId])).rowCount, 0);
     assert.equal((await query('SELECT 1 FROM assignment_submissions WHERE student_id = $1', [studentId])).rowCount, 0);
+
+    // Only a site administrator deletes a class, after typing its name; everything in it goes too.
+    await mustFail(() => call(`admin/users/${replacementId}`, { cookie: adminCookie, method: 'DELETE' }), 409);
+    await mustFail(() => call(`classes/${privateClass.id}`, { cookie: replacementCookie, method: 'DELETE', input: { confirm: privateClass.name } }), 403);
+    await mustFail(() => call(`classes/${privateClass.id}`, { cookie: adminCookie, method: 'DELETE', input: { confirm: '다른 이름' } }), 400);
+    await mustFail(() => call(`classes/${privateClass.id}`, { cookie: adminCookie, method: 'DELETE', input: {} }), 400);
+    await mustFail(() => call(`classes/${randomUUID()}`, { cookie: adminCookie, method: 'DELETE', input: { confirm: privateClass.name } }), 404);
+    const removed = await call(`classes/${privateClass.id}`, { cookie: adminCookie, method: 'DELETE', input: { confirm: ` ${privateClass.name} ` } });
+    assert.deepEqual(removed.body, { ok: true, name: privateClass.name });
+    await mustFail(() => call(`classes/${privateClass.id}`, { cookie: adminCookie }), 404);
+    assert.equal((await call('classes', { cookie: replacementCookie })).body.classes.some(row => row.id === privateClass.id), false);
+    for (const [table, column, value] of [['exams', 'id', examId], ['class_materials', 'id', assignmentId], ['class_members', 'class_id', privateClass.id], ['class_invites', 'class_id', privateClass.id]]) {
+      assert.equal((await query(`SELECT 1 FROM ${table} WHERE ${column} = $1`, [value])).rowCount, 0, table);
+    }
+    // With the class gone its former owner no longer blocks deleting the account.
+    await call(`admin/users/${replacementId}`, { cookie: adminCookie, method: 'DELETE' });
   } finally {
     await getPool().end();
     await control.query(`DROP SCHEMA ${schema} CASCADE`);
