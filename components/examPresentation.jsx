@@ -219,21 +219,36 @@ export function passageInstruction(questions, passageId) {
 
 // A question as printed: shared passage, then the numbered question sentence with its score,
 // then the question's own passage, figure and table. `number` is given on the exam screens;
-// without it (editor preview, grading) the sentence stands alone.
+// without it (editor preview, grading) the sentence stands alone. With `annotationKey` (the
+// attempt screen) passages take notes; a question with no passage takes them on itself.
 export function QuestionBody({question, passage, annotationKey, number, instruction}) {
   const points = number != null && <>{" "}<span className="qb-exam-points">[{question.points}점]</span></>;
+  if (annotationKey && !passage && !question.passage) {
+    return <ReadingPassage key={question.id} kind="question" title="문제" storageKey={`${annotationKey}:stem:${question.id}`}>
+      <QuestionContent question={question} number={number} points={points} />
+    </ReadingPassage>;
+  }
   return <>
     {passage && <ReadingPassage key={passage.id} title={passage.title || "공통 지문"} showTitle={Boolean(passage.title)} instruction={instruction}
       storageKey={annotationKey && `${annotationKey}:${passage.id}`}>
       <ExamText passage>{passage.content}</ExamText>
     </ReadingPassage>}
+    <QuestionContent question={question} number={number} points={points}>
+      {question.passage && <ReadingPassage key={question.id} title="지문" className="qb-reading-own" storageKey={annotationKey && `${annotationKey}:question:${question.id}`}>
+        <ExamText passage>{question.passage}</ExamText>
+      </ReadingPassage>}
+    </QuestionContent>
+  </>;
+}
+
+// The question sentence, then `children` (its own passage), then its figure and table.
+function QuestionContent({question, number, points, children}) {
+  return <>
     {question.prompt?.trim() && <div className="qb-exam-stem">
       {number != null && <span className="qb-exam-stem-number">{number}.</span>}
       <ExamText trailing={points}>{question.prompt}</ExamText>
     </div>}
-    {question.passage && <ReadingPassage key={question.id} title="지문" className="qb-reading-own" storageKey={annotationKey && `${annotationKey}:question:${question.id}`}>
-      <ExamText passage>{question.passage}</ExamText>
-    </ReadingPassage>}
+    {children}
     {question.imageUrl && <div className="qb-exam-figure"><img src={question.imageUrl} alt="문항 참고 자료" /></div>}
     {question.table?.length > 0 && <div className="qb-exam-table-wrap">
       <table aria-label="문항 참고 표"><tbody>{question.table.map((row, index) =>

@@ -75,7 +75,9 @@ function readSaved(key) {
 
 // `instruction` is the line over a shared passage ("[1~3] 다음 글을 읽고 물음에 답하시오.");
 // `showTitle` prints the title centred over the text, as a titled passage on a paper.
-export default function ReadingPassage({ title, showTitle = false, instruction, className, storageKey, children }) {
+// `kind="question"` lays the same tools over a question that has no passage: its sentence,
+// figure and table become the text box, so every question on the attempt screen takes notes.
+export default function ReadingPassage({ title, showTitle = false, instruction, className, storageKey, kind = 'passage', children }) {
   const shared = useContext(PassageToolsContext);
   const fallback = useRef(null);
   const tools = shared ?? (fallback.current ??= createPassageTools());
@@ -97,6 +99,9 @@ export default function ReadingPassage({ title, showTitle = false, instruction, 
   const inkKey = storage && inkStorageKey(storage);
   const tool = storage ? tools.tool() : 'select';
   const drawing = tool !== 'select';
+  const question = kind === 'question';
+  const noun = question ? '문제' : '지문';
+  const Root = question ? 'div' : 'aside';
 
   function saveMarks(marks, value) {
     try { localStorage.setItem(storage, JSON.stringify({ note: value, marks })); } catch {}
@@ -205,13 +210,14 @@ export default function ReadingPassage({ title, showTitle = false, instruction, 
   const canRedo = Boolean(storage) && tools.canRedo(storage);
   const offWidth = inkWidthChanged(sheet.strokes, boxWidth);
   const notice = !inkStored ? '브라우저 저장 공간에 필기를 기록하지 못했습니다.' :
-    inkFull ? '이 지문에는 필기를 더 저장할 수 없습니다. 지우개로 일부를 지운 뒤 써 주세요.' :
+    inkFull ? `이 ${noun}에는 필기를 더 저장할 수 없습니다. 지우개로 일부를 지운 뒤 써 주세요.` :
     offWidth ? '화면 폭이나 글자 크기가 필기할 때와 달라 일부 필기가 글자와 어긋날 수 있습니다.' : '';
   // The reading size is set on the whole passage so its title scales with the text.
   return (
-    <aside className={'qb-exam-passage qb-reading-passage' + (className ? ' ' + className : '')} aria-label={title} style={{ '--qb-reading-size': size + 'px' }}>
+    <Root className={'qb-exam-passage qb-reading-passage' + (question ? ' qb-reading-question' : '') + (className ? ' ' + className : '')}
+      aria-label={question ? undefined : title} style={{ '--qb-reading-size': size + 'px' }}>
       {instruction && <p className="qb-reading-instruction">{instruction}</p>}
-      {!showTitle && <h4 className="qb-visually-hidden">{title}</h4>}
+      {!showTitle && !question && <h4 className="qb-visually-hidden">{title}</h4>}
       <div className="qb-reading-toolbar">
         {!!storage && <div className="qb-reading-marks">
           <div className="qb-exam-inline-actions" role="group" aria-label="필기 도구">
@@ -229,10 +235,10 @@ export default function ReadingPassage({ title, showTitle = false, instruction, 
               aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" disabled={!canRedo} onClick={() => tools.redo(storage)}><Redo2 size={15} /></button>
           </div>
         </div>}
-        <div className="qb-exam-inline-actions qb-reading-view" aria-label="지문 읽기 도구">
-          <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="지문 글자 작게" disabled={sizeIndex === 0} onClick={() => updateSize(sizeIndex - 1)}><Minus size={15} /></button>
-          <span className="qb-reading-fontsize" aria-label={`지문 글자 크기 ${size}`}>{size}</span>
-          <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="지문 글자 크게" disabled={sizeIndex === textSizes.length - 1} onClick={() => updateSize(sizeIndex + 1)}><Plus size={15} /></button>
+        <div className="qb-exam-inline-actions qb-reading-view" aria-label={`${noun} 읽기 도구`}>
+          <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label={`${noun} 글자 작게`} disabled={sizeIndex === 0} onClick={() => updateSize(sizeIndex - 1)}><Minus size={15} /></button>
+          <span className="qb-reading-fontsize" aria-label={`${noun} 글자 크기 ${size}`}>{size}</span>
+          <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label={`${noun} 글자 크게`} disabled={sizeIndex === textSizes.length - 1} onClick={() => updateSize(sizeIndex + 1)}><Plus size={15} /></button>
           {!!storage && <button type="button" className="qb-exam-button" aria-expanded={showNote} onClick={() => setShowNote(value => !value)}><NotebookPen size={15} /> 메모</button>}
         </div>
       </div>
@@ -244,9 +250,9 @@ export default function ReadingPassage({ title, showTitle = false, instruction, 
           onChange={strokes => commit({ ...sheetRef.current, strokes })} onFull={() => setInkFull(true)} />}
       </div>
       {showNote && <label className="qb-exam-field qb-reading-note">내 메모
-        <textarea rows={4} maxLength={6000} value={note} onChange={event => updateNote(event.target.value)} placeholder="이 지문에 대한 생각을 적어 두세요." />
+        <textarea rows={4} maxLength={6000} value={note} onChange={event => updateNote(event.target.value)} placeholder={`이 ${noun}에 대한 생각을 적어 두세요.`} />
         <small>이 브라우저에만 저장됩니다.</small>
       </label>}
-    </aside>
+    </Root>
   );
 }

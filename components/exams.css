@@ -611,6 +611,12 @@ html[data-motion=reduce] :is(.qb-exam-retry-feedback h4 svg, .qb-exam-retry-meda
 .qb-exam-sheet-body > .qb-reading-passage > :not(.qb-reading-content) { contain: inline-size; }
 .qb-exam-sheet-body > :is(.qb-reading-own, .qb-exam-figure, .qb-exam-table-wrap, .qb-exam-answer-field) { margin-inline-start: var(--qb-stem-indent); }
 .qb-exam-sheet-body > .qb-exam-stem + .qb-reading-own { margin-top: -4px; }
+/* A question with no passage is its own text box under the note tools: sentence, figure, table.
+   The figure is capped in em so strokes on it stay put when the text size changes. */
+.qb-reading-question .qb-reading-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: .95em; }
+.qb-reading-question .qb-reading-content > :is(.qb-exam-figure, .qb-exam-table-wrap) { margin-inline-start: var(--qb-stem-indent, 1.4em); }
+.qb-reading-question .qb-exam-stem > .qb-exam-text { line-height: 1.72; }
+.qb-reading-question .qb-exam-figure img { max-height: 21em; }
 
 /* Question sentence: bold 고딕 number hanging before 명조 text, the score after it. */
 .qb-exam-stem { display: flex; align-items: baseline; gap: .4em; color: var(--exam-print); font-family: var(--exam-serif); font-size: 16px; }

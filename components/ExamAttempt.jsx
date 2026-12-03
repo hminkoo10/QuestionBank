@@ -53,37 +53,36 @@ function elapsedText(seconds) {
 
 const Keys = ({keys}) => keys.map((key, index) => <span key={index}>{index > 0 && " + "}<kbd>{key}</kbd></span>);
 
-// Keys shown in the attempt's shortcut list; `ink` adds the passage or PDF note tools.
-function shortcutRows(pdf, ink) {
+// Keys shown in the attempt's shortcut list, with the note tools every question has.
+function shortcutRows(pdf) {
   return [
     [[["←"], ["→"]], pdf ? "이전·다음 문항 (PDF 화면 밖에서)" : "이전·다음 문항"],
     [[["1"], ["9"]], "답 번호 고르기", "–"],
     [[["F"]], "다시 볼 문항 표시"],
-    ...(ink ? [
-      [[["H"]], pdf ? "형광펜" : "선택한 글 형광펜 표시 (선택한 글이 없으면 형광펜 도구)"],
-      [[["P"]], "펜"],
-      [[["E"]], "지우개"],
-      [[["V"], ["Esc"]], pdf ? "이동 (필기 끄기)" : "선택·스크롤 (필기 끄기)"],
-      [[["Ctrl/⌘", "Z"]], "되돌리기"],
-      [[["Ctrl/⌘", "Shift", "Z"], ["Ctrl", "Y"]], "다시 실행"],
-    ] : []),
+    [[["H"]], pdf ? "형광펜" : "선택한 글 형광펜 표시 (선택한 글이 없으면 형광펜 도구)"],
+    [[["P"]], "펜"],
+    [[["E"]], "지우개"],
+    [[["V"], ["Esc"]], pdf ? "이동 (필기 끄기)" : "선택·스크롤 (필기 끄기)"],
+    [[["Ctrl/⌘", "Z"]], "되돌리기"],
+    [[["Ctrl/⌘", "Shift", "Z"], ["Ctrl", "Y"]], "다시 실행"],
     [[["Ctrl/⌘", "S"]], "답안 바로 저장"],
   ];
 }
 
-function ScanSheet({questions, answers, flags, current, navigate, pdf, ink}) {
+function ScanSheet({questions, answers, flags, current, navigate, pdf}) {
   return <section aria-label="답안표" className="qb-exam-omr">
     <div className="qb-exam-subhead"><h3>OMR 답안표</h3><span>{questions.filter(item => hasAnswer(answers[item.id])).length} / {questions.length}</span></div>
     <p>{[
       [<><kbd>←</kbd> <kbd>→</kbd></>, "문항 이동"],
       [<><kbd>1</kbd>–<kbd>9</kbd></>, "답 고르기"],
       [<kbd>F</kbd>, "다시 볼 문항"],
-      ...(ink ? [[<kbd>H</kbd>, "형광펜"], [<kbd>P</kbd>, "펜"]] : []),
+      [<kbd>H</kbd>, "형광펜"],
+      [<kbd>P</kbd>, "펜"],
     ].map(([keys, label], index) => <span key={label}>{index > 0 && " · "}<span className="qb-exam-keyhint">{keys} {label}</span></span>)}</p>
     <details className="qb-exam-shortcuts">
       <summary>단축키 모두 보기</summary>
       <dl>
-        {shortcutRows(pdf, ink).map(([combos, label, joiner = " / "]) => <div key={label}>
+        {shortcutRows(pdf).map(([combos, label, joiner = " / "]) => <div key={label}>
           <dt>{combos.map((keys, index) => <span key={index}>{index > 0 && joiner}<Keys keys={keys} /></span>)}</dt>
           <dd>{label}</dd>
         </div>)}
@@ -395,7 +394,6 @@ export default function ExamAttempt({exam, attempt, api, endpoint, onBack}) {
   if (!question) return <div className="qb-exam-panel"><p>시험에 문항이 없습니다.</p><button type="button" className="qb-exam-button" onClick={onBack}>시험 상세로 돌아가기</button></div>;
 
   const pdf = exam.format === "pdf";
-  const ink = pdf || exam.passages.length > 0 || exam.questions.some(item => item.passage);
   const number = questionNumber(question, current);
   // The score sits after the question sentence, as on the paper; with no sentence (a PDF exam) it stays in the tag.
   const printed = Boolean(question.prompt?.trim());
@@ -426,7 +424,7 @@ export default function ExamAttempt({exam, attempt, api, endpoint, onBack}) {
         </div>
       </section>
       <aside className="qb-exam-panel qb-exam-attempt-side">
-        <ScanSheet questions={exam.questions} answers={answers} flags={flags} current={current} navigate={navigate} pdf={pdf} ink={ink} />
+        <ScanSheet questions={exam.questions} answers={answers} flags={flags} current={current} navigate={navigate} pdf={pdf} />
         <div className="qb-exam-save-line"><span role="status">{status}</span>{status === "저장 실패" && <button type="button" className="qb-exam-back" onClick={persist}>다시 저장</button>}</div>
       </aside>
   </>;
