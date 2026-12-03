@@ -20,7 +20,9 @@ export const useAiAssistant = () => useContext(AssistantContext);
 
 class Failure extends Error {}
 
-export function AiAssistantProvider({exam, attempt, endpoint, children}) {
+// `askable` limits the questions that may be asked about (한 문제씩 풀기: those already checked),
+// with `grades` their scores so far; without a launcher, only the buttons open the chat.
+export function AiAssistantProvider({exam, attempt, endpoint, children, askable = null, grades: shownGrades = null, launcher: withLauncher = true}) {
   const [status, setStatus] = useState(null);
   const [open, setOpen] = useState(false);
   const [shown, setShown] = useState(false);
@@ -32,7 +34,7 @@ export function AiAssistantProvider({exam, attempt, endpoint, children}) {
   const controller = useRef(null);
   const opener = useRef(null);
   const launcher = useRef(null);
-  const visible = Boolean(endpoint && attempt.resultsVisible);
+  const visible = Boolean(endpoint && (attempt.resultsVisible || askable));
 
   useEffect(() => {
     if (!visible) return undefined;
@@ -46,10 +48,12 @@ export function AiAssistantProvider({exam, attempt, endpoint, children}) {
   useEffect(() => () => controller.current?.abort(), []);
 
   const available = visible && Boolean(status?.available);
-  const grades = attempt.grades ?? {};
-  const missed = useCallback(question => Number.isFinite(grades[question.id]?.score) && grades[question.id].score < question.points, [grades]);
-  const current = exam.questions.find(item => item.id === questionId)
-    ?? exam.questions.find(missed) ?? exam.questions[0];
+  const grades = shownGrades ?? attempt.grades ?? {};
+  const missed = question => Number.isFinite(grades[question.id]?.score) && grades[question.id].score < question.points;
+  const askableKey = askable?.join(",") ?? null;
+  const canAsk = useCallback(id => askableKey === null || askableKey.split(",").includes(id), [askableKey]);
+  const questions = exam.questions.filter(item => canAsk(item.id));
+  const current = questions.find(item => item.id === questionId) ?? questions.find(missed) ?? questions[0];
 
   const ask = useCallback((id, from) => {
     opener.current = from ?? null;
@@ -117,14 +121,14 @@ export function AiAssistantProvider({exam, attempt, endpoint, children}) {
     }
   }
 
-  const value = useMemo(() => available ? {ask} : null, [available, ask]);
+  const value = useMemo(() => available ? {ask, canAsk} : null, [available, ask, canAsk]);
   return <AssistantContext value={value}>
     {children}
-    {available && !open && <button ref={launcher} type="button" className="qb-ai-launcher" onClick={event => ask(null, event.currentTarget)}>
+    {available && withLauncher && !open && <button ref={launcher} type="button" className="qb-ai-launcher" onClick={event => ask(null, event.currentTarget)}>
       <Sparkles size={18} aria-hidden="true" /> AI 도우미
     </button>}
     {available && shown && current && <ChatPanel
-      open={open} exam={exam} question={current} missed={missed(current)} thread={threads[current.id] ?? []}
+      open={open} exam={exam} questions={questions} question={current} missed={missed(current)} thread={threads[current.id] ?? []}
       draft={drafts[current.id] ?? ""} setDraft={text => setDrafts(all => ({...all, [current.id]: text}))}
       busy={busy} error={error?.id === current.id ? error.message : ""} remaining={status.remaining} dailyLimit={status.dailyLimit}
       onPick={id => { setQuestionId(id); setError(null); }}
@@ -143,7 +147,7 @@ function suggestions(question, missed) {
   ].filter(Boolean);
 }
 
-function ChatPanel({open, exam, question, missed, thread, draft, setDraft, busy, error, remaining, dailyLimit, onPick, onSend, onStop, onClose, onClear}) {
+function ChatPanel({open, exam, questions, question, missed, thread, draft, setDraft, busy, error, remaining, dailyLimit, onPick, onSend, onStop, onClose, onClear}) {
   const titleId = useId();
   const panel = useRef(null);
   const log = useRef(null);
@@ -195,7 +199,7 @@ function ChatPanel({open, exam, question, missed, thread, draft, setDraft, busy,
         <label className="qb-ai-question">
           <span className="qb-visually-hidden">물어볼 문항</span>
           <select value={question.id} onChange={event => onPick(event.target.value)}>
-            {exam.questions.map((item, position) => <option key={item.id} value={item.id}>{questionNumber(item, position)}번 문항</option>)}
+            {questions.map(item => <option key={item.id} value={item.id}>{questionNumber(item, exam.questions.indexOf(item))}번 문항</option>)}
           </select>
         </label>
       </div>
@@ -245,7 +249,7 @@ function ChatPanel({open, exam, question, missed, thread, draft, setDraft, busy,
 // The "물어보기" button beside a question's explanation. Shown only while the helper is on.
 export function AskAiButton({questionId}) {
   const assistant = useAiAssistant();
-  if (!assistant) return null;
+  if (!assistant?.canAsk(questionId)) return null;
   return <button type="button" className="qb-ai-ask" onClick={event => assistant.ask(questionId, event.currentTarget)}>
     <Sparkles size={15} aria-hidden="true" /> AI 도우미에게 물어보기
   </button>;

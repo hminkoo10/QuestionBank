@@ -1,7 +1,7 @@
 "use client";
 
 import {useCallback, useEffect, useRef, useState} from "react";
-import {ArrowLeft, ArrowRight, CalendarDays, ClipboardList, Clock3, Copy, Download, FileText, NotebookPen, Plus, RefreshCw, RotateCcw, Search, Trash2} from "lucide-react";
+import {ArrowLeft, ArrowRight, CalendarDays, ClipboardList, Clock3, Copy, Download, FileText, ListChecks, NotebookPen, Plus, RefreshCw, RotateCcw, Search, Trash2} from "lucide-react";
 import ExamAttempt, {AttemptReview} from "./ExamAttempt";
 import ExamEditor from "./ExamEditor";
 import ExamPdfViewer from "./ExamPdfViewer.jsx";
@@ -259,6 +259,8 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
   const bestScore = scored.length ? Math.max(...scored.map(attempt => attempt.score)) : null;
   const bestAttempt = practice && scored.length > 1 ? scored.find(attempt => attempt.score === bestScore) : null;
   const [confirming, setConfirming] = useState(false);
+  // 한 문제씩 풀기: a practice attempt graded question by question.
+  const [oneByOne, setOneByOne] = useState(false);
   const confirmHeading = useRef(null);
   const startButton = useRef(null);
   useEffect(() => {
@@ -300,8 +302,10 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
 
   // A practice exam without a time limit starts at once; with one, students confirm first as for an exam.
   const startLabel = practice ? attempts.length ? "다시 풀기" : "모의시험 시작" : "시험 시작";
-  function requestStart() {
-    if (practice && !exam.settings.durationMinutes) perform("start", "", onBegin);
+  const begin = each => perform("start", "", () => onBegin({oneByOne: each}));
+  function requestStart(each = false) {
+    setOneByOne(each);
+    if (practice && !exam.settings.durationMinutes) begin(each);
     else setConfirming(true);
   }
 
@@ -311,13 +315,17 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
       <div className="qb-exam-inline-actions">
         {canManage && <button type="button" className="qb-exam-button qb-exam-primary" onClick={onEdit}>시험 편집</button>}
         {Boolean(running) && <button type="button" className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} onClick={() => perform("resume", "", () => onView(running.id))}>이어서 응시 <ArrowRight size={16} /></button>}
-        {!running && startable && <button type="button" ref={startButton} className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} aria-expanded={practice && !exam.settings.durationMinutes ? undefined : confirming} aria-controls={practice && !exam.settings.durationMinutes ? undefined : "qb-exam-start-confirm"} onClick={requestStart}>
+        {!running && startable && practice && <button type="button" className="qb-exam-button qb-exam-one-by-one" disabled={Boolean(pending)} onClick={() => requestStart(true)}
+          title="한 문제를 풀고 다음을 누르면 바로 채점하고 해설을 보여 줘요">
+          <ListChecks size={16} aria-hidden="true" /> 한 문제씩 풀기
+        </button>}
+        {!running && startable && <button type="button" ref={startButton} className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} aria-expanded={practice && !exam.settings.durationMinutes ? undefined : confirming} aria-controls={practice && !exam.settings.durationMinutes ? undefined : "qb-exam-start-confirm"} onClick={() => requestStart(false)}>
           {pending === "start" ? "시작하는 중…" : <>{practice && attempts.length > 0 && <RotateCcw size={15} />}{startLabel} <ArrowRight size={16} /></>}
         </button>}
       </div>
     </header>
     {confirming && !running && startable && <section id="qb-exam-start-confirm" className="qb-exam-panel qb-exam-start-confirm qb-reveal" aria-labelledby="qb-exam-start-title" onKeyDown={event => event.key === "Escape" && cancelStart()}>
-      <h3 id="qb-exam-start-title" ref={confirmHeading} tabIndex={-1}>{practice ? "모의시험을 시작할까요?" : "시험을 시작할까요?"}</h3>
+      <h3 id="qb-exam-start-title" ref={confirmHeading} tabIndex={-1}>{oneByOne ? "한 문제씩 풀기를 시작할까요?" : practice ? "모의시험을 시작할까요?" : "시험을 시작할까요?"}</h3>
       <ul>
         {Number.isFinite(numberQuestions) && <li><strong>문항</strong>{numberQuestions}개</li>}
         <li><strong>제한 시간</strong>{exam.settings.durationMinutes ? `${exam.settings.durationMinutes}분 · 시작하면 바로 시간이 흐릅니다` : "없음"}</li>
@@ -326,10 +334,11 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
           <li><strong>응시 기회</strong>{exam.settings.maxAttempts - attempts.length}회 남음{exam.settings.maxAttempts - attempts.length === 1 ? " · 이번이 마지막입니다" : ""}</li>}
         {exam.settings.closesAt && !canManage && <li><strong>마감</strong>{dateText(exam.settings.closesAt)}</li>}
       </ul>
-      <p className="qb-exam-muted">답안은 입력할 때마다 저장되고, 제출하기 전까지 고칠 수 있습니다.{practice ? " 제출하면 바로 점수와 해설을 볼 수 있습니다." : ""}</p>
+      <p className="qb-exam-muted">{oneByOne ? "한 문제를 풀고 다음을 누르면 바로 채점하고 정답과 해설을 보여 줍니다. 채점한 문항의 답은 바꿀 수 없어요."
+        : `답안은 입력할 때마다 저장되고, 제출하기 전까지 고칠 수 있습니다.${practice ? " 제출하면 바로 점수와 해설을 볼 수 있습니다." : ""}`}</p>
       <div className="qb-exam-inline-actions">
         <button type="button" className="qb-exam-button" onClick={cancelStart}>취소</button>
-        <button type="button" className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} onClick={() => perform("start", "", onBegin)}>{pending === "start" ? "시작하는 중…" : "시작하기"} <ArrowRight size={16} /></button>
+        <button type="button" className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} onClick={() => begin(oneByOne)}>{pending === "start" ? "시작하는 중…" : "시작하기"} <ArrowRight size={16} /></button>
       </div>
     </section>}
     {error && <p className="qb-exam-error" role="alert">{error}</p>}
@@ -341,7 +350,7 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
     {active === "info" && <>
       <section className="qb-exam-panel qb-exam-stack">
         <div className="qb-exam-subhead"><h3>시험 정보</h3>{(canManage || (state === "open" && running)) && <PdfLinks endpoint={endpoint} exam={exam} teacher={canManage} attemptId={canManage ? undefined : running.id} />}</div>
-        {practice && <p className="qb-exam-practice-note"><NotebookPen size={16} aria-hidden="true" /> 모의시험은 횟수 제한 없이 언제든 다시 풀 수 있고, 제출하면 바로 점수·정답·해설을 확인합니다.</p>}
+        {practice && <p className="qb-exam-practice-note"><NotebookPen size={16} aria-hidden="true" /> 모의시험은 횟수 제한 없이 언제든 다시 풀 수 있고, 제출하면 바로 점수·정답·해설을 확인합니다. <b>한 문제씩 풀기</b>를 고르면 문항마다 바로 채점해 줘요.</p>}
         {exam.description && <ExamText>{exam.description}</ExamText>}
         {canManage && exam.format === "pdf" && exam.documents?.question && <>
           <button type="button" className="qb-exam-button" aria-expanded={preview} onClick={() => setPreview(value => !value)}>
@@ -428,9 +437,9 @@ function ClassExams({classroom, api, notify}) {
     }
   }, [api, base, fallBackToIndex]);
 
-  const loadAttempt = useCallback(async (examId, attemptId, {record = true} = {}) => {
+  const loadAttempt = useCallback(async (examId, attemptId, {record = true, oneByOne = false} = {}) => {
     const endpoint = `${base}/${examId}/attempts`;
-    const result = attemptId ? await api(`${endpoint}/${attemptId}`) : await api(endpoint, method("POST"));
+    const result = attemptId ? await api(`${endpoint}/${attemptId}`) : await api(endpoint, method("POST", oneByOne ? {oneByOne: true} : undefined));
     setView({name: "attempt", ...result});
     if (record) writeRoute({exam: examId, attempt: result.attempt.id});
   }, [api, base]);
@@ -472,15 +481,16 @@ function ClassExams({classroom, api, notify}) {
     open(exam.id);
   }
 
-  // Leaving an attempt or its results returns to the exam, or starts a fresh practice attempt on "restart".
+  // Leaving an attempt or its results returns to the exam, or starts a fresh practice attempt on
+  // "restart" ("restart-one" for 한 문제씩 풀기 again).
   function leaveAttempt(examId, next) {
-    if (next !== "restart") {
+    if (next !== "restart" && next !== "restart-one") {
       open(examId);
       return;
     }
     setError("");
     setDetailsLoading(examId);
-    loadAttempt(examId)
+    loadAttempt(examId, null, {oneByOne: next === "restart-one"})
       .catch(failure => {
         setError(failure.message || "모의시험을 다시 시작하지 못했습니다.");
         open(examId);
@@ -493,7 +503,7 @@ function ClassExams({classroom, api, notify}) {
     {(detailsLoading && view.name !== "index") || view.name === "opening" ? <div className="qb-exam-panel qb-exam-empty" role="status"><p>시험 정보를 불러오는 중입니다.</p></div> :
       view.name === "index" ? <ExamIndex teacher={classroom.canManage} exams={exams} studentCount={studentCount} loading={loading} opening={detailsLoading} refresh={refresh} onOpen={open} onCreate={() => setView({name: "edit"})} /> :
         view.name === "edit" ? <ExamEditor key={view.exam?.id ?? "new"} base={base} exam={view.exam} api={api} onBack={view.exam?.id ? () => open(view.exam.id) : back} onSaved={saved} /> :
-          view.name === "detail" ? <Details key={view.detail.exam.id} detail={view.detail} classroom={classroom} api={api} endpoint={`${base}/${view.detail.exam.id}`} notify={notify} onBack={back} onEdit={() => setView({name: "edit", exam: view.detail.exam})} onOpen={open} onRemoved={back} onBegin={() => loadAttempt(view.detail.exam.id)} onView={id => loadAttempt(view.detail.exam.id, id)} /> :
+          view.name === "detail" ? <Details key={view.detail.exam.id} detail={view.detail} classroom={classroom} api={api} endpoint={`${base}/${view.detail.exam.id}`} notify={notify} onBack={back} onEdit={() => setView({name: "edit", exam: view.detail.exam})} onOpen={open} onRemoved={back} onBegin={options => loadAttempt(view.detail.exam.id, null, options)} onView={id => loadAttempt(view.detail.exam.id, id)} /> :
             view.attempt.status === "active" ? <ExamAttempt key={view.attempt.id} exam={view.exam} attempt={view.attempt} api={api} endpoint={`${base}/${view.exam.id}`} onBack={next => leaveAttempt(view.exam.id, next)} /> :
               <AttemptReview key={view.attempt.id} exam={view.exam} attempt={view.attempt} endpoint={`${base}/${view.exam.id}`} onBack={next => leaveAttempt(view.exam.id, next)} />}
   </section>;
