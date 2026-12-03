@@ -5,7 +5,7 @@ import {ArrowUp, Ban, RotateCcw, Sparkles, Square, TriangleAlert, X} from "lucid
 import AiMarkdown from "./AiMarkdown.jsx";
 import {readEvents} from "./aiAnswer.js";
 import {questionNumber} from "./examPresentation";
-import {MAX_HISTORY_MESSAGES, MAX_MESSAGE_LENGTH, WARNING_LIMIT} from "../lib/ai-options.js";
+import {HISTORY_ANSWER_LENGTH, MAX_HISTORY_MESSAGES, MAX_MESSAGE_LENGTH, WARNING_LIMIT} from "../lib/ai-options.js";
 import "./ai-assistant.css";
 
 // The AI helper on an exam's results, like a support chat on a website: a small launcher at the
@@ -14,7 +14,6 @@ import "./ai-assistant.css";
 
 const AssistantContext = createContext(null);
 // What goes back to the AI with each question; the server keeps the newest messages within it.
-const HISTORY_ANSWER_LENGTH = 8000;
 
 export const useAiAssistant = () => useContext(AssistantContext);
 
@@ -76,7 +75,7 @@ export function AiAssistantProvider({exam, attempt, endpoint, children, askable 
     // Off-topic questions and their warnings are not part of the conversation the AI sees.
     const history = (threads[id] ?? []).filter(message => message.role !== "warning" && !message.offTopic);
     const messages = [...history, {role: "user", content}].slice(-MAX_HISTORY_MESSAGES)
-      .map(message => ({role: message.role, content: message.content.slice(0, HISTORY_ANSWER_LENGTH)}));
+      .map(message => ({role: message.role, content: message.content.slice(0, HISTORY_ANSWER_LENGTH), ...(message.sig ? {sig: message.sig} : {})}));
     const update = change => setThreads(all => ({...all, [id]: change(all[id] ?? [])}));
     update(thread => [...thread, {role: "user", content}, {role: "assistant", content: ""}]);
     setDrafts(all => ({...all, [id]: ""}));
@@ -112,6 +111,10 @@ export function AiAssistantProvider({exam, attempt, endpoint, children, askable 
           warned = true;
           setStatus(value => ({...value, warnings: event.warnings, blocked: event.blocked}));
           update(thread => [...thread.slice(0, -2), {role: "user", content, offTopic: true}, {role: "warning", content: event.message}]);
+        } else if (event.type === "done" && event.turn) {
+          // The server's signature on this answer: it goes back with the next question.
+          const now = answer;
+          update(thread => [...thread.slice(0, -1), {role: "assistant", content: now, sig: event.turn}]);
         } else if (event.type === "error") throw new Failure(event.message);
       }
       if (!answer && !warned) throw new Failure("AI 답변이 끊겼어요. 다시 물어봐 주세요.");
