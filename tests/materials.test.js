@@ -217,6 +217,9 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
     };
     assert.deepEqual((await assignmentRow(student.cookie)).row.progress, { submittedAt: null, score: null, graded: false });
     await call(`${assignmentPath}/submissions`, { method: 'POST', cookie: student.cookie, input: { content: '답변' } });
+    // Teachers may hand in their own answer like a student; it stays out of the student counts.
+    const teacherOwn = await call(`${assignmentPath}/submissions`, { method: 'POST', cookie: teacher.cookie, input: { content: '선생님 풀이' } });
+    assert.equal(teacherOwn.submission.studentId, teacher.id);
     const teacherListing = await assignmentRow(teacher.cookie);
     assert.equal(teacherListing.studentCount, 1);
     assert.deepEqual(teacherListing.row.progress, { submitted: 1, toGrade: 1 });

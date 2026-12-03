@@ -62,24 +62,26 @@ function LiveSetup({ material, pending, onCreate }) {
   )
 }
 
-function LiveLobby({ room, manage, pending, onAction }) {
+// `host` is a teacher running the room. A teacher who did not open it may also join and play.
+function LiveLobby({ room, host, canJoin, pending, onAction }) {
   const joined = !!room.me
   return (
     <div className="qb-live-hero qb-live-enter">
       <div className="qb-live-orb qb-live-orb-pulse"><Users size={31} strokeWidth={1.8} aria-hidden="true" /></div>
-      <h2>{manage ? '참가를 기다리는 중' : joined ? '참가했어요' : '퀴즈에 참가하세요'}</h2>
-      <p>{manage ? '학생에게 이 카드 세트에서 실시간 퀴즈를 열도록 안내해 주세요.' : joined ? '선생님이 퀴즈를 시작하면 첫 문제가 나타납니다.' : '같은 클래스 학생들과 실시간으로 암기카드를 풀어 보세요.'}</p>
+      <h2>{host ? '참가를 기다리는 중' : joined ? '참가했어요' : '퀴즈에 참가하세요'}</h2>
+      <p>{host ? '학생에게 이 카드 세트에서 실시간 퀴즈를 열도록 안내해 주세요.' : joined ? '선생님이 퀴즈를 시작하면 첫 문제가 나타납니다.' : '같은 클래스 학생들과 실시간으로 암기카드를 풀어 보세요.'}</p>
       <div className="qb-live-lobby-meta">
         <span aria-live="polite"><Users size={17} /> {room.participantsCount}명 참가</span>
         <span><Flag size={16} /> {room.questionCount}문제</span>
         <span><Clock3 size={17} /> 문제당 {room.secondsPerQuestion}초</span>
       </div>
-      {manage ? (
+      {host ? <div className="qb-live-lobby-actions">
         <Button primary disabled={!!pending} onClick={() => onAction('start')}><Play size={17} /> {pending === 'start' ? '시작 중…' : '퀴즈 시작'}</Button>
-      ) : !joined ? (
+        {canJoin && <Button disabled={!!pending} onClick={() => onAction('join')}><ArrowRight size={18} /> {pending === 'join' ? '참가 중…' : '학생처럼 참가하기'}</Button>}
+      </div> : !joined ? (
         <Button primary disabled={!!pending} onClick={() => onAction('join')}><ArrowRight size={18} /> {pending === 'join' ? '참가 중…' : '참가하기'}</Button>
       ) : <span className="qb-live-confirmed"><Check size={17} /> 참가 완료</span>}
-      {manage && !!room.participants?.length && <ul className="qb-live-roster" aria-label="참가 학생">
+      {host && !!room.participants?.length && <ul className="qb-live-roster" aria-label="참가 학생">
         {room.participants.map((person) => <li key={person.id}>{person.name}</li>)}
       </ul>}
     </div>
@@ -303,6 +305,8 @@ export default function CardLive({ material, route, api, manage, user, notify, o
   }
 
   const phase = setup ? null : room?.phase
+  // A teacher who joined a room as a player sees the student screens; the rest run the room.
+  const host = manage && !room?.me
   return (
     <section className="qb-live" aria-label="실시간 암기카드 퀴즈" ref={stageRef} tabIndex={-1}>
       <header className="qb-live-top">
@@ -321,7 +325,7 @@ export default function CardLive({ material, route, api, manage, user, notify, o
       {!loaded ? <div className="qb-live-wait" aria-live="polite">대기실을 확인하는 중…</div>
         : !phase ? manage ? <LiveSetup material={material} pending={pending} onCreate={(data) => perform('create', data)} /> :
           <div className="qb-live-hero qb-live-enter"><div className="qb-live-orb"><Radio size={33} /></div><h2>열린 실시간 퀴즈가 없어요</h2><p>선생님이 대기실을 열면 여기에 나타납니다.</p></div>
-        : phase === 'lobby' ? <LiveLobby room={room} manage={manage} pending={pending} onAction={perform} />
+        : phase === 'lobby' ? <LiveLobby room={room} host={host} canJoin={manage && !room.hostedByMe} pending={pending} onAction={perform} />
           : phase === 'ended' ? <div className="qb-live-finish qb-live-enter">
             <div className="qb-live-hero"><div className="qb-live-orb"><Medal size={34} strokeWidth={1.7} /></div><h2>퀴즈가 끝났어요</h2>
               {room.me && <p>{room.me.correctAnswers}문제 정답 · {room.me.score}점</p>}
@@ -329,7 +333,7 @@ export default function CardLive({ material, route, api, manage, user, notify, o
             </div>
             <Scoreboard room={room} user={user} final />
           </div> :
-            <LiveQuestion key={room.id + ':' + room.questionNumber + ':' + phase} room={room} user={user} manage={manage} pending={pending} clockOffset={clockOffset} onAction={perform} onAnswer={(choiceId) => perform('answer', { questionId: room.question.id, choiceId })} />}
+            <LiveQuestion key={room.id + ':' + room.questionNumber + ':' + phase} room={room} user={user} manage={host} pending={pending} clockOffset={clockOffset} onAction={perform} onAnswer={(choiceId) => perform('answer', { questionId: room.question.id, choiceId })} />}
     </section>
   )
 }

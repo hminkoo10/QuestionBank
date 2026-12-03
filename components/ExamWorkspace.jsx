@@ -309,8 +309,8 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
       <div><button type="button" className="qb-exam-back" onClick={onBack}><ArrowLeft size={16} /> 시험 목록</button><div className="qb-exam-card-title"><h2>{exam.title}</h2>{practice && <PracticeTag />}<span className={`qb-exam-tag qb-exam-state-${state}`}>{stateLabel}</span></div><p>{exam.subjectLabel || exam.subject} · {classroom.name}</p></div>
       <div className="qb-exam-inline-actions">
         {canManage && <button type="button" className="qb-exam-button qb-exam-primary" onClick={onEdit}>시험 편집</button>}
-        {!canManage && Boolean(running) && <button type="button" className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} onClick={() => perform("resume", "", () => onView(running.id))}>이어서 응시 <ArrowRight size={16} /></button>}
-        {!canManage && !running && startable && <button type="button" ref={startButton} className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} aria-expanded={practice && !exam.settings.durationMinutes ? undefined : confirming} aria-controls={practice && !exam.settings.durationMinutes ? undefined : "qb-exam-start-confirm"} onClick={requestStart}>
+        {Boolean(running) && <button type="button" className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} onClick={() => perform("resume", "", () => onView(running.id))}>이어서 응시 <ArrowRight size={16} /></button>}
+        {!running && startable && <button type="button" ref={startButton} className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} aria-expanded={practice && !exam.settings.durationMinutes ? undefined : confirming} aria-controls={practice && !exam.settings.durationMinutes ? undefined : "qb-exam-start-confirm"} onClick={requestStart}>
           {pending === "start" ? "시작하는 중…" : <>{practice && attempts.length > 0 && <RotateCcw size={15} />}{startLabel} <ArrowRight size={16} /></>}
         </button>}
       </div>
@@ -365,8 +365,10 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
           {!exam.publishedAt && <button type="button" disabled={Boolean(pending)} className="qb-exam-button qb-exam-text-danger" onClick={remove}><Trash2 size={15} /> 초안 삭제</button>}
         </div>
       </section>}
-      {!canManage && <section className="qb-exam-panel qb-exam-stack">
+      {/* Teachers can take a published exam like a student; their attempts stay out of the results. */}
+      {(!canManage || exam.publishedAt || attempts.length > 0) && <section className="qb-exam-panel qb-exam-stack">
         <h3>내 응시 기록</h3>
+        {canManage && <p className="qb-exam-muted">선생님도 학생처럼 직접 풀어 볼 수 있습니다. 선생님의 응시는 학생 응시 결과와 통계에 포함되지 않습니다.</p>}
         {attempts.length === 0 && <p className="qb-exam-muted">{practice ? "아직 풀어 보지 않았습니다. 부담 없이 시작해 보세요." : "아직 응시하지 않았습니다."}</p>}
         {practice && scored.length > 0 && <dl className="qb-exam-stats qb-exam-practice-stats">
           <Stat label="최고 점수"><strong>{bestScore}</strong> / {scored[0].maxScore}점</Stat>

@@ -241,6 +241,13 @@
   width: 96px;
 }
 
+.qb-live-lobby-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+}
+
 .qb-live-lobby-meta {
   color: var(--live-muted);
   flex-wrap: wrap;

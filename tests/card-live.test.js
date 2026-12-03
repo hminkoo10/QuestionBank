@@ -47,8 +47,9 @@ test('live cards use server timing, hold scores through reveal, and accept one r
     const second = await actor('박학생', 'student');
     const outsider = await actor('외부인', 'student');
     const { rows: [{ id: classId }] } = await query("INSERT INTO classes (name) VALUES ('교실') RETURNING id");
-    await query("INSERT INTO class_members (class_id,user_id,role) VALUES ($1,$2,'owner'),($1,$3,'student'),($1,$4,'student')",
-      [classId, teacher.id, student.id, second.id]);
+    const coTeacher = await actor('최교사', 'teacher');
+    await query("INSERT INTO class_members (class_id,user_id,role) VALUES ($1,$2,'owner'),($1,$3,'student'),($1,$4,'student'),($1,$5,'teacher')",
+      [classId, teacher.id, student.id, second.id, coTeacher.id]);
 
     const materialPath = `classes/${classId}/materials`;
     const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aJEsAAAAASUVORK5CYII=';
@@ -71,6 +72,12 @@ test('live cards use server timing, hold scores through reveal, and accept one r
     assert.equal(lobby.questionCount, 2);
     await fails(() => call(teacher, live, 'POST', { secondsPerQuestion: 5 }), 409);
     assert.ok((await call(student, `${live}/join`, 'POST', { roomId })).room.me);
+    // A teacher who did not open the room may play like a student; the host runs it instead.
+    assert.equal(lobby.hostedByMe, true);
+    await fails(() => call(teacher, `${live}/join`, 'POST', { roomId }), 409);
+    const { room: coTeacherView } = await call(coTeacher, `${live}/join`, 'POST', { roomId });
+    assert.equal(coTeacherView.hostedByMe, false);
+    assert.equal(coTeacherView.me.name, '최교사');
     const { room: started } = await call(teacher, `${live}/start`, 'POST', { roomId });
     assert.equal(started.phase, 'question');
     assert.equal(started.questionNumber, 1);
