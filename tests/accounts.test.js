@@ -215,6 +215,41 @@ test('account lifecycle, class access, ownership, requests, and invitations', { 
     assert.equal(contenders.filter(result => result.status === 'fulfilled').length, 1);
     assert.equal(contenders.find(result => result.status === 'rejected').reason.status, 410);
 
+    // Three levels of visibility: an open class is joined at once, a public one asks
+    // its teachers, a private one stays out of the list.
+    await mustFail(() => call('classes', { cookie: adminCookie, method: 'POST', input: { name: '잘못된 반', visibility: 'everyone' } }), 400);
+    const { body: { class: openClass } } = await call('classes', { cookie: adminCookie, method: 'POST', input: {
+      name: '누구나 영어반', visibility: 'open',
+    }, status: 201 });
+    const listedIds = (await call('classes', { cookie: extraCookie })).body.classes.map(row => row.id);
+    assert.ok(listedIds.includes(openClass.id) && listedIds.includes(classroom.id));
+    assert.equal(listedIds.includes(privateClass.id), false);
+    const extraId = (await call('auth/me', { cookie: extraCookie })).body.user.id;
+    const joinedOpen = await call(`classes/${openClass.id}/join`, { cookie: extraCookie, method: 'POST' });
+    assert.equal(joinedOpen.body.status, 'approved');
+    assert.equal(joinedOpen.body.class.role, 'student');
+    // Members leave by removing themselves; an open class can be joined again.
+    await call(`classes/${openClass.id}/members/${extraId}`, { cookie: extraCookie, method: 'DELETE' });
+    assert.equal((await call(`classes/${openClass.id}`, { cookie: extraCookie })).body.class.role, null);
+    assert.equal((await call(`classes/${openClass.id}/join`, { cookie: extraCookie, method: 'POST' })).body.class.role, 'student');
+    await mustFail(() => call(`classes/${openClass.id}/members/${adminUser.id}`, { cookie: adminCookie, method: 'DELETE' }), 400);
+    await mustFail(() => call(`classes/${openClass.id}/members/${adminUser.id}`, { cookie: extraCookie, method: 'DELETE' }), 400);
+
+    // A public class that becomes open lets in the requests still waiting.
+    const { body: { class: listedClass } } = await call('classes', { cookie: adminCookie, method: 'POST', input: {
+      name: '승인제 국어반', visibility: 'public',
+    }, status: 201 });
+    assert.equal((await call(`classes/${listedClass.id}/join`, { cookie: studentCookie, method: 'POST' })).body.status, 'pending');
+    await call(`classes/${listedClass.id}`, { cookie: adminCookie, method: 'PATCH', input: { visibility: 'open' } });
+    assert.equal((await call(`classes/${listedClass.id}`, { cookie: studentCookie })).body.class.role, 'student');
+    assert.equal((await call(`classes/${listedClass.id}/members`, { cookie: adminCookie })).body.requests.length, 0);
+    // Leaving a public class clears the old approval, so joining asks again.
+    await call(`classes/${listedClass.id}`, { cookie: adminCookie, method: 'PATCH', input: { visibility: 'public' } });
+    await call(`classes/${listedClass.id}/members/${studentId}`, { cookie: studentCookie, method: 'DELETE' });
+    const afterLeaving = (await call(`classes/${listedClass.id}`, { cookie: studentCookie })).body.class;
+    assert.deepEqual([afterLeaving.role, afterLeaving.requestStatus], [null, null]);
+    assert.equal((await call(`classes/${listedClass.id}/join`, { cookie: studentCookie, method: 'POST' })).body.status, 'pending');
+
     await call(`admin/users/${studentId}`, { cookie: adminCookie, method: 'PATCH', input: { status: 'disabled' } });
     assert.equal((await call('auth/me', { cookie: studentCookie })).body.user, null);
     await mustFail(() => login(student.username, student.password), 403);

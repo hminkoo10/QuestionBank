@@ -5,11 +5,12 @@ import { flushSync } from 'react-dom';
 import dynamic from 'next/dynamic';
 import {
   ArrowLeft, ArrowRight, BookOpen, Check, ChevronRight, CircleAlert, ClipboardList,
-  Compass, Keyboard, Layers3, LockKeyhole, LogOut, Plus, Search, Settings,
+  Compass, Keyboard, Layers3, LogOut, Plus, Search, Settings,
   ShieldCheck, SquareStack, Users, Workflow, X,
 } from 'lucide-react';
 import MotionSkeleton from './MotionSkeleton.jsx';
 import MotionSetting from './MotionSetting.jsx';
+import { VisibilityCaption, VisibilityField } from './classVisibility.jsx';
 import { reducedMotion } from './motion.js';
 import { mayLeaveWorkspace } from './workspaceNavigation.js';
 import { readQuery, settleHistory, useHistoryNavigation, writeQuery } from './urlState.js';
@@ -216,7 +217,7 @@ function ClassCard({ classroom, onOpen, onJoin, index = 0 }) {
     <article className="qb-class-card" style={{ '--i': Math.min(index, 12) }}>
       <div className="qb-class-top">
         <span className="qb-class-icon"><BookOpen size={22} strokeWidth={1.8} /></span>
-        <span className="qb-class-caption">{classroom.visibility === 'private' ? <><LockKeyhole size={13} /> 비공개</> : '공개'}</span>
+        <span className="qb-class-caption"><VisibilityCaption value={classroom.visibility} /></span>
       </div>
       <h3>{classroom.name}</h3>
       {classroom.description && <p>{classroom.description}</p>}
@@ -224,6 +225,8 @@ function ClassCard({ classroom, onOpen, onJoin, index = 0 }) {
       <div className="qb-class-bottom">
         {member ? (
           <><span>{roleNames[classroom.role] || '관리자'}</span><button onClick={() => onOpen(classroom)} className="qb-link qb-class-card-action" aria-label={`${classroom.name} 열기`}>클래스 열기 <ArrowRight size={15} /></button></>
+        ) : classroom.visibility === 'open' ? (
+          <button onClick={() => onJoin(classroom)} className="qb-link qb-class-card-action" aria-label={`${classroom.name} 참여하기`}>참여하기 <ArrowRight size={15} /></button>
         ) : classroom.requestStatus === 'pending' ? (
           <span>가입 승인 대기 중</span>
         ) : (
@@ -320,8 +323,31 @@ function KeyboardHelp({ dialog, classroom, classSearch }) {
   );
 }
 
-function ClassPage({ classroom, user, notify, updateClass, goBack }) {
+const rejoinHints = {
+  open: '언제든 다시 참여할 수 있습니다.',
+  public: '다시 들어오려면 가입 신청 후 승인을 받아야 합니다.',
+  private: '다시 들어오려면 초대를 받아야 합니다.',
+};
+
+function ClassPage({ classroom, user, notify, updateClass, goBack, onLeave }) {
   const [selected, setSelected] = useState(() => new URLSearchParams(window.location.search).get('tab') || 'exams');
+  const [leaving, setLeaving] = useState(false);
+  // The owner hands the class to another teacher first (구성원 → 소유권 넘기기).
+  const canLeave = Boolean(classroom.role) && classroom.role !== 'owner';
+
+  async function leave() {
+    if (!mayLeaveWorkspace()) return;
+    const role = classroom.role === 'teacher' ? ' 선생님 권한도 함께 없어집니다.' : '';
+    if (!window.confirm(`'${classroom.name}' 클래스에서 나갈까요?${role} ${rejoinHints[classroom.visibility] ?? ''}`)) return;
+    setLeaving(true);
+    try {
+      await api(`/api/classes/${classroom.id}/members/${user.id}`, { method: 'DELETE' });
+      onLeave(classroom);
+    } catch (error) {
+      notify(error.message, 'error');
+      setLeaving(false);
+    }
+  }
   const tabButtons = useRef(new Map());
   const tabList = useRef(null);
   const indicator = useRef(null);
@@ -431,6 +457,7 @@ function ClassPage({ classroom, user, notify, updateClass, goBack }) {
       <header className="qb-page-heading qb-class-heading">
         <div className="qb-heading-icon"><BookOpen size={24} strokeWidth={1.7} /></div>
         <div><h1>{classroom.name}</h1>{classroom.description && <p>{classroom.description}</p>}</div>
+        {canLeave && <button type="button" className="qb-button small qb-leave-class" disabled={leaving} onClick={leave}><LogOut size={14} /> {leaving ? '나가는 중…' : '클래스 나가기'}</button>}
       </header>
       <div className="qb-tabs" ref={tabList} role="tablist" aria-label="클래스 메뉴" onKeyDown={navigateTabs}>
         {visibleTabs.map(({ id, label, icon: Icon }, index) => (
@@ -659,9 +686,14 @@ export default function Workspace({ initialUser, signupApproval: initialApproval
 
   async function join(item) {
     try {
-      await api(`/api/classes/${item.id}/join`, { method: 'POST' });
+      const { status, class: joined } = await api(`/api/classes/${item.id}/join`, { method: 'POST' });
       setRevision(value => value + 1);
-      notify('클래스에 가입을 신청했습니다.');
+      if (status === 'approved' && joined) {
+        navigate('classes', joined);
+        notify(`${joined.name} 클래스에 참여했습니다.`);
+      } else {
+        notify('클래스에 가입을 신청했습니다.');
+      }
     } catch (error) {
       notify(error.message, 'error');
     }
@@ -685,7 +717,7 @@ export default function Workspace({ initialUser, signupApproval: initialApproval
     ...(user?.role === 'admin' ? [{ id: 'admin', label: '계정 관리', icon: ShieldCheck }] : []),
     ...(user ? [{ id: 'mcp', label: 'MCP 연결', icon: Workflow }] : []),
   ];
-  const listed = classes.filter(item => page === 'classes' ? item.role || item.canManage : item.visibility === 'public');
+  const listed = classes.filter(item => page === 'classes' ? item.role || item.canManage : item.visibility !== 'private');
   let content;
 
   if (user === undefined) {
@@ -723,21 +755,25 @@ export default function Workspace({ initialUser, signupApproval: initialApproval
           </div>
         </aside>
         <main className="qb-main" id="workspace" tabIndex={-1}>
-          {classroom ? <ClassPage key={classroom.id} classroom={classroom} user={user} notify={notify} updateClass={item => { setClassroom(item); setRevision(value => value + 1); }} goBack={() => navigate('classes')} /> : (
+          {classroom ? <ClassPage key={classroom.id} classroom={classroom} user={user} notify={notify} updateClass={item => { setClassroom(item); setRevision(value => value + 1); }} goBack={() => navigate('classes')} onLeave={item => {
+            setRevision(value => value + 1);
+            navigate('classes', null, true);
+            notify(`${item.name} 클래스에서 나왔습니다.`);
+          }} /> : (
             <>
               {(page === 'classes' || page === 'discover') && <>
                 <header className="qb-page-heading">
-                  <div><h1>{page === 'classes' ? '내 클래스' : '클래스 찾기'}</h1><p>{page === 'classes' ? '클래스를 열어 시험과 학습 자료를 확인하세요.' : '공개 클래스를 찾아 가입을 신청하세요.'}</p></div>
+                  <div><h1>{page === 'classes' ? '내 클래스' : '클래스 찾기'}</h1><p>{page === 'classes' ? '클래스를 열어 시험과 학습 자료를 확인하세요.' : '공개 클래스에는 바로 참여하고, 일부 공개 클래스에는 가입을 신청하세요.'}</p></div>
                   {page === 'classes' && <button className="qb-button primary" onClick={() => setCreateOpen(open => !open)}><Plus size={18} /> 클래스 만들기</button>}
                 </header>
                 {page === 'classes' && <InviteSection invite={invite} invitePreview={invitePreview} invitations={invitations} accept={accept} dismiss={clearInvite} />}
                 {page === 'classes' && createOpen && <section className="qb-panel qb-create">
                   <h2>새 클래스</h2>
-                  <p className="qb-hint">만든 클래스에서는 내가 선생님(소유자)이 됩니다. 학생은 구성원 메뉴의 초대 링크로 부르세요.</p>
+                  <p className="qb-hint">만든 클래스에서는 내가 선생님(소유자)이 됩니다. 학생은 공개 범위에 따라 클래스 찾기에서 들어오거나, 구성원 메뉴의 초대 링크로 부를 수 있습니다.</p>
                   <form className="qb-form" onSubmit={createClass}>
                     <label>클래스 이름<input name="name" required maxLength="100" /></label>
                     <label>설명<textarea name="description" rows={3} maxLength="1000" /></label>
-                    <label>공개 범위<select name="visibility"><option value="private">비공개</option><option value="public">공개</option></select></label>
+                    <VisibilityField defaultValue="private" />
                     <div className="qb-actions"><button className="qb-button primary" disabled={creating}>클래스 만들기</button><button type="button" className="qb-button" onClick={() => setCreateOpen(false)}>취소</button></div>
                   </form>
                 </section>}
