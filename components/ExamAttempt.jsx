@@ -9,6 +9,7 @@ import {BASE_READING_SIZE, createPassageTools} from "./passageInk.js";
 import {attemptShortcut, isTypingTarget} from "./examShortcuts.js";
 import {AnswerText, ChoiceLegend, CountUp, ExamText, NUMBERS, PdfLinks, QuestionBody, TYPES, choiceLayout, choiceText, examPdfUrl, method, passageInstruction, questionNumber} from "./examPresentation";
 import ExamRetry, {PracticeRestartButton, RetryLauncher} from "./ExamRetry.jsx";
+import {AiAssistantProvider, AskAiButton, useAiAssistant} from "./AiAssistant.jsx";
 
 const hasAnswer = answer => Array.isArray(answer) ? answer.length > 0 : Boolean(answer?.trim());
 
@@ -97,8 +98,23 @@ function ScanSheet({questions, answers, flags, current, navigate, pdf}) {
   </section>;
 }
 
+// The explanation row of a reviewed question, with the AI helper's button beside it. With the
+// helper on, a question without an explanation still gets the row, so it can be asked about.
+function ExplanationRow({question}) {
+  const assistant = useAiAssistant();
+  if (!question.explanation && !assistant) return null;
+  return <div className="qb-exam-explanation"><dt>해설</dt><dd>
+    {question.explanation ? <ExamText>{question.explanation}</ExamText> : <span className="qb-exam-muted">등록된 해설이 없어요. AI 도우미가 직접 풀이해 드려요.</span>}
+    <AskAiButton questionId={question.id} />
+  </dd></div>;
+}
+
 // onBack("restart") asks the exam workspace to start a fresh attempt of a practice exam.
-export function AttemptReview({exam, attempt, endpoint, onBack}) {
+export function AttemptReview(props) {
+  return <AiAssistantProvider exam={props.exam} attempt={props.attempt} endpoint={props.endpoint}><ReviewScreen {...props} /></AiAssistantProvider>;
+}
+
+function ReviewScreen({exam, attempt, endpoint, onBack}) {
   const [mistakes, setMistakes] = useState(false);
   const [showOriginal, setShowOriginal] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -157,7 +173,7 @@ export function AttemptReview({exam, attempt, endpoint, onBack}) {
               <dl>
                 <div><dt>내 답안</dt><dd><AnswerText question={question} answer={attempt.answers?.[question.id]} /></dd></div>
                 {question.correct?.length > 0 && <div><dt>정답</dt><dd>{question.type === "short" ? <ExamText>{question.correct.join(" 또는 ")}</ExamText> : <AnswerText question={question} answer={question.correct} />}</dd></div>}
-                {question.explanation && <div><dt>해설</dt><dd><ExamText>{question.explanation}</ExamText></dd></div>}
+                <ExplanationRow question={question} />
                 {grade?.feedback && <div><dt>피드백</dt><dd><ExamText>{grade.feedback}</ExamText></dd></div>}
               </dl>
             </div>

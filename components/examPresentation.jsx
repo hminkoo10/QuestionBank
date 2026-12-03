@@ -73,6 +73,11 @@ function markupNodes(tokens, offset = 0) {
 
 const isBox = token => token.type === "box" || token.type === "pre";
 
+// Exam markup inside a line of other text (math, bold, code, underline), as in an AI helper's answer.
+export function ExamInline({text}) {
+  return <>{markupNodes(parseExamMarkup(text))}</>;
+}
+
 // A passage set as paragraphs, one per source line, so prose can indent each paragraph's first
 // line as a printed paper does. The line breaks stay in the DOM between the paragraphs, so
 // character offsets (saved highlights) are the same as for the text set in one block.

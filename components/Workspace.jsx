@@ -19,6 +19,7 @@ const ExamWorkspace = dynamic(() => import('./ExamWorkspace.jsx'), { loading: lo
 const MaterialsWorkspace = dynamic(() => import('./MaterialsWorkspace.jsx'), { loading: loadingWorkspace });
 const McpWorkspace = dynamic(() => import('./MaterialsWorkspace.jsx').then(module => module.McpWorkspace), { loading: loadingWorkspace });
 const AccountPanel = dynamic(() => import('./PeopleWorkspace.jsx').then(module => module.AccountPanel), { loading: loadingWorkspace });
+const AiSettingsPanel = dynamic(() => import('./AiSettingsPanel.jsx'), { loading: loadingWorkspace });
 const ClassPeople = dynamic(() => import('./PeopleWorkspace.jsx').then(module => module.ClassPeople), { loading: loadingWorkspace });
 const ClassSettings = dynamic(() => import('./PeopleWorkspace.jsx').then(module => module.ClassSettings), { loading: loadingWorkspace });
 
@@ -711,7 +712,7 @@ export default function Workspace({ initialUser, initialRoute = homeRoute, initi
   const nav = [
     { id: 'classes', label: '내 클래스', icon: SquareStack },
     { id: 'discover', label: '클래스 찾기', icon: Compass },
-    ...(user?.role === 'admin' ? [{ id: 'admin', label: '계정 관리', icon: ShieldCheck }] : []),
+    ...(user?.role === 'admin' ? [{ id: 'admin', label: '관리', icon: ShieldCheck }] : []),
     ...(user ? [{ id: 'mcp', label: 'MCP 연결', icon: Workflow }] : []),
   ];
   const listed = classes.filter(item => page === 'classes' ? item.role || item.canManage : item.visibility !== 'private');
@@ -791,7 +792,7 @@ export default function Workspace({ initialUser, initialRoute = homeRoute, initi
                   </div>
                 )}
               </>}
-              {page === 'admin' && user.role === 'admin' && <><header className="qb-page-heading"><div><h1>계정 관리</h1><p>가입 신청을 검토하고 계정을 관리하세요. 선생님·학생 역할은 클래스마다 정해집니다.</p></div></header><AccountPanel api={api} notify={notify} /></>}
+              {page === 'admin' && user.role === 'admin' && <><header className="qb-page-heading"><div><h1>관리</h1><p>가입 신청과 계정, AI 도우미를 관리하세요. 선생님·학생 역할은 클래스마다 정해집니다.</p></div></header><AccountPanel api={api} notify={notify} /><AiSettingsPanel api={api} notify={notify} /></>}
               {page === 'mcp' && <><header className="qb-page-heading"><div><h1>MCP 연결</h1><p>외부 도구에서 클래스의 시험과 학습 자료를 관리하세요.</p></div></header><McpWorkspace api={api} notify={notify} /></>}
               {page === 'account' && <><header className="qb-page-heading"><div><h1>내 계정</h1><p>{user.name} · {user.username}</p></div></header>
                 <div className="qb-account-stack">

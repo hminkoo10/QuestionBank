@@ -1,0 +1,160 @@
+// The AI helper's answers: short markdown (paragraphs, lists, headings, tables, quotes, code)
+// with ==highlighter== marks, read into blocks for AiMarkdown.jsx. Read while the answer
+// streams, so an unclosed block simply runs to the end of the text.
+
+const itemPattern = /^(\s*)([-*+•]|\d{1,3}[.)])\s+(.*)$/;
+const fencePattern = /^\s*(```|~~~)/;
+const headingPattern = /^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/;
+const rulePattern = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
+const tableRow = line => /^\s*\|/.test(line);
+const quoteLine = line => /^\s{0,3}>/.test(line);
+const indentOf = line => /^\s*/.exec(line)[0].replace(/\t/g, "    ").length;
+const ordered = marker => /\d/.test(marker);
+
+// GPT-style models put math in \( \) and \[ \]; the exam markup reads $ and $$.
+export function normalizeAnswer(text) {
+  return String(text ?? "").replace(/\r\n?/g, "\n")
+    .replace(/\\\[([\s\S]+?)\\\]/g, (_, math) => `$$${math.trim()}$$`)
+    .replace(/\\\(([\s\S]+?)\\\)/g, (_, math) => `$${math.trim()}$`);
+}
+
+const startsBlock = line => fencePattern.test(line) || headingPattern.test(line) || rulePattern.test(line) || tableRow(line) || quoteLine(line) || itemPattern.test(line);
+
+function dedent(lines) {
+  const indent = Math.min(...lines.filter(line => line.trim()).map(indentOf));
+  return lines.map(line => line.replace(/\t/g, "    ").slice(Number.isFinite(indent) ? indent : 0));
+}
+
+function readList(lines, start) {
+  const first = itemPattern.exec(lines[start]);
+  const indent = indentOf(lines[start]);
+  const list = {type: "list", ordered: ordered(first[2]), start: Number.parseInt(first[2], 10) || 1, items: []};
+  let index = start;
+  const sameLevel = line => {
+    const match = itemPattern.exec(line ?? "");
+    return match && indentOf(line) <= indent + 1 && ordered(match[2]) === list.ordered;
+  };
+  while (index < lines.length) {
+    const line = lines[index];
+    const match = itemPattern.exec(line);
+    if (match && indentOf(line) <= indent + 1) {
+      if (ordered(match[2]) !== list.ordered) break;
+      list.items.push({text: match[3], rest: []});
+      index += 1;
+    } else if (!line.trim()) {
+      let next = index + 1;
+      while (next < lines.length && !lines[next].trim()) next += 1;
+      if (sameLevel(lines[next])) index = next;
+      else if (next < lines.length && indentOf(lines[next]) > indent + 1) {
+        list.items.at(-1).rest.push("");
+        index = next;
+      } else break;
+    } else if (indentOf(line) > indent + 1) {
+      list.items.at(-1).rest.push(line);
+      index += 1;
+    } else break;
+  }
+  for (const item of list.items) item.children = item.rest.length ? parseBlocks(dedent(item.rest)) : [];
+  return [list, index];
+}
+
+const cells = line => line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(cell => cell.trim());
+const separator = row => row.length > 0 && row.every(cell => /^:?-{2,}:?$/.test(cell));
+
+export function parseBlocks(lines) {
+  const blocks = [];
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index];
+    if (!line.trim()) {
+      index += 1;
+      continue;
+    }
+    const fence = fencePattern.exec(line);
+    if (fence) {
+      const body = [];
+      index += 1;
+      while (index < lines.length && !lines[index].trim().startsWith(fence[1])) body.push(lines[index++]);
+      index += 1;
+      blocks.push({type: "code", text: body.join("\n")});
+      continue;
+    }
+    const heading = headingPattern.exec(line);
+    if (heading) {
+      blocks.push({type: "heading", text: heading[1]});
+      index += 1;
+      continue;
+    }
+    if (rulePattern.test(line)) {
+      blocks.push({type: "rule"});
+      index += 1;
+      continue;
+    }
+    if (tableRow(line)) {
+      const rows = [];
+      while (index < lines.length && tableRow(lines[index])) rows.push(cells(lines[index++]));
+      const head = rows.length > 1 && separator(rows[1]) ? rows[0] : null;
+      blocks.push({type: "table", head, rows: rows.slice(head ? 2 : 0).filter(row => !separator(row))});
+      continue;
+    }
+    if (quoteLine(line)) {
+      const body = [];
+      while (index < lines.length && quoteLine(lines[index])) body.push(lines[index++].replace(/^\s{0,3}>\s?/, ""));
+      blocks.push({type: "quote", children: parseBlocks(body)});
+      continue;
+    }
+    if (itemPattern.test(line)) {
+      const [list, next] = readList(lines, index);
+      blocks.push(list);
+      index = next;
+      continue;
+    }
+    const body = [line.trim()];
+    index += 1;
+    while (index < lines.length && lines[index].trim() && !startsBlock(lines[index])) body.push(lines[index++].trim());
+    blocks.push({type: "paragraph", text: body.join("\n")});
+  }
+  return blocks;
+}
+
+// ==marks== outside `code`, so "a==b" in code stays as it is.
+const markPattern = /(`[^`\n]+`)|==(?=\S)([^=\n]+?)==/g;
+
+export function splitMarks(text) {
+  const parts = [];
+  let plain = "";
+  let position = 0;
+  for (const match of text.matchAll(markPattern)) {
+    plain += text.slice(position, match.index);
+    position = match.index + match[0].length;
+    if (match[1]) {
+      plain += match[1];
+      continue;
+    }
+    if (plain) parts.push({mark: false, text: plain});
+    parts.push({mark: true, text: match[2]});
+    plain = "";
+  }
+  plain += text.slice(position);
+  if (plain) parts.push({mark: false, text: plain});
+  return parts;
+}
+
+export const answerBlocks = text => parseBlocks(normalizeAnswer(text).split("\n"));
+
+// Reads `data:` events from a server-sent event stream.
+export async function* readEvents(body) {
+  const reader = body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const {value, done} = await reader.read();
+    if (done) break;
+    buffer += value.replace(/\r\n?/g, "\n");
+    let cut;
+    while ((cut = buffer.indexOf("\n\n")) >= 0) {
+      const data = buffer.slice(0, cut).split("\n").filter(line => line.startsWith("data:")).map(line => line.slice(5).replace(/^ /, "")).join("\n");
+      buffer = buffer.slice(cut + 2);
+      if (data) yield JSON.parse(data);
+    }
+  }
+}
