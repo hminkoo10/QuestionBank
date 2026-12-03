@@ -1,29 +1,69 @@
+/* A passage reads like a column of a printed exam: 명조 text straight on the white sheet, under
+   one quiet strip that holds the note and reading tools. */
 .qb-exam-passage.qb-reading-passage {
-  padding: clamp(13px, 2.2vw, 25px);
-  background: var(--paper);
-  border-color: var(--line);
-  border-radius: 9px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
 }
-.qb-reading-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
-.qb-exam-passage .qb-reading-toolbar h4 { margin: 0; color: var(--ink); font-weight: 720; font-size: 16px; }
-.qb-reading-fontsize { min-width: 2ch; color: var(--muted); font-variant-numeric: tabular-nums; text-align: center; }
+/* "[1~3] 다음 글을 읽고 물음에 답하시오." in bold 고딕, as over a passage set on a CSAT paper. */
+.qb-exam .qb-reading-instruction {
+  margin: 0 0 11px;
+  color: var(--exam-print, var(--ink));
+  font-family: var(--exam-sans, inherit);
+  font-size: 15.5px;
+  font-weight: 720;
+  letter-spacing: -.02em;
+  line-height: 1.5;
+}
+.qb-reading-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-bottom: 18px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--canvas);
+}
+.qb-reading-toolbar .qb-exam-inline-actions { gap: 2px; }
+.qb-reading-toolbar .qb-exam-button { min-height: 32px; padding: 4px 9px; border-color: transparent; background: transparent; color: var(--muted); font-size: 12.5px; }
+.qb-reading-toolbar .qb-exam-icon-button { width: 32px; padding: 4px; }
+.qb-reading-toolbar .qb-exam-button:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--paper); border-color: var(--line); color: var(--ink); }
+.qb-reading-toolbar .qb-reading-view { margin-inline-start: auto; }
+/* Without note tools (results, editor preview) only the text size is left: no strip around it. */
+.qb-reading-toolbar:not(:has(.qb-reading-marks)) { margin-bottom: 6px; padding: 0; border: 0; background: transparent; }
+.qb-reading-fontsize { min-width: 2.4ch; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; text-align: center; }
+.qb-exam-passage .qb-reading-title {
+  margin: 0 0 .75em;
+  color: var(--exam-print, var(--ink));
+  font-family: var(--exam-serif, serif);
+  font-size: calc(var(--qb-reading-size, 18px) * 1.04);
+  font-weight: 700;
+  letter-spacing: -.01em;
+  line-height: 1.5;
+  text-align: center;
+  word-break: keep-all;
+}
 /* Everything inside the text box is sized in em, so the whole layout scales with the text size
    and pen strokes (stored in em) stay on their words. */
 .qb-reading-content {
   position: relative;
   max-width: 38em;
-  margin-inline: auto;
-  color: var(--ink);
+  color: var(--exam-print, var(--ink));
+  font-family: var(--exam-serif, serif);
   font-size: var(--qb-reading-size, 18px);
 }
-.qb-reading-content .qb-exam-text { font-size: 1em; line-height: 1.9; letter-spacing: -.018em; word-break: keep-all; overflow-wrap: break-word; }
+.qb-reading-content .qb-exam-text { font-size: 1em; line-height: 1.8; }
 .qb-reading-content pre { font-size: .85em; padding: .78em; }
-.qb-reading-content .qb-exam-box { margin: .78em 0 .33em; padding: 1em .78em .67em; }
 .qb-reading-content .qb-exam-text :not(pre) > code { padding: .06em .28em; }
 .qb-reading-content[data-drawing] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-.qb-reading-marks { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 7px 12px; margin: -4px 0 10px; }
-.qb-reading-note { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
-.qb-reading-notice { margin: -2px 0 10px; color: var(--muted); font-size: 12.5px; }
+.qb-reading-marks { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
+.qb-reading-marks > .qb-exam-inline-actions + .qb-exam-inline-actions { padding-inline-start: 10px; border-inline-start: 1px solid var(--line); }
+.qb-reading-note { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }
+.qb-reading-notice { margin: -8px 0 14px; color: var(--muted); font-size: 12.5px; }
 ::highlight(qb-exam-reading) { background: #ffeeb0; color: #1e232c; }
 
 .qb-reading-ink {
@@ -43,7 +83,9 @@
 
 /* Phones: tool buttons show only their icons; their names stay for screen readers. */
 @media (max-width: 520px) {
-  .qb-reading-tool { width: 36px; padding: 6px; }
+  .qb-reading-toolbar :is(.qb-reading-tool, .qb-reading-mark) { width: 34px; padding: 4px; }
+  .qb-reading-mark > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .qb-reading-marks > .qb-exam-inline-actions + .qb-exam-inline-actions { padding-inline-start: 0; border-inline-start: 0; }
   .qb-reading-tool > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 

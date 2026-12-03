@@ -7,26 +7,30 @@ import ExamPdfViewer from "./ExamPdfViewer.jsx";
 import {PassageToolsContext} from "./ReadingPassage.jsx";
 import {createPassageTools} from "./passageInk.js";
 import {attemptShortcut, isTypingTarget} from "./examShortcuts.js";
-import {AnswerText, CountUp, ExamText, NUMBERS, PdfLinks, QuestionBody, TYPES, examPdfUrl, method, questionNumber} from "./examPresentation";
+import {AnswerText, ChoiceLegend, CountUp, ExamText, NUMBERS, PdfLinks, QuestionBody, TYPES, choiceLayout, choiceText, examPdfUrl, method, passageInstruction, questionNumber} from "./examPresentation";
 import ExamRetry, {PracticeRestartButton, RetryLauncher} from "./ExamRetry.jsx";
 
 const hasAnswer = answer => Array.isArray(answer) ? answer.length > 0 : Boolean(answer?.trim());
 
+// Choices laid out as on a test paper: the circled number, then the text; picking one fills its number.
 function ChoiceInput({question, answer, setAnswer, pdf}) {
   const multiple = question.type === "multiple";
-  const inline = Boolean(question.inlineChoices);
-  return <fieldset className={"qb-exam-attempt-choices" + (inline ? " qb-exam-attempt-choices-inline" : "")}>
-    <legend>{inline ? multiple ? "본문에 표시된 번호 중 해당하는 것을 모두 고르세요." : "본문에 표시된 번호 중 답을 고르세요." : multiple ? "해당하는 선택지를 모두 고르세요." : "답안 하나를 고르세요."}</legend>
-    {question.choices.map((choice, index) => <label key={index} className={answer?.includes(index) ? "qb-exam-choice-selected" : ""}>
-      <input
-        aria-label={inline || !choice ? `${index + 1}번` : `${index + 1}번 ${choice}`}
-        type={multiple ? "checkbox" : "radio"}
-        checked={Boolean(answer?.includes(index))}
-        name={multiple ? undefined : `answer-${question.id}`}
-        onChange={() => setAnswer(multiple ? answer?.includes(index) ? answer.filter(value => value !== index) : [...(answer ?? []), index].sort((a, b) => a - b) : [index])}
-      />
-      <span>{NUMBERS[index] ?? index + 1}</span>{!inline && choice && (!pdf || ![NUMBERS[index], String(index + 1), `${index + 1}번`].includes(choice)) && <ExamText>{choice}</ExamText>}
-    </label>)}
+  const {marksOnly, columns} = choiceLayout(question, pdf);
+  return <fieldset className={"qb-exam-attempt-choices" + (marksOnly ? " qb-exam-attempt-choices-inline" : "")} data-columns={marksOnly ? undefined : columns}>
+    <ChoiceLegend question={question} marksOnly={marksOnly} />
+    {question.choices.map((_, index) => {
+      const text = choiceText(question, index, pdf);
+      return <label key={index} className={answer?.includes(index) ? "qb-exam-choice-selected" : ""}>
+        <input
+          aria-label={text ? `${index + 1}번 ${text}` : `${index + 1}번`}
+          type={multiple ? "checkbox" : "radio"}
+          checked={Boolean(answer?.includes(index))}
+          name={multiple ? undefined : `answer-${question.id}`}
+          onChange={() => setAnswer(multiple ? answer?.includes(index) ? answer.filter(value => value !== index) : [...(answer ?? []), index].sort((a, b) => a - b) : [index])}
+        />
+        <span className="qb-exam-choice-mark" aria-hidden="true">{NUMBERS[index] ?? index + 1}</span>{text && <ExamText>{text}</ExamText>}
+      </label>;
+    })}
   </fieldset>;
 }
 
@@ -142,18 +146,22 @@ export function AttemptReview({exam, attempt, endpoint, onBack}) {
           <p><strong>틀린 {missedCount}문항만 다시 풀어 보세요.</strong> 바로 채점하고 해설을 보여 주며, 기록된 점수는 바뀌지 않아요.</p>
           <RetryLauncher attempt={attempt} questions={missed} onStart={startRetry} primary={false} />
         </div>}
-        {exam.questions.map((question, index) => ({question, index})).filter(({question}) => !mistakes || isMissed(question)).map(({question, index}) => {
+        {exam.questions.map((question, index) => ({question, index})).filter(({question}) => !mistakes || isMissed(question)).map(({question, index}, position, shown) => {
           const grade = grades[question.id];
           const completed = Number.isFinite(grade?.score);
-          return <article className="qb-exam-panel qb-exam-review" key={question.id}>
+          // As on the paper, a shared passage is printed once, over the first of its questions in a row.
+          const passage = shown[position - 1]?.question.passageId === question.passageId ? null : exam.passages.find(item => item.id === question.passageId);
+          return <article className="qb-exam-panel qb-exam-review qb-exam-sheet" key={question.id}>
             <div className="qb-exam-subhead"><h3>문항 {questionNumber(question, index)}</h3><span className={isMissed(question) ? "qb-exam-tag qb-exam-tag-danger" : "qb-exam-tag"}>{completed ? `${grade.score} / ${question.points}점` : "채점 대기"}</span></div>
-            <QuestionBody question={question} passage={exam.passages.find(passage => passage.id === question.passageId)} />
-            <dl>
-              <div><dt>내 답안</dt><dd><AnswerText question={question} answer={attempt.answers?.[question.id]} /></dd></div>
-              {question.correct?.length > 0 && <div><dt>정답</dt><dd>{question.type === "short" ? <ExamText>{question.correct.join(" 또는 ")}</ExamText> : <AnswerText question={question} answer={question.correct} />}</dd></div>}
-              {question.explanation && <div><dt>해설</dt><dd><ExamText>{question.explanation}</ExamText></dd></div>}
-              {grade?.feedback && <div><dt>피드백</dt><dd><ExamText>{grade.feedback}</ExamText></dd></div>}
-            </dl>
+            <div className="qb-exam-sheet-body">
+              <QuestionBody question={question} passage={passage} number={questionNumber(question, index)} instruction={passage && passageInstruction(exam.questions, question.passageId)} />
+              <dl>
+                <div><dt>내 답안</dt><dd><AnswerText question={question} answer={attempt.answers?.[question.id]} /></dd></div>
+                {question.correct?.length > 0 && <div><dt>정답</dt><dd>{question.type === "short" ? <ExamText>{question.correct.join(" 또는 ")}</ExamText> : <AnswerText question={question} answer={question.correct} />}</dd></div>}
+                {question.explanation && <div><dt>해설</dt><dd><ExamText>{question.explanation}</ExamText></dd></div>}
+                {grade?.feedback && <div><dt>피드백</dt><dd><ExamText>{grade.feedback}</ExamText></dd></div>}
+              </dl>
+            </div>
           </article>;
         })}
       </section>
@@ -388,18 +396,23 @@ export default function ExamAttempt({exam, attempt, api, endpoint, onBack}) {
 
   const pdf = exam.format === "pdf";
   const ink = pdf || exam.passages.length > 0 || exam.questions.some(item => item.passage);
+  const number = questionNumber(question, current);
+  // The score sits after the question sentence, as on the paper; with no sentence (a PDF exam) it stays in the tag.
+  const printed = Boolean(question.prompt?.trim());
   const responses = <>
-      <section className="qb-exam-panel qb-exam-attempt-paper">
-        <div className="qb-exam-subhead">
-          <h3 tabIndex="-1" ref={heading}>문항 {questionNumber(question, current)}</h3>
+      <section className={`qb-exam-panel qb-exam-attempt-paper${pdf ? "" : " qb-exam-sheet"}`}>
+        <div className="qb-exam-subhead qb-exam-sheet-head">
+          <h3 tabIndex="-1" ref={heading}>문항 {number}</h3>
+          {!pdf && <p className="qb-exam-sheet-area" aria-hidden="true">{exam.subjectLabel || exam.subject} 영역</p>}
           <div className="qb-exam-inline-actions">
-            <span className="qb-exam-tag">{TYPES[question.type]} · {question.points}점</span>
+            <span className="qb-exam-tag">{TYPES[question.type]}{printed ? "" : ` · ${question.points}점`}</span>
             <button type="button" className="qb-exam-button qb-exam-flag-button" aria-pressed={flags.includes(question.id)}
               aria-keyshortcuts="F" onClick={toggleFlag}><Flag size={15} /> 다시 볼 문항</button>
           </div>
         </div>
-        <div className="qb-exam-question-body" key={question.id}>
-          <QuestionBody question={question} passage={exam.passages.find(passage => passage.id === question.passageId)} annotationKey={attempt.id} />
+        <div className="qb-exam-question-body qb-exam-sheet-body" key={question.id}>
+          <QuestionBody question={question} passage={exam.passages.find(passage => passage.id === question.passageId)} annotationKey={attempt.id}
+            number={number} instruction={passageInstruction(exam.questions, question.passageId)} />
           <fieldset className="qb-exam-answer-field" disabled={submitting}>
             <AnswerInput question={question} answer={answers[question.id]} setAnswer={setAnswer} pdf={pdf} />
             {hasAnswer(answers[question.id]) && <button type="button" className="qb-exam-back" onClick={() => setAnswer(["single", "multiple"].includes(question.type) ? [] : "")}><RotateCcw size={14} /> 답안 지우기</button>}

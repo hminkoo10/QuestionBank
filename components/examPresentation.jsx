@@ -1,10 +1,13 @@
 "use client";
 
-import {useEffect, useState} from "react";
+import {Fragment, useEffect, useState} from "react";
 import katex from "katex";
+// The 명조 face exam papers are set in. Split by unicode range, so a page loads only the
+// letters it shows; imported here so it comes with the exam screens, not the whole app.
+import "@fontsource-variable/noto-serif-kr";
 import ReadingPassage from "./ReadingPassage.jsx";
 import {reducedMotion} from "./motion.js";
-import {CHOICE_MARKS, parseExamMarkup, plainExamText} from "../lib/exam-markup.js";
+import {CHOICE_MARKS, choiceColumns, parseExamMarkup, plainExamText} from "../lib/exam-markup.js";
 
 export const SUBJECTS = ["국어", "영어", "수학", "사회", "과학", "프로그래밍"];
 export const TYPES = {
@@ -45,30 +48,129 @@ function MathText({value, displayMode}) {
   }
 }
 
-function markupNodes(tokens) {
-  return tokens.map((token, index) => {
-    switch (token.type) {
-      case "pre": return <pre key={index}><code>{token.value}</code></pre>;
-      case "box": return <div className="qb-exam-box" key={index}><span className="qb-exam-box-label">&lt;{token.label}&gt;</span><div>{markupNodes(token.children)}</div></div>;
-      case "math": return <MathText key={index} value={token.value} displayMode={token.display} />;
-      case "code": return <code key={index}>{token.value}</code>;
-      case "underline": return <u key={index}>{markupNodes(token.children)}</u>;
-      case "bold": return <strong key={index}>{markupNodes(token.children)}</strong>;
-      default: return <span key={index}>{token.value}</span>;
-    }
-  });
+function markupNode(token, key) {
+  switch (token.type) {
+    case "pre": return <pre key={key}><code>{token.value}</code></pre>;
+    case "box": return <div className="qb-exam-box" key={key}><span className="qb-exam-box-label">&lt;{token.label}&gt;</span><div>{markupNodes(token.children)}</div></div>;
+    case "math": return <MathText key={key} value={token.value} displayMode={token.display} />;
+    case "code": return <code key={key}>{token.value}</code>;
+    case "underline": return <u key={key}>{markupNodes(token.children)}</u>;
+    case "bold": return <strong key={key}>{markupNodes(token.children)}</strong>;
+    default: return <span key={key}>{token.value}</span>;
+  }
 }
 
-export function ExamText({children}) {
-  return <div className="qb-exam-text">{markupNodes(parseExamMarkup(children))}</div>;
+// The line break typed after a display formula ("$$…$$\n이어지는 글") would leave an empty line
+// under it; it stays in the DOM, so text offsets do not move, but is not shown.
+const breakAfterMath = (token, previous) => token.type === "text" && previous?.type === "math" && previous.display && token.value.startsWith("\n");
+const hiddenBreak = <span className="qb-exam-math-break">{"\n"}</span>;
+
+function markupNodes(tokens, offset = 0) {
+  return tokens.map((token, index) => breakAfterMath(token, tokens[index - 1])
+    ? <span key={offset + index}>{hiddenBreak}{token.value.slice(1)}</span>
+    : markupNode(token, offset + index));
+}
+
+const isBox = token => token.type === "box" || token.type === "pre";
+
+// A passage set as paragraphs, one per source line, so prose can indent each paragraph's first
+// line as a printed paper does. The line breaks stay in the DOM between the paragraphs, so
+// character offsets (saved highlights) are the same as for the text set in one block.
+function paragraphNodes(tokens) {
+  const nodes = [];
+  let line = [];
+  let flush = false;
+  let afterBreak = false;
+  let key = 0;
+  // A line left empty by a blank line in the source still takes a line; the empty end of the text does not.
+  const close = (end) => {
+    if (line.length || (afterBreak && !end)) {
+      nodes.push(<span className={"qb-exam-para" + (flush ? " qb-exam-para-flush" : "")} key={key++}>{line}</span>);
+    }
+    line = [];
+    flush = false;
+  };
+  tokens.forEach((token, position) => {
+    if (token.type === "text") {
+      let value = token.value;
+      if (breakAfterMath(token, tokens[position - 1])) {
+        line.push(<span key={key++}>{hiddenBreak}</span>);
+        value = value.slice(1);
+      }
+      value.split("\n").forEach((part, index) => {
+        if (index > 0) {
+          close(false);
+          nodes.push("\n");
+          afterBreak = true;
+        }
+        if (!part) return;
+        // A line the author started with spaces keeps them instead of the indent.
+        if (!line.length && /^[\s\u3000]/.test(part)) flush = true;
+        line.push(<span key={key++}>{part}</span>);
+      });
+    } else if (isBox(token)) {
+      close(true);
+      nodes.push(markupNode(token, key++));
+      afterBreak = false;
+    } else line.push(markupNode(token, key++));
+  });
+  close(true);
+  return nodes;
+}
+
+// Mostly Latin letters (an English passage or choice): spaced by words, not kept whole like Korean.
+const isLatin = text => (text.match(/[A-Za-z]/g) ?? []).length > (text.match(/[가-힣]/g) ?? []).length;
+
+// Prose indents its paragraphs; a poem (short lines) is set flush left, line by line.
+function isProse(text) {
+  const lines = text.split("\n").map(line => line.trim()).filter(Boolean);
+  return lines.length > 0 && lines.reduce((sum, line) => sum + line.length, 0) / lines.length >= 40;
+}
+
+// `passage` sets the text as paragraphs; `trailing` (a question's score) follows the question
+// sentence, ahead of any <보기> box or code block under it.
+export function ExamText({children, passage = false, trailing = null}) {
+  const text = String(children ?? "");
+  const tokens = parseExamMarkup(text);
+  let nodes;
+  if (passage) nodes = paragraphNodes(tokens);
+  else if (trailing) {
+    const box = tokens.findIndex(isBox);
+    const split = box > 0 ? box : tokens.length;
+    nodes = [...markupNodes(tokens.slice(0, split)), <Fragment key="trailing">{trailing}</Fragment>, ...markupNodes(tokens.slice(split), split)];
+  } else nodes = markupNodes(tokens);
+  const className = ["qb-exam-text", isLatin(text) && "qb-exam-latin", passage && "qb-exam-paras", passage && isProse(text) && "qb-exam-prose"].filter(Boolean).join(" ");
+  return <div className={className}>{nodes}</div>;
+}
+
+// The text shown beside a choice's number; empty for inline choices and for PDF choices that are only a number.
+export function choiceText(question, index, pdf) {
+  const choice = question.choices[index];
+  if (question.inlineChoices || !choice) return "";
+  return pdf && [NUMBERS[index], String(index + 1), `${index + 1}번`].includes(choice) ? "" : choice;
+}
+
+// How a question's choices are laid out: a row of numbers when they carry no text, else 5, 3 or 1 per row.
+export function choiceLayout(question, pdf) {
+  const texts = question.choices.map((_, index) => choiceText(question, index, pdf));
+  return texts.some(Boolean) ? {marksOnly: false, columns: choiceColumns(texts)} : {marksOnly: true, columns: question.choices.length};
+}
+
+// What to tell the student about the choices. Picking one of the printed choices needs no words
+// on screen (a paper shows none), so that legend is kept for screen readers only.
+export function ChoiceLegend({question, marksOnly}) {
+  const multiple = question.type === "multiple";
+  const text = question.inlineChoices ? multiple ? "본문에 표시된 번호 중 해당하는 것을 모두 고르세요." : "본문에 표시된 번호 중 답을 고르세요."
+    : multiple ? "해당하는 선택지를 모두 고르세요." : marksOnly ? "답 번호를 고르세요." : "답안 하나를 고르세요.";
+  return <legend className={multiple || marksOnly ? undefined : "qb-visually-hidden"}>{text}</legend>;
 }
 
 // The choices under a question; inline choices are only numbers, since their text sits in the passage.
 export function ChoiceList({question}) {
   if (!["single", "multiple"].includes(question.type)) return null;
   if (question.inlineChoices) return <p className="qb-exam-inline-choices-preview">{question.choices.map((_, index) => <span key={index}>{NUMBERS[index] ?? index + 1}</span>)}</p>;
-  return <ol className="qb-exam-preview-choices">
-    {question.choices.map((choice, index) => <li key={index}><span>{NUMBERS[index] ?? index + 1}</span><ExamText>{choice}</ExamText></li>)}
+  return <ol className="qb-exam-preview-choices" data-columns={choiceColumns(question.choices)}>
+    {question.choices.map((choice, index) => <li key={index}><span className="qb-exam-choice-mark">{NUMBERS[index] ?? index + 1}</span><ExamText>{choice}</ExamText></li>)}
   </ol>;
 }
 
@@ -100,14 +202,37 @@ export function CountUp({value, duration = 900}) {
   return <><span aria-hidden="true">{shown}</span><span className="qb-visually-hidden">{value}</span></>;
 }
 
-export function QuestionBody({question, passage, annotationKey}) {
+// The line over a shared passage on a CSAT paper: "[1~3] 다음 글을 읽고 물음에 답하시오."
+export function passageInstruction(questions, passageId) {
+  if (!passageId) return null;
+  const numbers = questions.flatMap((question, index) => question.passageId === passageId ? [questionNumber(question, index)] : []);
+  if (!numbers.length) return null;
+  // Runs of consecutive numbers read as ranges: 1, 2, 3, 5 → "1~3, 5".
+  const runs = [];
+  for (const number of numbers) {
+    const run = runs.at(-1);
+    if (run && /^\d+$/.test(number) && /^\d+$/.test(run.at(-1)) && Number(number) === Number(run.at(-1)) + 1) run.push(number);
+    else runs.push([number]);
+  }
+  return `[${runs.map(run => run.length > 1 ? `${run[0]}~${run.at(-1)}` : run[0]).join(", ")}] 다음 글을 읽고 물음에 답하시오.`;
+}
+
+// A question as printed: shared passage, then the numbered question sentence with its score,
+// then the question's own passage, figure and table. `number` is given on the exam screens;
+// without it (editor preview, grading) the sentence stands alone.
+export function QuestionBody({question, passage, annotationKey, number, instruction}) {
+  const points = number != null && <>{" "}<span className="qb-exam-points">[{question.points}점]</span></>;
   return <>
-    {passage && <ReadingPassage key={passage.id} title={passage.title || "공통 지문"} storageKey={annotationKey && `${annotationKey}:${passage.id}`}>
-      <ExamText>{passage.content}</ExamText>
+    {passage && <ReadingPassage key={passage.id} title={passage.title || "공통 지문"} showTitle={Boolean(passage.title)} instruction={instruction}
+      storageKey={annotationKey && `${annotationKey}:${passage.id}`}>
+      <ExamText passage>{passage.content}</ExamText>
     </ReadingPassage>}
-    <ExamText>{question.prompt}</ExamText>
-    {question.passage && <ReadingPassage key={question.id} title="지문" storageKey={annotationKey && `${annotationKey}:question:${question.id}`}>
-      <ExamText>{question.passage}</ExamText>
+    {question.prompt?.trim() && <div className="qb-exam-stem">
+      {number != null && <span className="qb-exam-stem-number">{number}.</span>}
+      <ExamText trailing={points}>{question.prompt}</ExamText>
+    </div>}
+    {question.passage && <ReadingPassage key={question.id} title="지문" className="qb-reading-own" storageKey={annotationKey && `${annotationKey}:question:${question.id}`}>
+      <ExamText passage>{question.passage}</ExamText>
     </ReadingPassage>}
     {question.imageUrl && <div className="qb-exam-figure"><img src={question.imageUrl} alt="문항 참고 자료" /></div>}
     {question.table?.length > 0 && <div className="qb-exam-table-wrap">
