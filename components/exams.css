@@ -884,6 +884,20 @@ html[data-motion=reduce] .qb-exam-choice-mark { transition: none; }
 .qb-exam-rubric strong { font-size: 12.5px; color: var(--exam-practice); }
 @media (prefers-reduced-motion: reduce) { .qb-exam-ai-grading-note svg { animation: none; } }
 
+/* Graded results: a red-pencil circle or cross over the question number, as a teacher marks a paper. */
+.qb-exam-review-number { position: relative; display: inline-block; }
+.qb-exam-grade-mark {
+  position: absolute; top: 50%; left: 50%; width: 3.8em; height: 3.8em; overflow: visible;
+  color: #e02b22; mix-blend-mode: multiply; pointer-events: none;
+  transform: translate(-50%, -50%) rotate(-6deg);
+}
+.qb-exam-grade-mark path { fill: none; stroke: currentColor; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round;
+  stroke-dasharray: 1; stroke-dashoffset: 1; animation: qb-exam-grade-draw .42s cubic-bezier(.4, .1, .3, 1) .1s forwards; }
+.qb-exam-grade-wrong path + path { animation-delay: .38s; }
+@keyframes qb-exam-grade-draw { to { stroke-dashoffset: 0; } }
+html[data-motion=reduce] .qb-exam-grade-mark path { animation: none; stroke-dashoffset: 0; }
+@media (prefers-reduced-motion: reduce) { .qb-exam-grade-mark path { animation: none; stroke-dashoffset: 0; } }
+
 /* --- Tablets ------------------------------------------------------------------------------ */
 /* Things only a touch screen shows: the answer sheet as a drawer, full screen. */
 .qb-exam-omr-toggle, .qb-exam-omr-close, .qb-exam-omr-backdrop, .qb-exam-omr-pdf { display: none; }

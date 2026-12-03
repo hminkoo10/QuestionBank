@@ -190,11 +190,12 @@ html[data-motion=reduce] .qb-ai-typing span { animation: none; opacity: .6; }
   border: 1px solid var(--line); border-radius: 10px; font-weight: 400; cursor: pointer; transition: border-color .15s ease, background .15s ease;
 }
 .qb-form .qb-ai-switch:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
-.qb-form .qb-ai-switch input { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--accent); }
+/* The box sits on the first line of the label, centred on it. */
+.qb-form .qb-ai-switch input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--accent); }
 .qb-ai-switch b { display: block; font-weight: 700; }
 .qb-ai-switch small { display: block; margin-top: 2px; color: var(--muted); font-size: 12.5px; }
-.qb-form .qb-ai-switch-small { width: max-content; padding: 7px 11px; font-size: 13.5px; }
-.qb-form .qb-ai-switch-small input { width: 16px; height: 16px; margin-top: 1px; }
+.qb-form .qb-ai-switch-small { width: max-content; align-items: center; gap: 8px; padding: 7px 12px; font-size: 13.5px; line-height: 1.4; }
+.qb-form .qb-ai-switch-small input { width: 16px; height: 16px; margin: 0; }
 .qb-ai-settings-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 15px; }
 .qb-ai-limit > span:not(.qb-hint) { display: inline-flex; align-items: center; gap: 8px; font-weight: 500; }
 .qb-form .qb-ai-limit input { width: 96px; }
@@ -224,7 +225,9 @@ html[data-motion=reduce] .qb-ai-spin { animation: none; }
 .qb-ai-warnings-empty { margin: 0; padding: 12px 14px; border: 1px dashed var(--line); border-radius: 10px; color: var(--muted); font-size: 14px; }
 .qb-ai-warnings-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .qb-ai-warnings-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
-.qb-ai-warnings-list li > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+.qb-ai-warnings-list li > div { display: flex; flex: 1; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+/* The long last question would otherwise squeeze the button until its label breaks mid-word. */
+.qb-ai-warnings-list li > .qb-button { flex: none; }
 .qb-ai-warnings-list small { flex-basis: 100%; color: var(--muted); font-size: 12.5px; }
 .qb-ai-warnings-list q { flex-basis: 100%; overflow: hidden; color: #4b5563; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .qb-ai-warn-badge { padding: 2px 8px; border-radius: 999px; background: #fdf1d8; color: #8a5a0c; font-size: 12px; font-weight: 700; }
