@@ -1,21 +1,23 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Download, Eraser, FileText, Hand, Highlighter, Minus, PenLine, Plus, Undo2 } from 'lucide-react';
+import { useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, Download, Eraser, FileText, Hand, Highlighter, Minus, PenLine, Plus, Redo2, Undo2 } from 'lucide-react';
 import PdfAnnotationLayer from './PdfAnnotationLayer.jsx';
 import { annotationStorageKey } from './pdfAnnotations.js';
+import { attemptShortcut, isTypingTarget } from './examShortcuts.js';
 import './exam-document-view.css';
 
 const zoomLevels = [65, 80, 100, 125, 150, 175, 200, 250, 300];
 const renderLimit = 8_000_000;
 const noteOptions = [
-  ['pan', '이동', Hand],
-  ['pen', '펜', PenLine],
-  ['highlight', '형광펜', Highlighter],
-  ['erase', '지우개', Eraser],
+  ['pan', '이동', Hand, 'V Escape', '이동 (V 또는 Esc)'],
+  ['pen', '펜', PenLine, 'P', '펜 (P)'],
+  ['highlight', '형광펜', Highlighter, 'H', '형광펜 (H)'],
+  ['erase', '지우개', Eraser, 'E', '지우개 (E)'],
 ];
 
-export default function ExamPdfViewer({ url, requestedPage, jumpKey, title = '문제지 PDF', annotationKey }) {
+// controlRef lets the attempt screen drive the note tools with its window-wide shortcuts.
+export default function ExamPdfViewer({ url, requestedPage, jumpKey, title = '문제지 PDF', annotationKey, controlRef }) {
   const [pdfDocument, setDocument] = useState(null);
   const [page, setPage] = useState(1);
   const [pageInput, setPageInput] = useState('1');
@@ -40,6 +42,8 @@ export default function ExamPdfViewer({ url, requestedPage, jumpKey, title = '�
   const pages = pdfDocument?.numPages ?? 0;
   const noteKey = annotationKey && rendered ? annotationStorageKey(annotationKey, rendered.page) : null;
   const canUndo = noteKey && undoState?.key === noteKey && undoState.enabled;
+  const canRedo = noteKey && undoState?.key === noteKey && undoState.redo;
+  const notesReady = Boolean(noteKey) && !loadingPage;
   const storageFailed = noteKey && storageState?.key === noteKey && !storageState.stored;
 
   useEffect(() => {
@@ -195,15 +199,33 @@ export default function ExamPdfViewer({ url, requestedPage, jumpKey, title = '�
     if (panDrag.current?.pointer === event.pointerId) panDrag.current = null;
   }
 
+  // Each returns true when it changed something, so a caller knows to swallow the key.
+  const notes = {
+    undo: () => notesReady && Boolean(undoNotes.current?.undo()),
+    redo: () => notesReady && Boolean(undoNotes.current?.redo()),
+    tool(next, toggle) {
+      const target = toggle && tool === next ? 'pan' : next;
+      if (!notesReady || target === tool) return false;
+      setTool(target);
+      return true;
+    },
+  };
+  useImperativeHandle(controlRef, () => notes);
+
+  function shortcut(event) {
+    if (!annotationKey || event.defaultPrevented || event.isComposing || event.keyCode === 229 || isTypingTarget(event.target)) return;
+    const action = attemptShortcut(event);
+    if (!action || (event.repeat && action.type !== 'undo' && action.type !== 'redo')) return;
+    let handled = false;
+    if (action.type === 'undo' || action.type === 'redo') handled = notes[action.type]();
+    else if (action.type === 'highlight') handled = notes.tool('highlight', true);
+    else if (action.type === 'tool') handled = notes.tool(action.tool === 'select' ? 'pan' : action.tool, action.toggle);
+    if (handled) event.preventDefault();
+  }
+
   const zoomIndex = zoomLevels.indexOf(zoom);
   return (
-    <section className="qb-exam-panel qb-exam-pdf-view" aria-label={title} onKeyDown={event => {
-      if (!canUndo || loadingPage || event.defaultPrevented || event.shiftKey || event.altKey ||
-          !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z' ||
-          event.target.matches?.('input, textarea, [contenteditable=true]')) return;
-      event.preventDefault();
-      undoNotes.current?.undo();
-    }}>
+    <section className="qb-exam-panel qb-exam-pdf-view" aria-label={title} onKeyDown={shortcut}>
       <div className="qb-exam-pdf-toolbar">
         <h3><FileText size={17} /> {title}</h3>
         <a className="qb-exam-button qb-exam-icon-button" href={url} download title="원본 PDF 다운로드" aria-label={title + ' 다운로드'}><Download size={17} /></a>
@@ -226,11 +248,12 @@ export default function ExamPdfViewer({ url, requestedPage, jumpKey, title = '�
       </div>}
       {annotationKey && pages > 0 && <div className="qb-exam-pdf-note-toolbar">
         <div className="qb-exam-inline-actions" role="group" aria-label="PDF 필기 도구">
-          {noteOptions.map(([value, label, Icon]) => <button
+          {noteOptions.map(([value, label, Icon, keys, hint]) => <button
             key={value} type="button" className="qb-exam-button qb-exam-note-tool" aria-pressed={tool === value}
-            disabled={!noteKey || loadingPage} onClick={() => setTool(value)}
+            aria-keyshortcuts={keys} title={hint} disabled={!notesReady} onClick={() => setTool(value)}
           ><Icon size={16} /> {label}</button>)}
-          <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="필기 실행 취소" aria-keyshortcuts="Control+z Meta+z" title="필기 실행 취소" disabled={!canUndo || loadingPage} onClick={() => undoNotes.current?.undo()}><Undo2 size={17} /></button>
+          <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="필기 실행 취소" aria-keyshortcuts="Control+Z Meta+Z" title="필기 실행 취소 (Ctrl/⌘+Z)" disabled={!canUndo || loadingPage} onClick={() => undoNotes.current?.undo()}><Undo2 size={17} /></button>
+          <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="필기 다시 실행" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" title="필기 다시 실행 (Ctrl/⌘+Shift+Z, Ctrl+Y)" disabled={!canRedo || loadingPage} onClick={() => undoNotes.current?.redo()}><Redo2 size={17} /></button>
         </div>
         <small role={storageFailed ? 'status' : undefined}>{storageFailed ? '브라우저 저장 공간에 필기를 기록하지 못했습니다.' : '필기는 이 브라우저에 저장됩니다.'}</small>
       </div>}

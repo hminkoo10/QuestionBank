@@ -472,3 +472,90 @@ html[data-qb-focus] .qb-exam-attempt-bar p { margin: 0; font-size: 13px; }
 @media (max-width: 760px) {
   .qb-exam-question-list { position: static; max-height: none; }
 }
+
+/* Practice exams (모의시험): a violet tag and icon set them apart from regular exams. */
+.qb-exam { --exam-practice: #5b3f8c; --exam-practice-soft: #f3eefb; --exam-practice-border: #e2d7f3; --exam-green: #28573d; }
+.qb-exam-tag-practice { color: var(--exam-practice); background: var(--exam-practice-soft); border-color: var(--exam-practice-border); }
+.qb-exam-card-practice .qb-exam-card-icon { color: var(--exam-practice); background: var(--exam-practice-soft); border-color: var(--exam-practice-border); }
+.qb-exam-progress-score small { font-size: 11.5px; color: var(--exam-muted); font-weight: 600; }
+.qb-exam-practice-note { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 8px; background: var(--exam-practice-soft); color: var(--exam-practice); font-size: 13.5px; }
+.qb-exam-practice-note svg { margin-top: 4px; }
+.qb-exam-practice-stats strong { color: var(--exam-accent); font-size: 18px; }
+.qb-exam-best-tag { margin-inline-start: 6px; min-height: 19px; padding-block: 0; vertical-align: 1px; }
+.qb-exam-mode-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; border: 0; }
+.qb-exam-mode-switch legend { margin-bottom: 7px; padding: 0; font-size: 13px; font-weight: 680; }
+.qb-exam-mode-switch label { display: flex; align-items: flex-start; gap: 9px; padding: 11px 12px; border: 1px solid var(--exam-border); border-radius: 9px; background: var(--exam-paper); cursor: pointer; transition: border-color .16s ease, background-color .16s ease; }
+.qb-exam-mode-switch label:hover { border-color: var(--exam-hover-border); }
+.qb-exam-mode-switch .qb-exam-mode-selected { border-color: var(--exam-selected-border); background: var(--exam-accent-soft); }
+.qb-exam-mode-switch input { flex: none; margin: 4px 0 0; }
+.qb-exam-mode-switch span { display: grid; gap: 2px; min-width: 0; }
+.qb-exam-mode-switch strong { font-size: 14px; }
+.qb-exam-mode-switch small { color: var(--exam-muted); font-size: 12px; line-height: 1.45; }
+.qb-exam-setting-fixed { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-height: 37px; padding: 7px 9px; border: 1px dashed var(--exam-border); border-radius: 7px; background: var(--exam-canvas); font-size: 14px; font-weight: 650; }
+.qb-exam-setting-fixed small { color: var(--exam-muted); font-size: 12px; font-weight: 400; }
+
+/* Result screen: retry and practice restart actions, and the 오답노트 call to retry. */
+.qb-exam-review-actions { justify-content: flex-end; }
+.qb-exam-retry-callout { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 13px 16px; border-color: #eee3cc; background: #fbf7ef; }
+.qb-exam-retry-callout p { font-size: 14px; }
+
+/* 오답 다시 풀기 */
+html[data-qb-focus] .qb-exam-retry { --qb-focus-width: 900px; }
+html[data-qb-focus] .qb-exam-retry.qb-exam-retry-pdf { --qb-focus-width: 1240px; }
+.qb-exam-retry-count { color: var(--exam-muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.qb-exam-retry-count strong { color: var(--exam-green); font-size: 16px; }
+.qb-exam-retry-progress { height: 6px; overflow: hidden; border-radius: 6px; background: color-mix(in srgb, var(--exam-border) 80%, transparent); }
+.qb-exam-retry-progress > span { display: block; width: 100%; height: 100%; border-radius: inherit; background: #3d8a5a; transform: scaleX(var(--qb-rate, 0)); transform-origin: left center; transition: transform .45s var(--qb-ease-enter, ease); }
+.qb-exam-retry-paper { min-height: 0; }
+.qb-exam-retry-round { display: flex; align-items: center; gap: 7px; padding: 9px 12px; border-radius: 8px; background: #fcf3e3; color: #7a4a0c; font-size: 13.5px; font-weight: 650; }
+.qb-exam-retry-choices:disabled label { cursor: default; }
+.qb-exam-retry-choices:disabled input { opacity: 1; }
+.qb-exam-attempt-choices label.qb-exam-choice-correct { border-color: #9fcdb0; background: #edf6ef; }
+.qb-exam-attempt-choices label.qb-exam-choice-wrong { border-color: #e3b8b2; background: #fbefec; }
+.qb-exam-choice-key { align-self: center; margin-inline-start: auto; }
+.qb-exam-choice-correct .qb-exam-choice-key { color: #2c7a4b; }
+.qb-exam-choice-wrong .qb-exam-choice-key { color: var(--exam-red); }
+.qb-exam-attempt-choices-inline label { position: relative; }
+.qb-exam-attempt-choices-inline .qb-exam-choice-key { position: absolute; top: 3px; right: 3px; width: 13px; height: 13px; }
+.qb-exam-field.qb-exam-retry-input-correct input { border-color: #7dbb93; background: #f3faf5; }
+.qb-exam-field.qb-exam-retry-input-wrong input { border-color: #dba59e; background: #fdf5f3; }
+.qb-exam-retry-hint { color: var(--exam-red); font-size: 13px; }
+.qb-exam-retry-feedback { display: grid; gap: 8px; padding: 14px 15px; border: 1px solid var(--exam-border); border-radius: 10px; background: var(--exam-canvas); }
+.qb-exam-retry-feedback h4 { display: flex; align-items: center; gap: 7px; font-size: 16px; }
+.qb-exam-retry-feedback h4:focus { outline: none; }
+.qb-exam-retry-feedback h4 svg { animation: qb-pop-in .34s var(--qb-ease-spring, ease) backwards; }
+.qb-exam-retry-feedback > p { color: var(--exam-muted); font-size: 13px; }
+.qb-exam-retry-correct { border-color: #cfe5d5; background: #f1f8f3; }
+.qb-exam-retry-correct h4 { color: var(--exam-green); }
+.qb-exam-retry-wrong { border-color: #ead1cb; background: #fdf3f1; }
+.qb-exam-retry-wrong h4 { color: var(--exam-red); }
+.qb-exam-retry-reveal { border-color: color-mix(in srgb, var(--exam-accent) 22%, var(--exam-border)); background: #f6f9fd; }
+.qb-exam-retry-reveal h4 { color: var(--exam-accent); }
+.qb-exam-retry-feedback dl { display: grid; gap: 7px; padding-top: 9px; border-top: 1px solid color-mix(in srgb, var(--exam-ink) 10%, transparent); }
+.qb-exam-retry-feedback dl > div { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px; font-size: 14px; }
+.qb-exam-retry-feedback dt { color: var(--exam-muted); font-weight: 680; }
+.qb-exam-retry-feedback dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.qb-exam-retry-actions { flex-wrap: wrap; align-items: center; }
+.qb-exam-retry-selfmark { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 7px; width: 100%; }
+.qb-exam-retry-selfmark > span { margin-inline-end: auto; font-size: 13.5px; font-weight: 680; }
+.qb-exam-retry kbd { display: inline-block; min-width: 19px; padding: 0 4px; border: 1px solid var(--exam-border); border-radius: 4px; background: var(--exam-paper); color: var(--exam-ink); font: inherit; font-size: 11px; line-height: 17px; text-align: center; }
+.qb-exam-retry .qb-exam-primary kbd { border-color: #ffffff55; background: transparent; color: inherit; }
+.qb-exam-retry-keys { color: var(--exam-muted); font-size: 12px; }
+.qb-exam-retry-summary { display: grid; justify-items: center; gap: 12px; padding-block: 28px; text-align: center; }
+.qb-exam-retry-medal { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: #fdf3df; color: #9a5b12; animation: qb-pop-in .5s var(--qb-ease-spring, ease) backwards; }
+.qb-exam-retry-medal-paused { background: var(--exam-accent-soft); color: var(--exam-accent); }
+.qb-exam-retry-summary .qb-exam-stats, .qb-exam-retry-hard { width: min(100%, 520px); text-align: left; }
+.qb-exam-retry-hard { display: grid; gap: 6px; }
+.qb-exam-retry-hard ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.qb-exam-retry-hard li { display: flex; justify-content: space-between; gap: 10px; padding: 7px 10px; border: 1px solid var(--exam-border); border-radius: 7px; font-size: 13.5px; }
+.qb-exam-retry-hard li span { color: var(--exam-muted); }
+.qb-exam-retry-summary .qb-exam-inline-actions { justify-content: center; }
+html[data-motion=reduce] .qb-exam-retry-progress > span { transition: none; }
+html[data-motion=reduce] :is(.qb-exam-retry-feedback h4 svg, .qb-exam-retry-medal) { animation-name: qb-fade-in; }
+@media (max-width: 480px) {
+  .qb-exam-mode-switch { grid-template-columns: minmax(0, 1fr); }
+  .qb-exam-retry-feedback dl > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .qb-exam-retry-keys { display: none; }
+}
+.qb-exam-retry-paper h3:focus { outline: none; }
+.qb-exam-retry-summary .qb-exam-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
