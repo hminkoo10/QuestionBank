@@ -5,6 +5,7 @@ import { ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, CircleHelp, Cl
 import './flashcard-study.css'
 import { reducedMotion } from './motion.js'
 import MotionSetting from './MotionSetting.jsx'
+import { answerMatches, exampleParts, firstAnswer } from '../lib/card-answers.js'
 
 // Study modes. Three of them feed the per-family completion rates shown on the deck:
 // memorize (flip cards), recall (pick from choices) and spell (type the answer).
@@ -140,8 +141,19 @@ const LIST_PREVIEW = 30
 const dateFormat = new Intl.DateTimeFormat('ko-KR', {timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'short'})
 const scopeLabels = {all: '전체', favorites: '즐겨찾기', weak: '취약 카드', selected: '고른 카드'}
 const preferenceKey = 'qbank-card-practice-v1'
-const defaultPreferences = {startSide: 'front', shuffle: false, autoplay: false, retry: true, sectionSize: 20}
-const sectionSizes = [10, 20, 30, 50]
+const defaultPreferences = {present: 'front', shuffle: false, autoplay: false, retry: true, sectionSize: 20}
+const sectionPresets = [10, 20, 30, 50]
+const SECTION_MIN = 5
+const SECTION_MAX = 200
+const validSectionSize = (value) => Number.isInteger(value) && value >= SECTION_MIN && value <= SECTION_MAX
+// 학습 방법: what a card shows as the question. 예문 제시 blanks the card's word out of its example
+// sentence; a card without an example shows its meaning instead.
+const PRESENTATIONS = [
+  ['front', '단어 제시', '앞면(단어)을 보고 뒷면(뜻)을 맞혀요.'],
+  ['back', '의미 제시', '뒷면(뜻)을 보고 앞면(단어)을 맞혀요.'],
+  ['example', '예문 제시', '단어 자리가 빈칸인 예문을 보고 단어를 맞혀요.'],
+]
+const PRESENT_MODES = new Set(['flip', 'review', 'multiple', 'write', 'spell'])
 
 
 async function leaveMotion(element, direction) {
@@ -212,6 +224,28 @@ function chunk(values, size) {
 
 const otherSide = (side) => side === 'back' ? 'front' : 'back'
 const faceOf = (card, side) => side === 'back' ? {text: card.back, image: card.backImage} : {text: card.front, image: card.frontImage}
+const hasExample = (card) => Boolean(card.example?.trim())
+
+// The face a card asks with under the chosen 학습 방법, and the face that answers it.
+function promptFace(card, present) {
+  if (present === 'example' && hasExample(card)) return {label: '예문', example: exampleParts(card.example, card.front)}
+  const side = present === 'front' ? 'front' : 'back'
+  return {label: side === 'back' ? '뒷면' : '앞면', ...faceOf(card, side)}
+}
+function answerFace(card, present) {
+  if (present === 'front') return {label: '뒷면', ...faceOf(card, 'back')}
+  if (present === 'example' && hasExample(card)) return {label: '정답', ...faceOf(card, 'front'), note: card.back}
+  return {label: '앞면', ...faceOf(card, 'front')}
+}
+const faceSpeech = (face) => face.example ? face.example.map(part => part.hit ? '빈칸' : part.text).join('') : face.text
+
+// A face's text; an example sentence shows the card's word as a blank, or marked once answered.
+function FaceText({ face, as: Tag = 'strong', reveal = false }) {
+  if (!face.example) return <Tag>{face.text}</Tag>
+  return <Tag className="qb-fs-example">{face.example.map((part, place) => !part.hit ? <span key={place}>{part.text}</span>
+    : reveal ? <mark key={place}>{part.text}</mark>
+      : <span key={place} className="qb-fs-blank" role="img" aria-label="빈칸">{'\u00a0'.repeat(Math.max(4, Math.min(12, part.text.length)))}</span>)}</Tag>
+}
 const answerOf = (card, side) => side === 'back' ? card.front : card.back
 const stageOf = (item) => !item ? 'new' : item.streak >= 3 ? 'mastered' : 'learning'
 
@@ -247,32 +281,64 @@ export function CardImage({ value, alt }) {
   return src ? <img className="qb-card-image" src={src} alt={alt} referrerPolicy="no-referrer" draggable="false" /> : null
 }
 
+// Settings that apply to every mode. 학습 방법 and 구간 sit on the deck page itself, one tap away.
 function PracticeSettings({value, onChange}) {
-  const directionId = useId()
-  const sectionId = useId()
+  const summary = [value.shuffle ? '섞기' : '순서대로', value.retry ? '틀린 카드 다시' : null, value.autoplay ? '자동 발음' : null].filter(Boolean).join(' · ')
   return <details className="qb-fs-settings">
-    <summary><Settings2 size={17} /> 학습 설정</summary>
+    <summary><Settings2 size={17} /> 학습 설정 <span className="qb-fs-settings-summary">{summary}</span></summary>
     <div className="qb-fs-settings-grid">
-      <fieldset>
-        <legend>문제로 보여 줄 면</legend>
-        {['front', 'back'].map((side) => <label key={side} className="qb-fs-side-option">
-          <input type="radio" name={directionId} checked={value.startSide === side} onChange={() => onChange({startSide: side})} />
-          {side === 'front' ? '앞면' : '뒷면'}
-        </label>)}
-      </fieldset>
+      <div className="qb-fs-setting">
+        <span className="qb-fs-setting-label" id="qb-fs-order-label">카드 순서</span>
+        <div className="qb-fs-segment" role="group" aria-labelledby="qb-fs-order-label">
+          <button type="button" aria-pressed={!value.shuffle} onClick={() => onChange({shuffle: false})}>순서대로</button>
+          <button type="button" aria-pressed={value.shuffle} onClick={() => onChange({shuffle: true})}><Shuffle size={14} /> 섞기</button>
+        </div>
+        <small>테스트는 항상 섞어서 냅니다.</small>
+      </div>
       <div className="qb-fs-preference-toggles">
         <label><input type="checkbox" checked={value.retry} onChange={(event) => onChange({retry: event.target.checked})} /> 틀린 카드는 끝에서 다시 풀기</label>
-        <label><input type="checkbox" checked={value.shuffle} onChange={(event) => onChange({shuffle: event.target.checked})} /> 암기·복습 순서 섞기</label>
-        <label><input type="checkbox" checked={value.autoplay} onChange={(event) => onChange({autoplay: event.target.checked})} /> 보이는 면의 발음 자동 재생</label>
+        <label><input type="checkbox" checked={value.autoplay} onChange={(event) => onChange({autoplay: event.target.checked})} /> 암기·복습에서 보이는 면 발음 자동 재생</label>
       </div>
-      <label className="qb-fs-section-size" htmlFor={sectionId}>구간 크기
-        <select id={sectionId} className="qb-input" value={value.sectionSize} onChange={(event) => onChange({sectionSize: Number(event.target.value)})}>
-          {sectionSizes.map(size => <option key={size} value={size}>{size}개씩</option>)}
-        </select>
-      </label>
+      <p className="qb-fs-setting-note"><Check size={15} /> 직접 입력하는 답은 띄어쓰기·대소문자·문장부호를 따지지 않고, 쉼표로 나눈 뜻은 하나만 맞혀도 정답이에요.</p>
       <MotionSetting compact className="qb-fs-motion" />
     </div>
   </details>
+}
+
+// 학습 방법, as one row of buttons on the deck page.
+function PresentPicker({value, exampleCount, total, onChange}) {
+  const hint = PRESENTATIONS.find(([key]) => key === value)?.[2]
+  return <div className="qb-fs-present-picker">
+    <div className="qb-fs-segment" role="group" aria-label="학습 방법">
+      {PRESENTATIONS.map(([key, label]) => <button type="button" key={key} aria-pressed={value === key}
+        disabled={key === 'example' && !exampleCount} title={key === 'example' && !exampleCount ? '예문이 있는 카드가 없습니다. 카드 편집에서 예문을 넣을 수 있어요.' : undefined}
+        onClick={() => onChange(key)}>{label}</button>)}
+    </div>
+    <small>{hint}{value === 'example' && exampleCount < total ? ` 예문이 없는 카드 ${total - exampleCount}장은 뜻을 보여 줘요.` : ''}</small>
+  </div>
+}
+
+// 구간: how many cards a section holds, picked with one tap or typed in.
+function SectionSizePicker({value, total, onChange}) {
+  const [draft, setDraft] = useState(null)
+  const presets = sectionPresets.filter(size => size < total)
+  const custom = !presets.includes(value)
+  function commit() {
+    if (draft == null) return
+    const size = Math.round(Number(draft))
+    setDraft(null)
+    if (Number.isFinite(size)) onChange(Math.min(SECTION_MAX, Math.max(SECTION_MIN, size)))
+  }
+  return <div className="qb-fs-segment qb-fs-section-size" role="group" aria-label="구간 크기">
+    {presets.map(size => <button type="button" key={size} aria-pressed={value === size} onClick={() => onChange(size)}>{size}개씩</button>)}
+    <label className="qb-fs-section-custom" data-active={custom || undefined}>
+      <span>직접</span>
+      <input type="number" inputMode="numeric" min={SECTION_MIN} max={SECTION_MAX} aria-label="구간 크기 직접 입력"
+        value={draft ?? (custom ? value : '')} placeholder="개수" onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); commit() } }} />
+      <span>개씩</span>
+    </label>
+  </div>
 }
 
 function Ring({ value }) {
@@ -377,11 +443,11 @@ function Celebration() {
 
 // The memorize card: a real two-faced card that turns over, and that can be pushed
 // right ("알아요") or left ("모르겠어요") with a mouse or finger.
-function SwipeCard({ card, side, flipped, onFlip, onSwipe, disabled, cardRef, wrapRef, swipeLabels }) {
+function SwipeCard({ card, present, flipped, onFlip, onSwipe, disabled, cardRef, wrapRef, swipeLabels }) {
   const drag = useRef(null)
   const suppressClick = useRef(false)
-  const front = faceOf(card, side)
-  const back = faceOf(card, otherSide(side))
+  const front = promptFace(card, present)
+  const back = answerFace(card, present)
 
   function threshold() {
     return Math.min(120, (wrapRef.current?.offsetWidth ?? 400) * .24)
@@ -435,17 +501,18 @@ function SwipeCard({ card, side, flipped, onFlip, onSwipe, disabled, cardRef, wr
 
   return <div className="qb-fs-swipe" ref={wrapRef}>
     <button type="button" ref={cardRef} className="qb-fs-flip" aria-pressed={flipped} aria-disabled={disabled}
-      aria-label={(flipped ? back.text : front.text) + (flipped ? ', 뒤집힌 면' : '') + '. 눌러서 뒤집기'}
+      aria-label={faceSpeech(flipped ? back : front) + (flipped ? ', 뒤집힌 면' : '') + '. 눌러서 뒤집기'}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel}
       onClick={() => {
         if (suppressClick.current) { suppressClick.current = false; return }
         if (!disabled) onFlip()
       }}>
       <span className="qb-fs-flip-inner" data-flipped={flipped}>
-        {[[front, side], [back, otherSide(side)]].map(([face, faceSide], position) => <span key={faceSide} className="qb-fs-face" data-face={position ? 'back' : 'front'} aria-hidden="true">
-          <span className="qb-fs-face-label">{faceSide === 'back' ? '뒷면' : '앞면'}</span>
+        {[front, back].map((face, position) => <span key={position} className="qb-fs-face" data-face={position ? 'back' : 'front'} aria-hidden="true">
+          <span className="qb-fs-face-label">{face.label}</span>
           <CardImage value={face.image} alt="" />
-          <strong>{face.text}</strong>
+          <FaceText face={face} />
+          {face.note && <span className="qb-fs-face-note">{face.note}</span>}
           <small>{onSwipe ? '눌러서 뒤집기 · 옆으로 밀어서 분류' : '눌러서 뒤집기'}</small>
         </span>)}
       </span>
@@ -683,7 +750,10 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
   const studyRoot = useRef(null)
   const keysDialog = useRef(null)
 
-  const side = preferences.startSide
+  const exampleCount = cards.filter(hasExample).length
+  const present = preferences.present === 'example' && !exampleCount ? 'back' : preferences.present
+  // The side a card asks with; 예문 제시 asks for the front, like 의미 제시.
+  const side = present === 'front' ? 'front' : 'back'
   const current = queue[index]
   const flipMode = mode === 'flip' || mode === 'review'
   const quizMode = QUIZ_MODES.has(mode)
@@ -725,11 +795,11 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
     try {
       const saved = JSON.parse(window.localStorage.getItem(preferenceKey) || 'null')
       if (saved) setPreferences({
-        startSide: saved.startSide === 'back' ? 'back' : 'front',
+        present: PRESENTATIONS.some(([key]) => key === saved.present) ? saved.present : saved.startSide === 'back' ? 'back' : 'front',
         shuffle: saved.shuffle === true,
         autoplay: saved.autoplay === true,
         retry: saved.retry !== false,
-        sectionSize: sectionSizes.includes(saved.sectionSize) ? saved.sectionSize : defaultPreferences.sectionSize,
+        sectionSize: validSectionSize(saved.sectionSize) ? saved.sectionSize : defaultPreferences.sectionSize,
       })
     } catch {
       // Storage can be unavailable in a private browser session.
@@ -769,7 +839,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
   function changePreferences(change) {
     const next = {...preferences, ...change}
     setPreferences(next)
-    if ('sectionSize' in change) setSection(null)
+    if ('sectionSize' in change && change.sectionSize !== preferences.sectionSize) setSection(null)
     try { window.localStorage.setItem(preferenceKey, JSON.stringify(next)) } catch {
       // The choices still apply to the current view.
     }
@@ -859,18 +929,18 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
     }
   }
 
-  function prepareCard(card, currentMode) {
+  function prepareCard(card, currentMode, askSide = side) {
     setInput('')
     setDraftAnswer(null)
     setFlipped(false)
     setPicked([])
     if (!card) return
     if (currentMode === 'multiple') {
-      const answer = answerOf(card, side)
+      const answer = answerOf(card, askSide)
       const seen = new Set([normalize(answer)])
       const distractors = []
       for (const other of shuffled(cards)) {
-        const option = answerOf(other, side)
+        const option = answerOf(other, askSide)
         if (seen.has(normalize(option))) continue
         seen.add(normalize(option))
         distractors.push(option)
@@ -879,8 +949,16 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
       setChoices(shuffled([answer, ...distractors]))
     }
     if (currentMode === 'spell') {
-      setLetters(shuffled(graphemes(answerOf(card, side)).map((value, place) => ({ value, position: place }))))
+      // Tiles spell the first listed meaning; spaces need no tile, since spacing is not marked.
+      const tiles = graphemes(firstAnswer(answerOf(card, askSide))).filter(value => value.trim())
+      setLetters(shuffled(tiles.map((value, place) => ({ value, position: place }))))
     }
+  }
+
+  // 학습 방법 can change in the middle of a mode; an unanswered card is asked again the new way.
+  function changePresent(next) {
+    changePreferences({present: next})
+    if (mode && current && !draftAnswer && !currentResult && !finished) prepareCard(current, mode, next === 'front' ? 'front' : 'back')
   }
 
   async function transitionMode(nextMode, prepare) {
@@ -906,7 +984,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
         setMatchPool({id: crypto.randomUUID(), cards: eligible})
         return
       }
-      const shuffleDeck = ['test', 'multiple'].includes(nextMode) || (preferences.shuffle && ['flip', 'review'].includes(nextMode))
+      const shuffleDeck = nextMode === 'test' || preferences.shuffle
       const items = shuffleDeck ? shuffled(eligible) : [...eligible]
       if (nextMode === 'test') {
         const startedAt = Date.now()
@@ -984,7 +1062,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
   function submitAnswer(value) {
     if (progressLock.current || draftAnswer || !current) return
     const expected = mode === 'listen' ? current.front : answerOf(current, side)
-    const correct = normalize(value) === normalize(expected)
+    const correct = answerMatches(value, expected)
     const feedback = { value, expected, correct }
     if (mode === 'test') {
       confirmCard(correct ? 'good' : 'again', feedback)
@@ -1182,16 +1260,22 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
                 {key === 'favorites' && <Star size={15} />} {scopeLabels[key]} <span>{scopeCounts[key]}</span>
               </button>)}
             </div>}
-            {sections.length > 0 && <div className="qb-fs-sections" role="group" aria-label="구간 학습">
-              <button type="button" aria-pressed={activeSection == null} onClick={() => setSection(null)}>전체</button>
-              {sections.map((group, place) => {
-                const mastered = group.filter(card => progressByCard.get(card.id)?.streak >= 3).length
-                return <button type="button" key={place} aria-pressed={activeSection === place} onClick={() => setSection(place)}
-                  title={`${place * preferences.sectionSize + 1}–${place * preferences.sectionSize + group.length}번 · 암기 완료 ${mastered}/${group.length}`}
-                  style={{'--qb-fill': mastered / group.length}}>
-                  {place + 1}구간
-                </button>
-              })}
+            {scope === 'all' && cards.length > SECTION_MIN && <div className="qb-fs-section-block">
+              <div className="qb-fs-section-head">
+                <span className="qb-fs-setting-label">구간</span>
+                <SectionSizePicker value={preferences.sectionSize} total={cards.length} onChange={(size) => changePreferences({sectionSize: size})} />
+              </div>
+              {sections.length > 0 ? <div className="qb-fs-sections" role="group" aria-label="학습할 구간">
+                <button type="button" aria-pressed={activeSection == null} onClick={() => setSection(null)}>전체 <small>{cards.length}</small></button>
+                {sections.map((group, place) => {
+                  const mastered = group.filter(card => progressByCard.get(card.id)?.streak >= 3).length
+                  return <button type="button" key={place} aria-pressed={activeSection === place} onClick={() => setSection(place)}
+                    aria-label={`${place + 1}구간, ${place * preferences.sectionSize + 1}–${place * preferences.sectionSize + group.length}번, 암기 완료 ${mastered}/${group.length}`}
+                    style={{'--qb-fill': mastered / group.length}}>
+                    {place + 1}구간 <small>{place * preferences.sectionSize + 1}–{place * preferences.sectionSize + group.length}</small>
+                  </button>
+                })}
+              </div> : <p className="qb-fs-section-note">카드 {cards.length}장이 한 구간에 모두 들어갑니다.</p>}
             </div>}
             <PracticeSettings value={preferences} onChange={changePreferences} />
           </div>}
@@ -1199,7 +1283,10 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
           {!!cards.length && !activeCards.length && <p className="qb-empty">{scope === 'favorites' ? '카드 목록이나 학습 중에 별표를 눌러 즐겨찾기에 담을 수 있습니다.' : '틀렸거나 어렵다고 표시한 카드가 여기에 모입니다.'}</p>}
           {!!activeCards.length && <>
             <section className="qb-fs-modes-group" aria-labelledby="qb-fs-learn-title">
-              <h3 id="qb-fs-learn-title">학습</h3>
+              <div className="qb-fs-modes-head">
+                <h3 id="qb-fs-learn-title">학습</h3>
+                <PresentPicker value={present} exampleCount={exampleCount} total={cards.length} onChange={changePresent} />
+              </div>
               <div className="qb-fs-learn">
                 {FAMILIES.map(([family, key], place) => {
                   const {label, Icon, hint} = MODES[key]
@@ -1284,7 +1371,8 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
           <form className="qb-study-prompt qb-fs-test-setup" onSubmit={event => {event.preventDefault(); start('test')}}>
             <Clock3 size={24} />
             <h3>테스트 시작</h3>
-            <p>{activeLabel} · 카드 {activeCards.length}개 · {side === 'back' ? '뒷면을 보고 앞면 입력' : '앞면을 보고 뒷면 입력'}</p>
+            <p>{activeLabel} · 카드 {activeCards.length}개 · {PRESENTATIONS.find(([key]) => key === present)[1]}</p>
+            <PresentPicker value={present} exampleCount={exampleCount} total={cards.length} onChange={changePresent} />
             <label htmlFor={answerId}>제한 시간</label>
             <select id={answerId} className="qb-input" value={minutes} onChange={event => setMinutes(Number(event.target.value))}>
               {[1, 3, 5, 10, 15, 30].map(value => <option key={value} value={value}>{value}분</option>)}
@@ -1303,6 +1391,9 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
               <div>
                 <strong>{activeMode?.label}{mode === 'flip' && round > 1 && <span className="qb-fs-round">{round}라운드</span>}</strong>
                 <div className="qb-fs-top-actions">
+                  {PRESENT_MODES.has(mode) && !finished && <select className="qb-input qb-fs-present-select" aria-label="학습 방법" value={present} disabled={busy} onChange={(event) => changePresent(event.target.value)}>
+                    {PRESENTATIONS.map(([key, label]) => <option key={key} value={key} disabled={key === 'example' && !exampleCount}>{label}</option>)}
+                  </select>}
                   {quizMode && streak >= 2 && !finished && <span className="qb-fs-combo" key={streak} aria-label={streak + '문제 연속 정답'}><Flame size={15} /> {streak}연속</span>}
                   {mode === 'test' && !finished && <span className={'qb-fs-timer' + (testRemaining <= 15 ? ' qb-fs-timer-low' : '')} role="timer" aria-label={'남은 시간 ' + timeText(testRemaining ?? 0)}><Clock3 size={16} />{timeText(testRemaining ?? 0)}</span>}
                   <span className="qb-fs-count">{finished ? queue.length : Math.min(index + 1, queue.length)} / {queue.length}</span>
@@ -1360,7 +1451,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
                 </div>
               ) : flipMode ? (
                 <>
-                  <SwipeCard card={current} side={side} flipped={flipped} disabled={busy}
+                  <SwipeCard card={current} present={present} flipped={flipped} disabled={busy}
                     onFlip={() => { if (!progressLock.current) setFlipped(value => !value) }}
                     onSwipe={currentResult || (mode === 'review' && !flipped) ? null : swipe}
                     swipeLabels={mode === 'flip' ? ['모르겠어요', '알아요'] : ['다시', '기억함']}
@@ -1384,11 +1475,14 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
                 </>
               ) : (
                 <form className="qb-study-prompt" data-answered={draftAnswer ? (draftAnswer.correct ? 'right' : 'wrong') : undefined} onSubmit={(event) => { event.preventDefault(); submitAnswer(mode === 'spell' ? picked.map((letter) => letter.value).join('') : input) }}>
-                  {mode === 'listen' ? <button type="button" className="qb-action qb-primary qb-fs-listen" data-shortcut="speak" title={`다시 듣기 (${SPEAK_KEY})`} aria-keyshortcuts={SPEAK_KEY} onClick={() => speakCard(current, notify)}><Volume2 size={20} /> 다시 듣기</button> : <>
-                    <span className="qb-fs-face-label">{side === 'back' ? '뒷면' : '앞면'}</span>
-                    <CardImage value={faceOf(current, side).image} alt="문제 이미지" />
-                    <h3>{faceOf(current, side).text}</h3>
-                  </>}
+                  {mode === 'listen' ? <button type="button" className="qb-action qb-primary qb-fs-listen" data-shortcut="speak" title={`다시 듣기 (${SPEAK_KEY})`} aria-keyshortcuts={SPEAK_KEY} onClick={() => speakCard(current, notify)}><Volume2 size={20} /> 다시 듣기</button> : (() => {
+                    const face = promptFace(current, present)
+                    return <>
+                      <span className="qb-fs-face-label">{face.label}</span>
+                      <CardImage value={face.image} alt="문제 이미지" />
+                      <FaceText face={face} as="h3" reveal={Boolean(draftAnswer)} />
+                    </>
+                  })()}
                   {mode === 'multiple' ? <div className="qb-study-choices">
                     {choices.map((choice, shortcut) => {
                       const state = !draftAnswer ? undefined : normalize(choice) === normalize(draftAnswer.expected) ? 'right' : draftAnswer.value === choice ? 'wrong' : 'dim'
@@ -1410,7 +1504,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
                   </>}
                   {!draftAnswer && <KeyHint mode={mode} star={Boolean(personalApi)} onOpen={openKeys} />}
                   {draftAnswer && <div className="qb-study-feedback" data-correct={draftAnswer.correct} aria-live="polite">
-                    <p>{draftAnswer.correct ? <><Check size={16} /> 정답입니다.</> : <><X size={16} /> 정답 · {draftAnswer.expected}</>}</p>
+                    <p>{draftAnswer.correct ? <><Check size={16} /> 정답입니다.{mode !== 'multiple' && normalize(draftAnswer.value) !== normalize(draftAnswer.expected) && <span className="qb-fs-exact"> 카드 표기 · {draftAnswer.expected}</span>}</> : <><X size={16} /> 정답 · {draftAnswer.expected}</>}</p>
                     <button type="button" ref={nextAnswer} className="qb-action qb-primary" data-auto={draftAnswer.correct || undefined} onClick={() => confirmCard(draftAnswer.correct ? 'good' : 'again')} disabled={busy}>
                       {!draftAnswer.correct && preferences.retry && (answersByCard.get(current.id)?.length ?? 0) < 2 ? '나중에 다시' : index + 1 === queue.length ? '결과 보기' : '다음 카드'} <ArrowRight size={15} />
                     </button>

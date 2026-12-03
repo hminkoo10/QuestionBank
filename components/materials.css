@@ -463,7 +463,7 @@
 
 /* Field labels stack their text over the control. A label that wraps a checkbox or radio
    keeps the box beside its text; :where() keeps the specificity unchanged. */
-.qb-materials label:not(.qb-material-search, .qb-file-label, .qb-check, .qb-upload-box):not(:where(:has(> input:is([type=checkbox], [type=radio])))) {
+.qb-materials label:not(.qb-material-search, .qb-file-label, .qb-check, .qb-upload-box, .qb-fs-section-custom):not(:where(:has(> input:is([type=checkbox], [type=radio])))) {
   display: grid;
   gap: 6px;
   font-size: 13.5px;

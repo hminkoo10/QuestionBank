@@ -15,7 +15,7 @@ function csvCell(text) {
 }
 
 function downloadDeck(title, cards) {
-  const rows = [['front', 'back', 'pronunciation'], ...cards.map(({ card }) => [card.front, card.back, card.pronunciation || ''])];
+  const rows = [['front', 'back', 'pronunciation', 'example'], ...cards.map(({ card }) => [card.front, card.back, card.pronunciation || '', card.example || ''])];
   const content = '\uFEFF' + rows.map(row => row.map(csvCell).join(',')).join('\r\n');
   const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }));
   const link = document.createElement('a');
@@ -114,7 +114,7 @@ export default function CardDeckSheet({ material, route, api, preview = false, n
     const indexed = (material.cards ?? []).map((card, index) => ({
       card,
       index,
-      search: searchable([card.front, card.back, card.pronunciation].filter(Boolean).join(' ')),
+      search: searchable([card.front, card.back, card.pronunciation, card.example].filter(Boolean).join(' ')),
     }));
     if (sort !== 'original') {
       const direction = sort === 'ascending' ? 1 : -1;
