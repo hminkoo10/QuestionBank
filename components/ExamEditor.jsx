@@ -7,6 +7,7 @@ import {ChoiceList, NUMBERS, QuestionBody, RELEASES, SUBJECTS, TYPES, method, pl
 import {countChoiceMarks} from "../lib/exam-markup.js";
 import {ExamDocuments, ExamMarkingMap, nextPdfNumber} from "./ExamDocumentEditor";
 import {newPdfQuestion} from "./pdfAnswerKey";
+import DecimalInput from "./DecimalInput.jsx";
 
 const emptySettings = {durationMinutes: 50, opensAt: null, closesAt: null, maxAttempts: 1, shuffleQuestions: false, shuffleChoices: false, release: "manual"};
 const defaultExam = {title: "", subject: "국어", subjectLabel: "", format: "authored", description: "", settings: emptySettings, passages: [], questions: []};
@@ -243,7 +244,7 @@ function QuestionEditor({question, passages, update, showError, remember}) {
         <Field label="문항 유형"><select value={question.type} onChange={e => changeType(e.target.value)}>
           {Object.entries(TYPES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></Field>
-        <Field label="배점"><input type="number" min="0.01" max="100" step="0.01" value={question.points} onChange={e => update({points: Number(e.target.value)})} /></Field>
+        <Field label="배점" details="소수점 둘째 자리까지 (예: 2.5)"><DecimalInput min={0.01} max={100} value={question.points} onValue={points => update({points})} /></Field>
         <Field label="공통 지문" className="qb-exam-wide"><select value={question.passageId || ""} onChange={e => update({passageId: e.target.value || null})}>
           <option value="">연결된 지문 없음</option>
           {passages.map((passage, index) => <option key={passage.id} value={passage.id}>{passage.title || `지문 ${index + 1}`}</option>)}

@@ -156,9 +156,11 @@ html[data-qb-focus='study'] .qb-app .qb-main { padding-top: clamp(18px, 3vw, 34p
 .qb-fs-settings fieldset { margin: 0; padding: 0; border: 0; }
 .qb-fs-settings legend { margin-bottom: 5px; font-weight: 640; }
 .qb-fs-settings label { cursor: pointer; }
-.qb-fs-settings input { vertical-align: -.1em; accent-color: var(--accent); }
-.qb-fs-side-option { display: inline-flex; margin-inline-end: 10px; align-items: center; gap: 5px; }
-.qb-fs-preference-toggles { display: grid; align-content: start; gap: 6px; }
+.qb-fs-settings input { accent-color: var(--accent); }
+.qb-fs-side-option, .qb-fs-preference-toggles label { display: flex; align-items: center; gap: 7px; min-height: 26px; }
+.qb-fs-side-option { display: inline-flex; margin-inline-end: 16px; }
+.qb-fs-side-option input, .qb-fs-preference-toggles input { flex: none; width: 16px; height: 16px; margin: 0; }
+.qb-fs-preference-toggles { display: grid; align-content: start; gap: 4px; }
 .qb-fs-section-size { display: grid; align-content: start; gap: 5px; font-weight: 640; }
 .qb-fs-section-size select { width: 120px; min-height: 34px; padding: 5px 8px; font-weight: 400; }
 
@@ -224,17 +226,22 @@ html[data-qb-focus='study'] .qb-app .qb-main { padding-top: clamp(18px, 3vw, 34p
 .qb-fs-mode-chip strong { font-size: 14px; }
 .qb-fs-mode-chip small { color: var(--muted); font-size: 12px; line-height: 1.45; }
 .qb-fs-play { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.qb-fs-play-card { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; padding: 14px 15px; }
+/* The second row takes the card's spare height so every badge sits at the bottom, at its own size. */
+.qb-fs-play-card { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 4px 12px; padding: 14px 15px; }
 .qb-fs-play-card[data-mode='match'] { --qb-tone: #b35a1f; }
 .qb-fs-play-card[data-mode='review'] { --qb-tone: var(--qb-warm); }
 .qb-fs-play-card[data-mode='test'] { --qb-tone: #3d4f6b; }
 .qb-fs-play-text { display: grid; gap: 2px; min-width: 0; }
 .qb-fs-play-text strong { font-size: 15px; }
 .qb-fs-play-text small { color: var(--muted); font-size: 12px; line-height: 1.5; }
+/* Korean descriptions break between words, not inside them. */
+:is(.qb-fs-play-text small, .qb-fs-learn-card > span:last-child, .qb-fs-mode-chip small, .qb-fs-settings label) { word-break: keep-all; overflow-wrap: anywhere; }
 .qb-fs-play-meta {
   grid-column: 2;
   justify-self: start;
+  align-self: end;
   margin-top: 4px;
+  line-height: 1.6;
   padding: 2px 9px;
   border-radius: 99px;
   color: var(--qb-tone);
@@ -771,8 +778,8 @@ html[data-motion=reduce] .qb-fs-tile[data-state='selected'] { transform: none; }
   .qb-fs-learn-card > strong { grid-area: title; margin-top: 0; }
   .qb-fs-learn-card > span:last-child { grid-area: text; }
   .qb-fs-play { grid-template-columns: minmax(0, 1fr); gap: 9px; }
-  .qb-fs-play-card { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; }
-  .qb-fs-play-meta { grid-column: 3; grid-row: 1; margin-top: 0; }
+  .qb-fs-play-card { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto; align-items: center; }
+  .qb-fs-play-meta { grid-column: 3; grid-row: 1; align-self: center; margin-top: 0; }
   .qb-fs-settings-grid { grid-template-columns: minmax(0, 1fr); }
   .qb-fs-match { padding: 12px; }
   .qb-fs-match-grid, .qb-fs-match-grid[data-size='4'], .qb-fs-match-grid[data-size='6'] { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
