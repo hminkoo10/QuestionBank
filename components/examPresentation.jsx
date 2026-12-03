@@ -93,6 +93,11 @@ function markupNodes(tokens, offset = 0) {
 
 const isBox = token => token.type === "box" || token.type === "pre";
 
+// Exam markup inside a line of other text (math, bold, code, underline), as in an AI helper's answer.
+export function ExamInline({text}) {
+  return <>{markupNodes(parseExamMarkup(text))}</>;
+}
+
 // A passage set as paragraphs, one per source line, so prose can indent each paragraph's first
 // line as a printed paper does. The line breaks stay in the DOM between the paragraphs, so
 // character offsets (saved highlights) are the same as for the text set in one block.
@@ -243,7 +248,8 @@ export function passageInstruction(questions, passageId) {
 // sentence stands alone. With `annotationKey` (the attempt screen) everything takes notes: the
 // shared passage keeps its own ink, shown with each of its questions, and the rest of the question,
 // choices included, is one more surface. The tools sit in the NoteToolbar above.
-export function QuestionBody({question, passage, annotationKey, number, instruction, children}) {
+// `split` sets a shared passage beside its question (지문 나란히 보기 on the attempt screen).
+export function QuestionBody({question, passage, annotationKey, number, instruction, split = false, children}) {
   const points = number != null && <>{" "}<span className="qb-exam-points">[{question.points}점]</span></>;
   const shared = passage && <ReadingPassage key={passage.id} title={passage.title || "공통 지문"} showTitle={Boolean(passage.title)} instruction={instruction}
     storageKey={annotationKey && `${annotationKey}:${passage.id}`}>
@@ -253,12 +259,14 @@ export function QuestionBody({question, passage, annotationKey, number, instruct
     <ExamText passage>{question.passage}</ExamText>
   </ReadingPassage>;
   if (annotationKey) {
+    const ink = <InkSurface key={question.id} storageKey={`${annotationKey}:sheet:${question.id}`} className="qb-exam-question-ink" label="문항">
+      <QuestionContent question={question} number={number} points={points}>{own}</QuestionContent>
+      {children}
+    </InkSurface>;
+    if (split && shared) return <div className="qb-exam-split">{shared}<div className="qb-exam-split-question">{ink}</div></div>;
     return <>
       {shared}
-      <InkSurface key={question.id} storageKey={`${annotationKey}:sheet:${question.id}`} className="qb-exam-question-ink" label="문항">
-        <QuestionContent question={question} number={number} points={points}>{own}</QuestionContent>
-        {children}
-      </InkSurface>
+      {ink}
     </>;
   }
   return <>

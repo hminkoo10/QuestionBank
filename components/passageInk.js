@@ -4,6 +4,7 @@
 // Coordinates are hundredths of an em measured from the top-left of the passage's text box.
 // The text box is sized in em too, so a stroke stays on its words when the text size changes.
 
+import {DEFAULT_PEN_COLOR, isPenColor, strokeColor} from "./inkColors.js";
 import {pointToSegment, strokePath} from "./pdfAnnotations.js";
 
 export const INK_UNIT = 100;
@@ -41,7 +42,8 @@ export function readPassageInk(storage, key) {
       if (!validStroke(stroke)) continue;
       total += stroke.points.length / 2;
       if (total > inkLimits.total) break;
-      strokes.push({id: stroke.id, tool: stroke.tool, w: stroke.w, points: stroke.points});
+      const color = strokeColor(stroke);
+      strokes.push({id: stroke.id, tool: stroke.tool, w: stroke.w, points: stroke.points, ...color && {color}});
     }
     return strokes;
   } catch {
@@ -151,10 +153,11 @@ const historyLimit = 50;
 // Shared by every note surface on the attempt screen (a passage, a question with its choices).
 // Each surface keeps its own undo and redo stacks; a global clock lets Ctrl+Z pick the most
 // recent action among the surfaces on screen. The stacks outlive a surface's component, since
-// moving between questions remounts it. The text size is shared too.
+// moving between questions remounts it. The text size and the pen colour are shared too.
 export function createPassageTools() {
   let tool = "select";
   let size = BASE_READING_SIZE;
+  let penColor = DEFAULT_PEN_COLOR;
   let clock = 0;
   let version = 0;
   const listeners = new Set();
@@ -211,6 +214,13 @@ export function createPassageTools() {
     setSize(next) {
       if (!READING_SIZES.includes(next) || next === size) return false;
       size = next;
+      changed();
+      return true;
+    },
+    penColor: () => penColor,
+    setPenColor(next) {
+      if (!isPenColor(next) || next === penColor) return false;
+      penColor = next;
       changed();
       return true;
     },

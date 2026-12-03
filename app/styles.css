@@ -130,6 +130,14 @@ fieldset { min-width: 0; }
 .qb-keyboard-dialog h2 { font-size: 19px; }
 .qb-keyboard-dialog dl { margin: 12px 0 0; }
 .qb-keyboard-dialog dl div { padding: 8px 0; border-top: 1px solid var(--line); }
+/* How to add the site to an iPhone or iPad home screen (components/InstallApp.jsx). */
+.qb-install-dialog ol { display: grid; gap: 12px; margin: 16px 0 14px; padding: 0; list-style: none; }
+.qb-install-dialog li { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; align-items: start; }
+.qb-install-dialog li > span { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-strong); font-size: 13px; font-weight: 750; }
+.qb-install-dialog li p { margin: 2px 0 0; line-height: 1.6; word-break: keep-all; }
+.qb-install-dialog li svg { display: inline; vertical-align: -3px; color: var(--accent-strong); }
+.qb-install-dialog .qb-hint { margin: 0 0 16px; color: var(--muted); font-size: 13px; line-height: 1.55; word-break: keep-all; }
+.qb-install-dialog form { display: flex; justify-content: flex-end; }
 .qb-keyboard-dialog dd { margin: 0; flex-shrink: 0; }
 .qb-keyboard-dialog kbd { display: inline-block; min-width: 21px; padding: 1px 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--canvas); text-align: center; }
 .qb-icon-button { display: grid; padding: 5px; place-items: center; border: 0; border-radius: 5px; background: transparent; }
@@ -265,6 +273,7 @@ fieldset { min-width: 0; }
   .qb-sheet-choices { gap: 5px; }
   .qb-sidebar nav button { font-size: 12px; gap: 5px; padding-inline: 8px; }
   .qb-sidebar nav button svg { width: 15px; }
+  .qb-install > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .qb-inline-row { align-items: start; }
   /* Class tabs share the width evenly so all four fit without a hidden scroll. */
   .qb-tabs { gap: 2px; }

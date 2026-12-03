@@ -11,7 +11,7 @@ import {newPdfQuestion} from "./pdfAnswerKey";
 import DecimalInput from "./DecimalInput.jsx";
 import {PRACTICE_ATTEMPT_LIMIT, isPractice} from "../lib/exam-modes.js";
 
-const emptySettings = {mode: "exam", durationMinutes: 50, opensAt: null, closesAt: null, maxAttempts: 1, shuffleQuestions: false, shuffleChoices: false, release: "manual"};
+const emptySettings = {mode: "exam", durationMinutes: 50, opensAt: null, closesAt: null, maxAttempts: 1, shuffleQuestions: false, shuffleChoices: false, release: "manual", aiGrading: false};
 const MODES = [
   ["exam", "시험", "정해진 횟수와 기간 안에 응시하고, 정답은 설정한 시점에 공개합니다."],
   ["practice", "모의시험", "학생이 횟수 제한 없이 언제든 풀고, 제출하면 바로 점수·정답·해설을 봅니다."],
@@ -155,6 +155,10 @@ function Settings({settings, change, pdf}) {
       <label className="qb-exam-check"><input type="checkbox" checked={settings.shuffleQuestions} onChange={e => change("shuffleQuestions", e.target.checked)} /> 문항 순서 섞기</label>
       <label className="qb-exam-check"><input type="checkbox" checked={settings.shuffleChoices} onChange={e => change("shuffleChoices", e.target.checked)} /> 선택지 순서 섞기</label>
     </>}
+    <label className="qb-exam-check qb-exam-ai-grading qb-exam-wide">
+      <input type="checkbox" checked={settings.aiGrading === true} onChange={e => change("aiGrading", e.target.checked)} />
+      <span><strong>서술형 AI 채점</strong><small>제출하면 AI가 문항별 채점 기준에 맞춰 점수와 피드백을 매겨요. 선생님은 언제든 고칠 수 있어요. 관리자가 AI 도우미를 켜 두어야 해요.</small></span>
+    </label>
   </div>;
 }
 
@@ -313,9 +317,12 @@ function QuestionEditor({question, passages, update, showError, remember}) {
           <TableEditor rows={question.table ?? []} update={table => update({table})} />
         </div>
       </details>
-      <Field label={question.type === "essay" ? "모범 답안 또는 채점 기준" : "정답 해설"}>
-        <MarkupArea rows="3" placeholder="정답 근거 또는 풀이를 입력하세요" value={question.explanation} onChange={explanation => update({explanation})} />
+      <Field label={question.type === "essay" ? "모범 답안" : "정답 해설"} details={question.type === "essay" ? "정답이 공개되면 학생도 봅니다." : undefined}>
+        <MarkupArea rows="3" placeholder={question.type === "essay" ? "모범 답안이나 풀이를 입력하세요" : "정답 근거 또는 풀이를 입력하세요"} value={question.explanation} onChange={explanation => update({explanation})} />
       </Field>
+      {question.type === "essay" && <Field label="채점 기준" details="AI 채점과 선생님 채점에 씁니다. 학생에게는 보이지 않아요. 항목별 배점을 적으면 AI가 그대로 따릅니다.">
+        <textarea rows="4" placeholder={"예)\n- 피타고라스 정리를 식으로 쓰면 2점\n- 직각삼각형에서만 성립함을 밝히면 2점\n- 예시를 들면 1점"} value={question.rubric ?? ""} onChange={e => update({rubric: e.target.value})} />
+      </Field>}
     </>}
   </div>;
 }

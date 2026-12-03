@@ -1,7 +1,9 @@
 "use client";
 
 import {memo, useEffect, useImperativeHandle, useRef, useState} from "react";
+import {penColorValue} from "./inkColors.js";
 import {appendNotePoint, intersectsNote, notePath, noteTools, pointerPoint, readPageNotes, viewWidth, writePageNotes} from "./pdfAnnotations";
+import {fingerScrolls, noteStylus, scrollBox, scrollBoxBy} from "./touchInk.js";
 
 const undoLimit = 35;
 
@@ -10,13 +12,16 @@ const Note = memo(function Note({stroke, height}) {
     data-note-type={stroke.tool}
     d={notePath(stroke.points, height)}
     fill="none"
+    stroke={stroke.tool === "pen" ? penColorValue(stroke.color) : undefined}
     strokeWidth={noteTools[stroke.tool]}
     strokeLinecap="round"
     strokeLinejoin="round"
   />;
 });
 
-export default function PdfAnnotationLayer({noteKey, history, aspect, tool, loading, undoRef, onUndo, onStored}) {
+// A new pen stroke takes the pen colour `color`. Two fingers scroll the PDF while a tool is on;
+// once a stylus has written, one finger scrolls too (see touchInk.js).
+export default function PdfAnnotationLayer({noteKey, history, aspect, tool, color, loading, undoRef, onUndo, onStored}) {
   const [{strokes, past, future}, setSheet] = useState(() => {
     const saved = history.current.get(noteKey);
     if (saved) return saved;
@@ -26,7 +31,30 @@ export default function PdfAnnotationLayer({noteKey, history, aspect, tool, load
   const [live, setLive] = useState(null);
   const active = useRef(null);
   const redraw = useRef(0);
+  // Fingers on the page (pointer id → position) and the scroll they are making.
+  const touches = useRef(new Map());
+  const pan = useRef(null);
   const height = viewWidth * aspect;
+
+  function middle() {
+    let x = 0;
+    let y = 0;
+    for (const point of touches.current.values()) {
+      x += point.x;
+      y += point.y;
+    }
+    return {x: x / touches.current.size, y: y / touches.current.size};
+  }
+
+  function release(event) {
+    if (touches.current.delete(event.pointerId) && touches.current.size < (pan.current?.fingers ?? 2)) pan.current = null;
+  }
+
+  function startPan(event, fingers) {
+    event.preventDefault();
+    try { event.currentTarget.setPointerCapture(event.pointerId); } catch {}
+    pan.current = {...middle(), fingers, box: scrollBox(event.currentTarget)};
+  }
 
   function persist(next, previous, later = []) {
     const updated = {strokes: next, past: previous, future: later};
@@ -80,6 +108,29 @@ export default function PdfAnnotationLayer({noteKey, history, aspect, tool, load
   }
 
   function begin(event) {
+    noteStylus(event);
+    if (event.pointerType === "touch" && !loading && tool !== "pan") {
+      touches.current.set(event.pointerId, {x: event.clientX, y: event.clientY});
+      // While a stylus writes, a resting palm does nothing.
+      if (active.current && !active.current.touch) {
+        event.preventDefault();
+        return;
+      }
+      if (fingerScrolls(event)) {
+        startPan(event, 1);
+        return;
+      }
+      if (touches.current.size >= 2) {
+        if (active.current?.touch) {
+          active.current = null;
+          window.cancelAnimationFrame(redraw.current);
+          redraw.current = 0;
+          setLive(null);
+        }
+        startPan(event, 2);
+        return;
+      }
+    }
     const barrelEraser = event.pointerType === "pen" && (event.button === 5 || event.buttons === 32);
     if (active.current || loading || tool === "pan" || (event.button !== 0 && !barrelEraser)) return;
     const bounds = event.currentTarget.getBoundingClientRect();
@@ -87,8 +138,8 @@ export default function PdfAnnotationLayer({noteKey, history, aspect, tool, load
     event.preventDefault();
     const selected = barrelEraser ? "erase" : tool;
     const state = {
-      pointer: event.pointerId, tool: selected, remaining: strokes,
-      stroke: selected === "erase" ? null : {id: crypto.randomUUID(), tool: selected, points: []},
+      pointer: event.pointerId, touch: event.pointerType === "touch", tool: selected, remaining: strokes,
+      stroke: selected === "erase" ? null : {id: crypto.randomUUID(), tool: selected, points: [], ...selected === "pen" && color && {color}},
     };
     event.currentTarget.setPointerCapture(event.pointerId);
     active.current = state;
@@ -97,6 +148,14 @@ export default function PdfAnnotationLayer({noteKey, history, aspect, tool, load
   }
 
   function move(event) {
+    if (pan.current && touches.current.has(event.pointerId)) {
+      event.preventDefault();
+      touches.current.set(event.pointerId, {x: event.clientX, y: event.clientY});
+      const point = middle();
+      scrollBoxBy(pan.current.box, pan.current.x - point.x, pan.current.y - point.y);
+      Object.assign(pan.current, point);
+      return;
+    }
     const state = active.current;
     if (!state || state.pointer !== event.pointerId) return;
     event.preventDefault();
@@ -132,9 +191,18 @@ export default function PdfAnnotationLayer({noteKey, history, aspect, tool, load
     preserveAspectRatio="none"
     onPointerDown={begin}
     onPointerMove={move}
-    onPointerUp={event => stop(event, true)}
-    onPointerCancel={event => stop(event, false)}
-    onLostPointerCapture={event => stop(event, false)}
+    onPointerUp={event => {
+      release(event);
+      stop(event, true);
+    }}
+    onPointerCancel={event => {
+      release(event);
+      stop(event, false);
+    }}
+    onLostPointerCapture={event => {
+      release(event);
+      stop(event, false);
+    }}
   >
     {(live?.remaining ?? strokes).map(stroke => <Note key={stroke.id} stroke={stroke} height={height} />)}
     {live?.stroke && <Note stroke={live.stroke} height={height} />}

@@ -1,0 +1,39 @@
+/* The pen colour picker beside the pen tool, on written and PDF exams. */
+.qb-pen-color { position: relative; display: inline-flex; }
+.qb-pen-swatch {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--qb-pen);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / .14);
+}
+.qb-pen-color-button:disabled .qb-pen-swatch { opacity: .45; }
+.qb-pen-color-list {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 20;
+  display: flex;
+  gap: 3px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow: 0 10px 26px -10px rgb(20 24 31 / .35);
+}
+.qb-pen-color-option {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+.qb-pen-color-option:hover { background: var(--canvas); }
+.qb-pen-color-option:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.qb-pen-color-option .qb-pen-swatch { width: 22px; height: 22px; }
+.qb-pen-color-option[aria-pressed="true"] .qb-pen-swatch { box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--qb-pen); }

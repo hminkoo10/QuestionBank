@@ -1,7 +1,9 @@
 "use client";
 
 import {memo, useEffect, useRef, useState} from "react";
+import {penColorValue} from "./inkColors.js";
 import {INK_UNIT, appendInkPoint, eraseAlong, inkBudget, inkPath, inkPoint, inkWidths} from "./passageInk.js";
+import {fingerScrolls, noteStylus, scrollBox, scrollBoxBy} from "./touchInk.js";
 
 const strokeId = () => globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2);
 
@@ -10,6 +12,7 @@ const Stroke = memo(function Stroke({stroke}) {
     data-ink={stroke.tool}
     d={inkPath(stroke.points)}
     fill="none"
+    stroke={stroke.tool === "pen" ? penColorValue(stroke.color) : undefined}
     strokeWidth={inkWidths[stroke.tool]}
     strokeLinecap="round"
     strokeLinejoin="round"
@@ -19,12 +22,13 @@ const Stroke = memo(function Stroke({stroke}) {
 // Freehand ink over a note surface. Pointer Events cover mouse, touch and stylus; a stylus's
 // barrel button erases. While the tool is "select" the layer lets clicks through so text can be
 // selected, answers picked and the page scrolled. While drawing, two fingers scroll the page,
-// since one finger draws.
-export default function PassageInkLayer({strokes, size, tool, onChange, onFull}) {
+// since one finger draws; once a stylus has written, one finger scrolls too (see touchInk.js).
+// A new pen stroke takes the pen colour `color`.
+export default function PassageInkLayer({strokes, size, tool, color, onChange, onFull}) {
   const [live, setLive] = useState(null);
   const active = useRef(null);
   const frame = useRef(0);
-  // Fingers on the layer (pointer id → clientY), and the last midpoint while two of them scroll.
+  // Fingers on the layer (pointer id → position), and the last midpoint while they scroll.
   const touches = useRef(new Map());
   const pan = useRef(null);
 
@@ -35,13 +39,27 @@ export default function PassageInkLayer({strokes, size, tool, onChange, onFull})
   }, [tool]);
 
   function middle() {
-    let total = 0;
-    for (const y of touches.current.values()) total += y;
-    return total / touches.current.size;
+    let x = 0;
+    let y = 0;
+    for (const point of touches.current.values()) {
+      x += point.x;
+      y += point.y;
+    }
+    return {x: x / touches.current.size, y: y / touches.current.size};
   }
 
   function release(event) {
-    if (touches.current.delete(event.pointerId) && touches.current.size < 2) pan.current = null;
+    if (touches.current.delete(event.pointerId) && touches.current.size < (pan.current?.fingers ?? 2)) pan.current = null;
+  }
+
+  function startPan(event, fingers) {
+    event.preventDefault();
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // The scroll still follows the other finger.
+    }
+    pan.current = {...middle(), fingers, box: scrollBox(event.currentTarget)};
   }
 
   function sample(state, point) {
@@ -63,23 +81,27 @@ export default function PassageInkLayer({strokes, size, tool, onChange, onFull})
   }
 
   function begin(event) {
+    noteStylus(event);
     if (event.pointerType === "touch" && tool !== "select") {
-      touches.current.set(event.pointerId, event.clientY);
+      touches.current.set(event.pointerId, {x: event.clientX, y: event.clientY});
+      // While a stylus writes, a resting palm does nothing; once one has written, a finger scrolls.
+      if (active.current && !active.current.touch) {
+        event.preventDefault();
+        return;
+      }
+      if (fingerScrolls(event)) {
+        startPan(event, 1);
+        return;
+      }
       if (touches.current.size >= 2) {
         // A second finger turns the gesture into a scroll and drops the stroke a finger started.
-        event.preventDefault();
-        try {
-          event.currentTarget.setPointerCapture(event.pointerId);
-        } catch {
-          // The scroll still follows the other finger.
-        }
         if (active.current?.touch) {
           active.current = null;
           window.cancelAnimationFrame(frame.current);
           frame.current = 0;
           setLive(null);
         }
-        pan.current = {y: middle()};
+        startPan(event, 2);
         return;
       }
     }
@@ -101,7 +123,9 @@ export default function PassageInkLayer({strokes, size, tool, onChange, onFull})
     }
     const state = {
       pointer: event.pointerId, touch: event.pointerType === "touch", tool: chosen, remaining: strokes, budget,
-      stroke: chosen === "erase" ? null : {id: strokeId(), tool: chosen, w: Math.round(bounds.width / size * INK_UNIT), points: []},
+      stroke: chosen === "erase" ? null : {
+        id: strokeId(), tool: chosen, w: Math.round(bounds.width / size * INK_UNIT), points: [], ...chosen === "pen" && color && {color},
+      },
     };
     active.current = state;
     sample(state, inkPoint(event, bounds, size));
@@ -111,10 +135,10 @@ export default function PassageInkLayer({strokes, size, tool, onChange, onFull})
   function move(event) {
     if (pan.current && touches.current.has(event.pointerId)) {
       event.preventDefault();
-      touches.current.set(event.pointerId, event.clientY);
-      const y = middle();
-      window.scrollBy(0, pan.current.y - y);
-      pan.current.y = y;
+      touches.current.set(event.pointerId, {x: event.clientX, y: event.clientY});
+      const point = middle();
+      scrollBoxBy(pan.current.box, pan.current.x - point.x, pan.current.y - point.y);
+      Object.assign(pan.current, point);
       return;
     }
     const state = active.current;

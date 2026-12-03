@@ -3,6 +3,7 @@
 import {useEffect, useEffectEvent, useRef, useState} from "react";
 import {ArrowLeft, ArrowRight, Check, CircleCheck, CircleX, Eye, ListRestart, RotateCcw, Trophy, X} from "lucide-react";
 import ExamPdfViewer from "./ExamPdfViewer.jsx";
+import {AskAiButton} from "./AiAssistant.jsx";
 import {AnswerText, ChoiceLegend, ExamText, NUMBERS, QuestionBody, TYPES, choiceLayout, choiceText, examPdfUrl, passageInstruction, questionNumber} from "./examPresentation";
 
 // 오답 다시 풀기: a practice loop over the questions missed in a submitted attempt whose results
@@ -132,6 +133,7 @@ function Feedback({question, attempt, answer, verdict, auto, feedbackRef}) {
       {feedback && <div><dt>선생님 피드백</dt><dd><ExamText>{feedback}</ExamText></dd></div>}
       <div><dt>시험 때 답</dt><dd><AnswerText question={question} answer={attempt.answers?.[question.id]} /></dd></div>
     </dl>
+    <AskAiButton questionId={question.id} />
   </section>;
 }
 
@@ -283,7 +285,7 @@ export default function ExamRetry({exam, attempt, questions, endpoint, onExit}) 
   const keyboard = useEffectEvent(event => {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat) return;
     const target = event.target instanceof Element ? event.target : document.body;
-    if (target.closest(".qb-exam-pdf-view, dialog[open]")) return;
+    if (target.closest(".qb-exam-pdf-view, dialog[open], .qb-ai-panel")) return;
     if (event.key === "Escape") {
       event.preventDefault();
       if (state.done) finish();
