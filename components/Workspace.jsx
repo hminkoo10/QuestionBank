@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { flushSync } from 'react-dom';
 import dynamic from 'next/dynamic';
 import {
   ArrowLeft, ArrowRight, BookOpen, Check, ChevronRight, CircleAlert, ClipboardList,
@@ -11,7 +10,6 @@ import {
 import MotionSkeleton from './MotionSkeleton.jsx';
 import MotionSetting from './MotionSetting.jsx';
 import { VisibilityCaption, VisibilityField } from './classVisibility.jsx';
-import { reducedMotion } from './motion.js';
 import { mayLeaveWorkspace } from './workspaceNavigation.js';
 import { readQuery, settleHistory, useHistoryNavigation, writeQuery } from './urlState.js';
 
@@ -351,14 +349,16 @@ function ClassPage({ classroom, user, notify, updateClass, goBack, onLeave }) {
   const tabButtons = useRef(new Map());
   const tabList = useRef(null);
   const indicator = useRef(null);
-  const swap = useRef(null);
-  const pendingTab = useRef(null);
-  const swapSequence = useRef(0);
+  // Which way the newly chosen tab lies (1 right, -1 left): its content drifts in from that side.
+  const [direction, setDirection] = useState(0);
   const visibleTabs = classTabs.filter(({ id }) => (
     id === 'people' ? classroom.canManage : id === 'settings' ? classroom.canAdminister : true
   ));
   const tab = visibleTabs.find(item => item.id === selected)?.id ?? visibleTabs[0].id;
-  useHistoryNavigation(() => setSelected(readQuery('tab') || 'exams'));
+  useHistoryNavigation(() => {
+    setDirection(0);
+    setSelected(readQuery('tab') || 'exams');
+  });
   useLayoutEffect(() => {
     const list = tabList.current;
     const selected = tabButtons.current.get(tab);
@@ -379,50 +379,32 @@ function ClassPage({ classroom, user, notify, updateClass, goBack, onLeave }) {
     return () => observer.disconnect();
   }, [tab]);
 
+  // The old tab's content goes at once and the new one fades in on its own (motion.css),
+  // so the two are never shown on top of each other.
   const chooseTab = useCallback(id => {
-    if (id === tab) {
-      if (pendingTab.current && pendingTab.current !== tab) {
-        swapSequence.current++;
-        swap.current?.skipTransition();
-      }
-      return true;
-    }
+    if (id === tab) return true;
     if (!mayLeaveWorkspace()) return false;
-    const sequence = ++swapSequence.current;
-    swap.current?.skipTransition();
-
-    function applyTab() {
-      setSelected(id);
-      writeQuery({ tab: id === 'exams' ? null : id, exam: null, attempt: null, material: null });
-    }
-    if (!document.startViewTransition || reducedMotion()) {
-      applyTab();
-      return true;
-    }
-
-    const root = document.documentElement;
-    const forward = classTabs.findIndex(item => item.id === id) > classTabs.findIndex(item => item.id === tab);
-    root.dataset.classMotion = forward ? 'forward' : 'back';
-    const transition = document.startViewTransition(() => {
-      if (swapSequence.current === sequence) flushSync(applyTab);
-    });
-    swap.current = transition;
-    pendingTab.current = id;
-    function finish() {
-      if (swap.current !== transition) return;
-      swap.current = null;
-      pendingTab.current = null;
-      delete root.dataset.classMotion;
-    }
-    transition.finished.then(finish, finish);
+    setDirection(classTabs.findIndex(item => item.id === id) > classTabs.findIndex(item => item.id === tab) ? 1 : -1);
+    setSelected(id);
+    writeQuery({ tab: id === 'exams' ? null : id, exam: null, attempt: null, material: null });
     return true;
   }, [tab]);
 
-  useEffect(() => () => {
-    swapSequence.current++;
-    swap.current?.skipTransition();
-    delete document.documentElement.dataset.classMotion;
-  }, []);
+  // Fetch the other tabs' code while the page is idle, so the first visit to a tab does not
+  // wait on a download behind a loading skeleton.
+  useEffect(() => {
+    function load() {
+      const modules = [import('./ExamWorkspace.jsx'), import('./MaterialsWorkspace.jsx')];
+      if (classroom.canManage) modules.push(import('./PeopleWorkspace.jsx'));
+      for (const pending of modules) pending.catch(() => {});
+    }
+    if (typeof window.requestIdleCallback !== 'function') {
+      const timer = window.setTimeout(load, 1500);
+      return () => window.clearTimeout(timer);
+    }
+    const handle = window.requestIdleCallback(load, { timeout: 3000 });
+    return () => window.cancelIdleCallback(handle);
+  }, [classroom.canManage]);
 
   useEffect(() => {
     function shortcut(event) {
@@ -472,7 +454,8 @@ function ClassPage({ classroom, user, notify, updateClass, goBack, onLeave }) {
         <span className="qb-tab-indicator" ref={indicator} aria-hidden="true" />
       </div>
       {visibleTabs.map(({ id }) => (
-        <div key={id} className="qb-tab-panel" id={`qb-panel-${id}`} role="tabpanel" aria-labelledby={`qb-tab-${id}`} hidden={tab !== id} tabIndex={0}>
+        <div key={id} className="qb-tab-panel" id={`qb-panel-${id}`} role="tabpanel" aria-labelledby={`qb-tab-${id}`} hidden={tab !== id} tabIndex={0}
+          style={tab === id ? { '--qb-tab-direction': direction } : undefined}>
           {tab === id && <>
             {id === 'exams' && <ExamWorkspace classroom={classroom} user={user} api={api} notify={notify} />}
             {id === 'materials' && <MaterialsWorkspace classroom={classroom} user={user} api={api} notify={notify} />}
