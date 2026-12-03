@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import MotionSkeleton from './MotionSkeleton.jsx';
 import MotionSetting from './MotionSetting.jsx';
+import InstallApp from './InstallApp.jsx';
 import { VisibilityCaption, VisibilityField } from './classVisibility.jsx';
 import { mayLeaveWorkspace } from './workspaceNavigation.js';
 import { readRoute, RouteProvider, settleHistory, useHistoryNavigation, useStartingRoute, writeRoute } from './urlState.js';
@@ -748,6 +749,7 @@ export default function Workspace({ initialUser, initialRoute = homeRoute, initi
               <span><b>{user.name}</b><small>{user.role === 'admin' ? roleNames.admin : user.username}</small></span>
               <Settings size={16} />
             </button>
+            <InstallApp />
             <button className="qb-sign-out qb-keyboard-trigger" onClick={() => helpDialog.current?.showModal()} aria-keyshortcuts="?"><Keyboard size={17} /><span>단축키</span></button>
             <button className="qb-sign-out" onClick={logout}><LogOut size={17} />로그아웃</button>
           </div>
