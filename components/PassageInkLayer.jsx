@@ -1,6 +1,7 @@
 "use client";
 
 import {memo, useEffect, useRef, useState} from "react";
+import {penColorValue} from "./inkColors.js";
 import {INK_UNIT, appendInkPoint, eraseAlong, inkBudget, inkPath, inkPoint, inkWidths} from "./passageInk.js";
 
 const strokeId = () => globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2);
@@ -10,6 +11,7 @@ const Stroke = memo(function Stroke({stroke}) {
     data-ink={stroke.tool}
     d={inkPath(stroke.points)}
     fill="none"
+    stroke={stroke.tool === "pen" ? penColorValue(stroke.color) : undefined}
     strokeWidth={inkWidths[stroke.tool]}
     strokeLinecap="round"
     strokeLinejoin="round"
@@ -19,8 +21,8 @@ const Stroke = memo(function Stroke({stroke}) {
 // Freehand ink over a note surface. Pointer Events cover mouse, touch and stylus; a stylus's
 // barrel button erases. While the tool is "select" the layer lets clicks through so text can be
 // selected, answers picked and the page scrolled. While drawing, two fingers scroll the page,
-// since one finger draws.
-export default function PassageInkLayer({strokes, size, tool, onChange, onFull}) {
+// since one finger draws. A new pen stroke takes the pen colour `color`.
+export default function PassageInkLayer({strokes, size, tool, color, onChange, onFull}) {
   const [live, setLive] = useState(null);
   const active = useRef(null);
   const frame = useRef(0);
@@ -101,7 +103,9 @@ export default function PassageInkLayer({strokes, size, tool, onChange, onFull})
     }
     const state = {
       pointer: event.pointerId, touch: event.pointerType === "touch", tool: chosen, remaining: strokes, budget,
-      stroke: chosen === "erase" ? null : {id: strokeId(), tool: chosen, w: Math.round(bounds.width / size * INK_UNIT), points: []},
+      stroke: chosen === "erase" ? null : {
+        id: strokeId(), tool: chosen, w: Math.round(bounds.width / size * INK_UNIT), points: [], ...chosen === "pen" && color && {color},
+      },
     };
     active.current = state;
     sample(state, inkPoint(event, bounds, size));

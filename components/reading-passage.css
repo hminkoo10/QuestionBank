@@ -84,7 +84,7 @@
 /* Only while a drawing tool is on does the layer take the pointer; touch then draws instead of scrolling. */
 .qb-reading-ink:not([data-tool="select"]) { pointer-events: auto; touch-action: none; cursor: crosshair; }
 .qb-reading-ink[data-tool="erase"] { cursor: cell; }
-.qb-reading-ink [data-ink="pen"] { stroke: #23396e; }
+/* Pen strokes carry their own colour (inkColors.js). */
 .qb-reading-ink [data-ink="highlight"] { stroke: #ffd336; stroke-opacity: .5; }
 
 /* Phones: tool buttons show only their icons; their names stay for screen readers. */

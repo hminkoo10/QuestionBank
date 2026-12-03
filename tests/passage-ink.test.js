@@ -5,6 +5,7 @@ import {
   inkWidthChanged, readPassageInk, writePassageInk,
 } from "../components/passageInk.js";
 import {attemptShortcut, isTypingTarget} from "../components/examShortcuts.js";
+import {DEFAULT_PEN_COLOR, PEN_COLORS, penColorValue, readSavedPenColor, savePenColor} from "../components/inkColors.js";
 
 const memoryStorage = () => {
   const data = new Map();
@@ -47,6 +48,48 @@ test("strokes are validated and capped when read back", () => {
   assert(writePassageInk(storage, key, []));
   assert(!storage.data.has(key));
   assert(!writePassageInk({setItem() { throw new Error("quota"); }}, key, [good]));
+});
+
+test("a pen stroke keeps a known colour, and older or tampered strokes fall back to the default", () => {
+  const storage = memoryStorage();
+  const key = inkStorageKey("qb:exam-passage:attempt:sheet:q1");
+  storage.setItem(key, JSON.stringify({v: 1, strokes: [
+    {id: "red", tool: "pen", w: 3800, points: [1, 2], color: "red"},
+    {id: "old", tool: "pen", w: 3800, points: [1, 2]},
+    {id: "odd", tool: "pen", w: 3800, points: [1, 2], color: "url(#x)"},
+    {id: "marker", tool: "highlight", w: 3800, points: [1, 2], color: "red"},
+  ]}));
+  const strokes = readPassageInk(storage, key);
+  assert.deepEqual(strokes.map(stroke => [stroke.id, stroke.color]), [["red", "red"], ["old", undefined], ["odd", undefined], ["marker", undefined]]);
+  assert(!Object.hasOwn(strokes[1], "color"));
+  assert.equal(penColorValue(strokes[0].color), "#d1342b");
+  assert.equal(penColorValue(strokes[1].color), penColorValue(DEFAULT_PEN_COLOR));
+  assert.equal(penColorValue("url(#x)"), penColorValue(DEFAULT_PEN_COLOR));
+});
+
+test("the pen colour is shared like the tool and remembered by the browser", () => {
+  const tools = createPassageTools();
+  let calls = 0;
+  tools.subscribe(() => calls++);
+  assert.equal(tools.penColor(), DEFAULT_PEN_COLOR);
+  assert(tools.setPenColor("blue"));
+  assert.equal(tools.penColor(), "blue");
+  assert(!tools.setPenColor("blue"));
+  assert(!tools.setPenColor("#ff00ff"));
+  assert.equal(calls, 1);
+
+  const storage = memoryStorage();
+  assert.equal(readSavedPenColor(storage), DEFAULT_PEN_COLOR);
+  savePenColor("green", storage);
+  assert.equal(readSavedPenColor(storage), "green");
+  // The default needs no entry, and a tampered entry reads as the default.
+  savePenColor(DEFAULT_PEN_COLOR, storage);
+  assert.equal(storage.data.size, 0);
+  storage.setItem("qb:exam-pen-color", "purple");
+  assert.equal(readSavedPenColor(storage), DEFAULT_PEN_COLOR);
+  assert.equal(readSavedPenColor({getItem() { throw new Error("blocked"); }}), DEFAULT_PEN_COLOR);
+  savePenColor("red", {setItem() { throw new Error("quota"); }});
+  assert.equal(new Set(PEN_COLORS.map(([color]) => color)).size, PEN_COLORS.length);
 });
 
 test("a stroke stops growing at its budget and a full passage refuses new strokes", () => {

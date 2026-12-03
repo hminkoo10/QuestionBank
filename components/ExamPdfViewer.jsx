@@ -1,8 +1,10 @@
 'use client';
 
-import { useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { Fragment, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Download, Eraser, FileText, Hand, Highlighter, Minus, PenLine, Plus, Redo2, Undo2 } from 'lucide-react';
 import PdfAnnotationLayer from './PdfAnnotationLayer.jsx';
+import PenColorPicker from './PenColorPicker.jsx';
+import { DEFAULT_PEN_COLOR, readSavedPenColor, savePenColor } from './inkColors.js';
 import { annotationStorageKey } from './pdfAnnotations.js';
 import { attemptShortcut, isTypingTarget } from './examShortcuts.js';
 import './exam-document-view.css';
@@ -26,6 +28,7 @@ export default function ExamPdfViewer({ url, requestedPage, jumpKey, title = '�
   const [viewportSize, setViewportSize] = useState({width: 0, height: 0});
   const [rendered, setRendered] = useState(null);
   const [tool, setTool] = useState('pan');
+  const [penColor, setPenColor] = useState(DEFAULT_PEN_COLOR);
   const [undoState, setUndoState] = useState(null);
   const [storageState, setStorageState] = useState(null);
   const [loadError, setLoadError] = useState('');
@@ -45,6 +48,15 @@ export default function ExamPdfViewer({ url, requestedPage, jumpKey, title = '�
   const canRedo = noteKey && undoState?.key === noteKey && undoState.redo;
   const notesReady = Boolean(noteKey) && !loadingPage;
   const storageFailed = noteKey && storageState?.key === noteKey && !storageState.stored;
+
+  useEffect(() => setPenColor(readSavedPenColor()), []);
+
+  // Picking a colour also picks the pen, ready to write with it.
+  function pickPenColor(color) {
+    setPenColor(color);
+    savePenColor(color);
+    if (notesReady) setTool('pen');
+  }
 
   useEffect(() => {
     let active = true;
@@ -248,10 +260,13 @@ export default function ExamPdfViewer({ url, requestedPage, jumpKey, title = '�
       </div>}
       {annotationKey && pages > 0 && <div className="qb-exam-pdf-note-toolbar">
         <div className="qb-exam-inline-actions" role="group" aria-label="PDF 필기 도구">
-          {noteOptions.map(([value, label, Icon, keys, hint]) => <button
-            key={value} type="button" className="qb-exam-button qb-exam-note-tool" aria-pressed={tool === value}
-            aria-keyshortcuts={keys} title={hint} disabled={!notesReady} onClick={() => setTool(value)}
-          ><Icon size={16} /> {label}</button>)}
+          {noteOptions.map(([value, label, Icon, keys, hint]) => <Fragment key={value}>
+            <button
+              type="button" className="qb-exam-button qb-exam-note-tool" aria-pressed={tool === value}
+              aria-keyshortcuts={keys} title={hint} disabled={!notesReady} onClick={() => setTool(value)}
+            ><Icon size={16} /> {label}</button>
+            {value === 'pen' && <PenColorPicker color={penColor} onPick={pickPenColor} disabled={!notesReady} />}
+          </Fragment>)}
           <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="필기 실행 취소" aria-keyshortcuts="Control+Z Meta+Z" title="필기 실행 취소 (Ctrl/⌘+Z)" disabled={!canUndo || loadingPage} onClick={() => undoNotes.current?.undo()}><Undo2 size={17} /></button>
           <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="필기 다시 실행" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" title="필기 다시 실행 (Ctrl/⌘+Shift+Z, Ctrl+Y)" disabled={!canRedo || loadingPage} onClick={() => undoNotes.current?.redo()}><Redo2 size={17} /></button>
         </div>
@@ -275,7 +290,7 @@ export default function ExamPdfViewer({ url, requestedPage, jumpKey, title = '�
             onPointerUp={endPan} onPointerCancel={endPan} onLostPointerCapture={endPan}>
             <div ref={canvasMount} />
             {noteKey && <PdfAnnotationLayer key={noteKey} noteKey={noteKey} history={notesHistory} aspect={rendered.aspect}
-              tool={tool} loading={loadingPage} undoRef={undoNotes} onUndo={setUndoState} onStored={setStorageState} />}
+              tool={tool} color={penColor} loading={loadingPage} undoRef={undoNotes} onUndo={setUndoState} onStored={setStorageState} />}
           </div>
         </div>
       </div>

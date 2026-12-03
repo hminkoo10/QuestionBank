@@ -1,6 +1,7 @@
 "use client";
 
 import {memo, useEffect, useImperativeHandle, useRef, useState} from "react";
+import {penColorValue} from "./inkColors.js";
 import {appendNotePoint, intersectsNote, notePath, noteTools, pointerPoint, readPageNotes, viewWidth, writePageNotes} from "./pdfAnnotations";
 
 const undoLimit = 35;
@@ -10,13 +11,15 @@ const Note = memo(function Note({stroke, height}) {
     data-note-type={stroke.tool}
     d={notePath(stroke.points, height)}
     fill="none"
+    stroke={stroke.tool === "pen" ? penColorValue(stroke.color) : undefined}
     strokeWidth={noteTools[stroke.tool]}
     strokeLinecap="round"
     strokeLinejoin="round"
   />;
 });
 
-export default function PdfAnnotationLayer({noteKey, history, aspect, tool, loading, undoRef, onUndo, onStored}) {
+// A new pen stroke takes the pen colour `color`.
+export default function PdfAnnotationLayer({noteKey, history, aspect, tool, color, loading, undoRef, onUndo, onStored}) {
   const [{strokes, past, future}, setSheet] = useState(() => {
     const saved = history.current.get(noteKey);
     if (saved) return saved;
@@ -88,7 +91,7 @@ export default function PdfAnnotationLayer({noteKey, history, aspect, tool, load
     const selected = barrelEraser ? "erase" : tool;
     const state = {
       pointer: event.pointerId, tool: selected, remaining: strokes,
-      stroke: selected === "erase" ? null : {id: crypto.randomUUID(), tool: selected, points: []},
+      stroke: selected === "erase" ? null : {id: crypto.randomUUID(), tool: selected, points: [], ...selected === "pen" && color && {color}},
     };
     event.currentTarget.setPointerCapture(event.pointerId);
     active.current = state;

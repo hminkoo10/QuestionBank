@@ -1,8 +1,10 @@
 'use client';
 
-import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Eraser, Highlighter, Minus, MousePointer2, NotebookPen, PenLine, Plus, Redo2, TextSelect, Undo2 } from 'lucide-react';
 import PassageInkLayer from './PassageInkLayer.jsx';
+import PenColorPicker from './PenColorPicker.jsx';
+import { readSavedPenColor, savePenColor } from './inkColors.js';
 import { READING_SIZES, createPassageTools, inkBoxWidth, inkStorageKey, inkWidthChanged, readPassageInk, writePassageInk } from './passageInk.js';
 import './reading-passage.css';
 
@@ -126,6 +128,17 @@ export function NoteToolbar({ memoKey }) {
   const tool = tools.tool();
 
   useEffect(() => {
+    if (shared) tools.setPenColor(readSavedPenColor());
+  }, [tools, shared]);
+
+  // Picking a colour also picks the pen, ready to write with it.
+  function pickPenColor(color) {
+    tools.setPenColor(color);
+    savePenColor(color);
+    tools.setTool('pen');
+  }
+
+  useEffect(() => {
     const supported = supportsHighlights();
     setSupportsHighlight(supported);
     if (!supported) return;
@@ -154,10 +167,13 @@ export function NoteToolbar({ memoKey }) {
     <div className="qb-reading-toolbar qb-note-toolbar">
       <div className="qb-reading-marks">
         <div className="qb-exam-inline-actions" role="group" aria-label="필기 도구">
-          {passageToolOptions.map(([value, label, Icon, keys, hint]) => <button
-            key={value} type="button" className="qb-exam-button qb-exam-note-tool qb-reading-tool" aria-pressed={tool === value}
-            aria-keyshortcuts={keys} title={hint} onClick={() => tools.setTool(value)}
-          ><Icon size={15} aria-hidden="true" /><span>{label}</span></button>)}
+          {passageToolOptions.map(([value, label, Icon, keys, hint]) => <Fragment key={value}>
+            <button
+              type="button" className="qb-exam-button qb-exam-note-tool qb-reading-tool" aria-pressed={tool === value}
+              aria-keyshortcuts={keys} title={hint} onClick={() => tools.setTool(value)}
+            ><Icon size={15} aria-hidden="true" /><span>{label}</span></button>
+            {value === 'pen' && <PenColorPicker color={tools.penColor()} onPick={pickPenColor} />}
+          </Fragment>)}
         </div>
         <div className="qb-exam-inline-actions">
           {supportsHighlight && <button type="button" className="qb-exam-button qb-reading-mark" disabled={!hasSelection}
@@ -284,7 +300,7 @@ export function InkSurface({ storageKey, className, label = '지문', children }
     {notice && <p className="qb-reading-notice" role="status">{notice}</p>}
     <div ref={content} className={'qb-ink-surface' + (className ? ' ' + className : '')} data-drawing={tool !== 'select' || undefined}>
       {children}
-      <PassageInkLayer strokes={sheet.strokes} size={size} tool={tool}
+      <PassageInkLayer strokes={sheet.strokes} size={size} tool={tool} color={tools.penColor()}
         onChange={strokes => commit({ ...sheetRef.current, strokes })} onFull={() => setInkFull(true)} />
     </div>
   </>;
