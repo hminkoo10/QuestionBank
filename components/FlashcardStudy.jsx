@@ -3,6 +3,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, CircleHelp, Clock3, CornerUpLeft, Flame, Headphones, History, Keyboard, Layers3, ListChecks, RotateCcw, Settings2, Shuffle, SpellCheck, Star, Target, Timer, Trophy, Volume2, X } from 'lucide-react'
 import './flashcard-study.css'
+import { reducedMotion } from './motion.js'
+import MotionSetting from './MotionSetting.jsx'
 
 // Study modes. Three of them feed the per-family completion rates shown on the deck:
 // memorize (flip cards), recall (pick from choices) and spell (type the answer).
@@ -26,6 +28,99 @@ const ratings = [
   ['easy', '쉬움'],
 ]
 const MATCH_PAIRS = 6
+
+// Keyboard shortcuts per mode, ClassCard style: sort with the arrows, flip with Space.
+// Each entry is [keys, action]; a key written "Shift+←" renders as two keys.
+const SHORTCUTS = {
+  flip: [
+    [['Space', '↑', '↓'], '카드 뒤집기'],
+    [['←', '1'], '모르겠어요 (왼쪽으로 넘기기)'],
+    [['→', '2'], '알아요 (오른쪽으로 넘기기)'],
+    [['Shift+←', 'Backspace'], '이전 카드'],
+    [['Shift+→'], '건너뛰기'],
+    [['A'], '발음 듣기'],
+    [['S'], '즐겨찾기'],
+  ],
+  review: [
+    [['Space', '↑', '↓'], '카드 뒤집기'],
+    [['←'], '뒤집은 뒤: 다시'],
+    [['→'], '뒤집은 뒤: 기억함'],
+    [['1', '2', '3', '4'], '뒤집은 뒤: 다시 · 어려움 · 기억함 · 쉬움'],
+    [['Shift+←', 'Backspace'], '이전 카드'],
+    [['Shift+→'], '건너뛰기'],
+    [['A'], '발음 듣기'],
+    [['S'], '즐겨찾기'],
+  ],
+  multiple: [
+    [['1', '2', '3', '4'], '보기 고르기'],
+    [['→', 'Enter'], '답한 뒤 다음 카드'],
+    [['A'], '발음 듣기'],
+    [['S'], '즐겨찾기'],
+  ],
+  write: [
+    [['Enter'], '채점'],
+    [['Enter', '→'], '채점한 뒤 다음 카드'],
+  ],
+  spell: [
+    [['글자 키'], '같은 글자 타일 고르기'],
+    [['Backspace'], '마지막 글자 지우기'],
+    [['Enter'], '채점 · 다음 카드'],
+  ],
+  listen: [
+    [['Enter'], '채점'],
+    [['Enter', '→'], '채점한 뒤 다음 카드'],
+    [['A'], '채점한 뒤 다시 듣기'],
+  ],
+  test: [
+    [['Enter'], '답안 제출'],
+  ],
+  match: [
+    [['Tab', 'Enter'], '타일 고르기'],
+  ],
+}
+const COMMON_SHORTCUTS = [
+  [['?'], '단축키 보기'],
+  [['Esc'], '학습 모드로 나가기'],
+]
+const KEY_HINTS = {
+  flip: [['Space', '뒤집기'], ['←', '모르겠어요'], ['→', '알아요']],
+  review: [['Space', '뒤집기'], ['←', '다시'], ['→', '기억함']],
+  multiple: [['1–4', '고르기'], ['→', '다음']],
+  spell: [['글자 키', '고르기'], ['Backspace', '지우기'], ['Enter', '채점']],
+}
+
+function Keys({ keys }) {
+  return keys.map((key, place) => <span key={key} className="qb-fs-keycombo">
+    {place > 0 && <span className="qb-fs-key-or">/</span>}
+    {key.split('+').map((part, index) => <span key={part}>{index > 0 && '+'}<kbd>{part}</kbd></span>)}
+  </span>)
+}
+
+function ShortcutDialog({ dialog, mode }) {
+  const rows = [...(SHORTCUTS[mode] ?? []), ...COMMON_SHORTCUTS]
+  return <dialog ref={dialog} className="qb-keyboard-dialog qb-fs-keys" aria-labelledby="qb-fs-keys-title" onClick={event => {
+    // A click on the backdrop lands on the dialog element itself, outside its box.
+    const box = event.currentTarget.getBoundingClientRect()
+    const outside = event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom
+    if (event.target === event.currentTarget && outside) event.currentTarget.close()
+  }}>
+    <header><h2 id="qb-fs-keys-title">{MODES[mode]?.label ?? '학습'} 단축키</h2><button className="qb-icon-button" type="button" aria-label="단축키 닫기" onClick={() => dialog.current.close()}><X size={19} /></button></header>
+    <dl>
+      {rows.map(([keys, label]) => <div key={label}><dt>{label}</dt><dd><Keys keys={keys} /></dd></div>)}
+    </dl>
+    <MotionSetting compact className="qb-keyboard-motion" />
+  </dialog>
+}
+
+// The one-line reminder under the card; only shown where a keyboard is likely (see the CSS).
+function KeyHint({ mode, onOpen }) {
+  const hints = KEY_HINTS[mode]
+  if (!hints) return null
+  return <p className="qb-fs-keyhint">
+    {hints.map(([key, label]) => <span key={key}><kbd>{key}</kbd> {label}</span>)}
+    <button type="button" className="qb-link" onClick={onOpen}><kbd>?</kbd> 모든 단축키</button>
+  </p>
+}
 const AUTO_ADVANCE_MS = 750
 const LIST_PREVIEW = 30
 
@@ -35,30 +130,36 @@ const preferenceKey = 'qbank-card-practice-v1'
 const defaultPreferences = {startSide: 'front', shuffle: false, autoplay: false, retry: true, sectionSize: 20}
 const sectionSizes = [10, 20, 30, 50]
 
-const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 async function leaveMotion(element, direction) {
-  if (!element?.animate || reducedMotion()) return
-  const transform = direction
+  if (!element?.animate) return
+  const reduce = reducedMotion()
+  const transform = reduce ? 'none' : direction
     ? `translateX(${direction === 'back' ? 42 : -42}px) scale(.97)`
     : 'translateY(10px) scale(.985)'
   const animation = element.animate([
     {opacity: 1, transform: 'none'},
     {opacity: 0, transform},
-  ], {duration: direction ? 160 : 145, easing: 'cubic-bezier(.4,0,.72,.4)', fill: 'forwards'})
+  ], {duration: reduce ? 120 : direction ? 160 : 145, easing: 'cubic-bezier(.4,0,.72,.4)', fill: 'forwards'})
   await animation.finished.catch(() => {})
   window.requestAnimationFrame(() => animation.cancel())
 }
 
-// Throws a swiped card off the side it was pushed toward, continuing from where the finger let go.
+// Throws a card off the side it was sorted to (right: know, left: not yet), continuing from where
+// a finger let go. Buttons and keys use it too, so every answer leaves the same way.
 async function flyOut(element, direction, fromX = 0) {
-  if (!element?.animate || reducedMotion()) return
+  if (!element?.animate) return
   const sign = direction === 'know' ? 1 : -1
+  element.style.setProperty('--qb-swipe', String(sign))
+  const reduce = reducedMotion()
   const distance = Math.max(window.innerWidth * .7, 480)
-  const animation = element.animate([
-    {opacity: 1, transform: `translateX(${fromX}px) rotate(${fromX / 22}deg)`},
-    {opacity: 0, transform: `translateX(${sign * distance}px) rotate(${sign * 18}deg)`},
-  ], {duration: 300, easing: 'cubic-bezier(.35,.1,.75,.45)', fill: 'forwards'})
+  const animation = reduce
+    ? element.animate([{opacity: 1}, {opacity: 0}], {duration: 170, easing: 'ease-in', fill: 'forwards'})
+    : element.animate([
+      {opacity: 1, transform: `translateX(${fromX}px) rotate(${fromX / 22}deg)`},
+      {opacity: 1, transform: `translateX(${fromX + sign * 46}px) rotate(${(fromX + sign * 46) / 22}deg)`, offset: .22},
+      {opacity: 0, transform: `translateX(${sign * distance}px) rotate(${sign * 18}deg)`},
+    ], {duration: fromX ? 300 : 380, easing: 'cubic-bezier(.35,.1,.75,.45)', fill: 'forwards'})
   await animation.finished.catch(() => {})
   window.requestAnimationFrame(() => animation.cancel())
 }
@@ -156,6 +257,7 @@ function PracticeSettings({value, onChange}) {
           {sectionSizes.map(size => <option key={size} value={size}>{size}개씩</option>)}
         </select>
       </label>
+      <MotionSetting compact className="qb-fs-motion" />
     </div>
   </details>
 }
@@ -565,6 +667,8 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
   const cardStage = useRef(null)
   const progressLock = useRef(false)
   const autoAdvance = useRef(null)
+  const studyRoot = useRef(null)
+  const keysDialog = useRef(null)
 
   const side = preferences.startSide
   const current = queue[index]
@@ -841,8 +945,9 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
       const tries = answersByCard.get(current.id)?.length ?? 0
       const retry = quizMode && !correct && preferences.retry && tries < 2
       const nextQueue = retry ? [...queue, current] : queue
+      const flyDirection = motion?.direction ?? (flipMode ? (correct ? 'know' : 'unknown') : null)
       const animate = mode !== 'test' || Date.now() + 300 < testRun.deadline
-        ? motion ? flyOut(swipeWrap.current, motion.direction, motion.fromX) : leaveMotion(cardStage.current, 'forward')
+        ? flyDirection ? flyOut(swipeWrap.current, flyDirection, motion?.fromX ?? 0) : leaveMotion(cardStage.current, 'forward')
         : null
       const [saved] = await Promise.allSettled([preview ? null : saveResult(current.id, mode, result), animate])
       if (saved.status === 'rejected') throw saved.reason
@@ -854,6 +959,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
       prepareCard(nextQueue[index + 1], mode)
       return true
     } catch (error) {
+      swipeWrap.current?.style.setProperty('--qb-swipe', '0')
       notify(error.message, 'error')
       return false
     } finally {
@@ -887,40 +993,110 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
     return confirmCard(result, null, {direction, fromX})
   }
 
+  // A short press on the button a key stands for, so keyboard answers feel like clicks.
+  function flash(name) {
+    const button = studyRoot.current?.querySelector(`[data-shortcut="${name}"]`)
+    if (!button?.animate || button.disabled) return
+    button.animate(reducedMotion()
+      ? [{filter: 'brightness(.9)'}, {filter: 'none'}]
+      : [{transform: 'scale(.93)'}, {transform: 'scale(1.03)', offset: .55}, {transform: 'none'}],
+    {duration: 280, easing: 'cubic-bezier(.2,.8,.3,1)'})
+  }
+
+  function openKeys() {
+    if (!keysDialog.current?.open) keysDialog.current?.showModal()
+  }
+
+  // Study shortcuts. Listening in the capture phase lets "?" open this mode's list instead of the
+  // workspace's general one, and Esc leave the mode before anything else reacts to it.
   useEffect(() => {
-    if (!current || !activeMode || finished || busy) return
+    if (!mode) return
     function handleKey(event) {
-      if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.repeat) return
-      const inStudy = event.target === document.body || event.target.closest?.('.qb-study')
-      if (!inStudy || event.target.matches?.('input,textarea,select,[contenteditable=true]')) return
-      if (flipMode && event.code === 'Space' && !event.target.matches?.('button,a,summary')) {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey) return
+      const target = event.target
+      if (target.closest?.('dialog, [role="dialog"]')) return
+      const inStudy = target === document.body || target === document.documentElement || target.closest?.('.qb-study')
+      if (!inStudy) return
+      const typing = Boolean(target.matches?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])'))
+      const key = event.key
+      const letter = key.length === 1 ? key.toLocaleLowerCase() : ''
+      const press = (action) => {
         event.preventDefault()
-        setFlipped((value) => !value)
+        event.stopPropagation()
+        action()
       }
-      if (flipMode && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
-        event.preventDefault()
-        moveDirection(event.key === 'ArrowLeft' ? -1 : 1)
+
+      if (key === 'Escape') {
+        if (!busy && saveState !== 'saving') press(exit)
+        return
       }
-      if (mode === 'flip' && !currentResult && ['1', '2'].includes(event.key)) {
-        event.preventDefault()
-        confirmCard(event.key === '1' ? 'again' : 'good', null)
+      if (typing || event.repeat) return
+      if (key === '?' || (event.shiftKey && event.code === 'Slash')) return press(openKeys)
+      if (busy || finished || !current) return
+
+      // Answered quiz cards move on with → as well as Enter on the focused button.
+      if (draftAnswer && quizMode && key === 'ArrowRight') return press(() => confirmCard(draftAnswer.correct ? 'good' : 'again'))
+
+      if (mode === 'spell') {
+        if (draftAnswer) return
+        if (key === 'Backspace' && picked.length) return press(() => setPicked(previous => previous.slice(0, -1)))
+        if (key === 'Enter' && !target.matches?.('button, a') && picked.length) return press(() => submitAnswer(picked.map(item => item.value).join('')))
+        if (key.length === 1) {
+          const find = (chosen) => letters.find(item => !chosen.includes(item) && item.value === key)
+            ?? letters.find(item => !chosen.includes(item) && item.value.toLocaleLowerCase() === letter)
+          if (find(picked)) press(() => setPicked(previous => {
+            const tile = find(previous)
+            return tile ? [...previous, tile] : previous
+          }))
+        }
+        return
       }
-      if (mode === 'review' && flipped && !currentResult && /^[1-4]$/.test(event.key)) {
-        event.preventDefault()
-        confirmCard(ratings[Number(event.key) - 1][0], null)
+
+      if (flipMode) {
+        // Space flips from anywhere, except on a control reached with the keyboard, where it
+        // keeps activating that control (the card itself flips on its own click).
+        const keyboardControl = target.matches?.('button, a, summary') && target.matches?.(':focus-visible')
+        const flipKey = (key === ' ' && !keyboardControl) || key === 'ArrowUp' || key === 'ArrowDown'
+        if (flipKey) return press(() => setFlipped(value => !value))
+        if ((key === 'ArrowLeft' && event.shiftKey) || key === 'Backspace' || letter === 'z') {
+          if (index > 0) press(() => { flash('previous'); moveDirection(-1) })
+          return
+        }
+        if (key === 'ArrowRight' && event.shiftKey) return press(() => { flash('next'); moveDirection(1) })
+        const canRate = !currentResult && (mode === 'flip' || flipped)
+        if (key === 'ArrowLeft' || key === 'ArrowRight') {
+          const forward = key === 'ArrowRight'
+          if (canRate) return press(() => {
+            const result = forward ? 'good' : 'again'
+            flash(result)
+            confirmCard(result, null)
+          })
+          if (forward || index > 0) return press(() => { flash(forward ? 'next' : 'previous'); moveDirection(forward ? 1 : -1) })
+          return
+        }
+        if (mode === 'flip' && canRate && (key === '1' || key === '2')) return press(() => {
+          const result = key === '1' ? 'again' : 'good'
+          flash(result)
+          confirmCard(result, null)
+        })
+        if (mode === 'review' && canRate && /^[1-4]$/.test(key)) return press(() => {
+          const result = ratings[Number(key) - 1][0]
+          flash(result)
+          confirmCard(result, null)
+        })
       }
-      if (mode === 'multiple' && !draftAnswer && /^[1-4]$/.test(event.key) && choices[Number(event.key) - 1] != null) {
-        event.preventDefault()
-        submitAnswer(choices[Number(event.key) - 1])
+
+      if (mode === 'multiple' && !draftAnswer && /^[1-4]$/.test(key) && choices[Number(key) - 1] != null) {
+        return press(() => submitAnswer(choices[Number(key) - 1]))
       }
-      if ((flipMode || mode === 'listen') && event.code === 'KeyA') {
-        event.preventDefault()
-        if (mode === 'listen') speakCard(current, notify)
-        else speakFace(current, visibleSide, notify)
+      if (letter === 'a' || letter === 'p') {
+        if (mode === 'listen') return press(() => speakCard(current, notify))
+        if (flipMode || mode === 'multiple') return press(() => speakFace(current, flipMode ? visibleSide : side, notify))
       }
+      if (letter === 's' && canStar && !starSaving) return press(() => { flash('star'); toggleFavorite(current) })
     }
-    window.addEventListener('keydown', handleKey)
-    return () => window.removeEventListener('keydown', handleKey)
+    window.addEventListener('keydown', handleKey, true)
+    return () => window.removeEventListener('keydown', handleKey, true)
   })
 
   function exit() {
@@ -1067,13 +1243,15 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
   const score = mode === 'test' && queue.length ? Math.round(100 * (recordedTest?.correct ?? firstTryCorrect.length) / queue.length) : null
 
   return (
-    <section className="qb-study" data-view="run" aria-label={(activeMode?.label ?? '테스트') + ' 학습'}>
+    <section className="qb-study" data-view="run" ref={studyRoot} aria-label={(activeMode?.label ?? '테스트') + ' 학습'}>
       <div className="qb-fs-runbar">
         <button type="button" className="qb-action" onClick={exit} disabled={busy || saveState === 'saving'}>
           <ArrowLeft size={16} /> 학습 모드
         </button>
         {preview && <span className="qb-small-tag">교사 미리보기</span>}
+        <button type="button" className="qb-action qb-fs-keys-button" onClick={openKeys} aria-keyshortcuts="?"><Keyboard size={16} /> 단축키</button>
       </div>
+      <ShortcutDialog dialog={keysDialog} mode={mode} />
       <div className="qb-fs-scene" ref={modeStage} key={mode}>
         {mode === 'test-setup' ? (
           <form className="qb-study-prompt qb-fs-test-setup" onSubmit={event => {event.preventDefault(); start('test')}}>
@@ -1101,7 +1279,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
                   {quizMode && streak >= 2 && !finished && <span className="qb-fs-combo" key={streak} aria-label={streak + '문제 연속 정답'}><Flame size={15} /> {streak}연속</span>}
                   {mode === 'test' && !finished && <span className={'qb-fs-timer' + (testRemaining <= 15 ? ' qb-fs-timer-low' : '')} role="timer" aria-label={'남은 시간 ' + timeText(testRemaining ?? 0)}><Clock3 size={16} />{timeText(testRemaining ?? 0)}</span>}
                   <span className="qb-fs-count">{finished ? queue.length : Math.min(index + 1, queue.length)} / {queue.length}</span>
-                  {canStar && <button type="button" className={'qb-action qb-fs-star' + (currentStarred ? ' qb-fs-starred' : '')} aria-label="즐겨찾기" aria-pressed={currentStarred} disabled={starSaving} onClick={() => toggleFavorite(current)}><Star size={18} /></button>}
+                  {canStar && <button type="button" className={'qb-action qb-fs-star' + (currentStarred ? ' qb-fs-starred' : '')} data-shortcut="star" aria-label="즐겨찾기" aria-keyshortcuts="S" title="즐겨찾기 (S)" aria-pressed={currentStarred} disabled={starSaving} onClick={() => toggleFavorite(current)}><Star size={18} /></button>}
                 </div>
               </div>
               <progress className="qb-visually-hidden" aria-label="학습 진도" max={queue.length || 1} value={position} />
@@ -1160,20 +1338,21 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
                     swipeLabels={mode === 'flip' ? ['모르겠어요', '알아요'] : ['다시', '기억함']}
                     cardRef={cardFace} wrapRef={swipeWrap} />
                   {mode === 'flip' ? <div className="qb-fs-know">
-                    <button type="button" className="qb-fs-know-button" data-tone="bad" aria-keyshortcuts="1" onClick={() => confirmCard('again', null)} disabled={busy || Boolean(currentResult)}><X size={18} /> 모르겠어요 <kbd aria-hidden="true">1</kbd></button>
+                    <button type="button" className="qb-fs-know-button" data-tone="bad" data-shortcut="again" aria-keyshortcuts="ArrowLeft 1" onClick={() => confirmCard('again', null)} disabled={busy || Boolean(currentResult)}><X size={18} /> 모르겠어요 <kbd aria-hidden="true">←</kbd></button>
                     <button type="button" className="qb-action qb-fs-speak" title="A 키로 발음 듣기" aria-label="발음 듣기" aria-keyshortcuts="A" onClick={() => speakFace(current, visibleSide, notify)}><Volume2 size={18} /></button>
-                    <button type="button" className="qb-fs-know-button" data-tone="good" aria-keyshortcuts="2" onClick={() => confirmCard('good', null)} disabled={busy || Boolean(currentResult)}><Check size={18} /> 알아요 <kbd aria-hidden="true">2</kbd></button>
+                    <button type="button" className="qb-fs-know-button" data-tone="good" data-shortcut="good" aria-keyshortcuts="ArrowRight 2" onClick={() => confirmCard('good', null)} disabled={busy || Boolean(currentResult)}><Check size={18} /> 알아요 <kbd aria-hidden="true">→</kbd></button>
                   </div> : <div className="qb-study-ratings">
                     <button type="button" className="qb-action" title="A 키로 발음 듣기" aria-keyshortcuts="A" onClick={() => speakFace(current, visibleSide, notify)}><Volume2 size={17} /> 발음</button>
                     {ratings.map(([result, label], shortcut) => (
-                      <button type="button" className={'qb-action' + (result === 'good' ? ' qb-primary' : '')} key={result} aria-keyshortcuts={String(shortcut + 1)} onClick={() => confirmCard(result, null)} disabled={!flipped || busy || Boolean(currentResult)}><kbd aria-hidden="true">{shortcut + 1}</kbd>{label}</button>
+                      <button type="button" className={'qb-action' + (result === 'good' ? ' qb-primary' : '')} key={result} data-shortcut={result} aria-keyshortcuts={String(shortcut + 1) + (result === 'again' ? ' ArrowLeft' : result === 'good' ? ' ArrowRight' : '')} onClick={() => confirmCard(result, null)} disabled={!flipped || busy || Boolean(currentResult)}><kbd aria-hidden="true">{shortcut + 1}</kbd>{label}</button>
                     ))}
                   </div>}
                   <nav className="qb-fs-card-nav" aria-label="카드 이동">
-                    <button type="button" className="qb-action" onClick={() => moveDirection(-1)} aria-keyshortcuts="ArrowLeft" disabled={index === 0 || busy}><ChevronLeft size={17} /> 이전</button>
+                    <button type="button" className="qb-action" data-shortcut="previous" onClick={() => moveDirection(-1)} aria-keyshortcuts="Shift+ArrowLeft Backspace" title="이전 카드 (Shift+←)" disabled={index === 0 || busy}><ChevronLeft size={17} /> 이전</button>
                     {currentResult && <span><Check size={15} /> {mode === 'flip' ? (currentResult.correct ? '알아요' : '모르겠어요') : ratings.find(([name]) => name === currentResult.rating)?.[1]}로 표시함</span>}
-                    <button type="button" className="qb-action" onClick={() => moveDirection(1)} aria-keyshortcuts="ArrowRight" disabled={busy}>{index === queue.length - 1 ? '결과 보기' : '건너뛰기'} <ChevronRight size={17} /></button>
+                    <button type="button" className="qb-action" data-shortcut="next" onClick={() => moveDirection(1)} aria-keyshortcuts="Shift+ArrowRight" title="건너뛰기 (Shift+→)" disabled={busy}>{index === queue.length - 1 ? '결과 보기' : '건너뛰기'} <ChevronRight size={17} /></button>
                   </nav>
+                  <KeyHint mode={mode} onOpen={openKeys} />
                 </>
               ) : (
                 <form className="qb-study-prompt" data-answered={draftAnswer ? (draftAnswer.correct ? 'right' : 'wrong') : undefined} onSubmit={(event) => { event.preventDefault(); submitAnswer(mode === 'spell' ? picked.map((letter) => letter.value).join('') : input) }}>
@@ -1201,6 +1380,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
                     <input id={answerId} ref={answerField} key={current.id + ':' + index} className="qb-input" autoComplete="off" autoCapitalize="off" spellCheck="false" placeholder={mode === 'listen' ? '들은 단어를 입력하세요' : '답을 입력하세요'} value={input} onChange={(event) => setInput(event.target.value)} disabled={!!draftAnswer || busy} data-state={draftAnswer ? (draftAnswer.correct ? 'right' : 'wrong') : undefined} />
                     {!draftAnswer && <button type="submit" className="qb-action qb-primary" disabled={!input.trim() || busy}>{mode === 'test' ? '답안 제출' : '채점'}</button>}
                   </>}
+                  {!draftAnswer && <KeyHint mode={mode} onOpen={openKeys} />}
                   {draftAnswer && <div className="qb-study-feedback" data-correct={draftAnswer.correct} aria-live="polite">
                     <p>{draftAnswer.correct ? <><Check size={16} /> 정답입니다.</> : <><X size={16} /> 정답 · {draftAnswer.expected}</>}</p>
                     <button type="button" ref={nextAnswer} className="qb-action qb-primary" data-auto={draftAnswer.correct || undefined} onClick={() => confirmCard(draftAnswer.correct ? 'good' : 'again')} disabled={busy}>

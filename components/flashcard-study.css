@@ -373,8 +373,9 @@ html[data-qb-focus='study'] .qb-app .qb-main { padding-top: clamp(18px, 3vw, 34p
   -webkit-user-select: none;
   -webkit-tap-highlight-color: transparent;
 }
-.qb-fs-flip:focus-visible { outline: none; }
-.qb-fs-flip:focus-visible .qb-fs-face { outline: 2px solid var(--focus, #3c63a0); outline-offset: 3px; }
+/* Beats the materials screen's general focus ring: the card shows its own ring on the face. */
+.qb-study .qb-fs-flip:focus-visible { outline: none; }
+.qb-fs-flip:focus-visible .qb-fs-face { outline: 2px solid color-mix(in srgb, var(--focus, #3c63a0) 60%, transparent); outline-offset: -7px; }
 .qb-fs-flip-inner {
   display: grid;
   transform-style: preserve-3d;
@@ -700,26 +701,53 @@ html[data-qb-focus='study'] .qb-app .qb-main { padding-top: clamp(18px, 3vw, 34p
   to { opacity: 0; transform: translateY(-18px); }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .qb-fs-scene, .qb-fs-card-stage, .qb-fs-card-stage[data-complete='true'], .qb-fs-settings-grid,
-  .qb-study .qb-study-feedback, .qb-study-result > .qb-study-emblem, .qb-fs-score, .qb-fs-stagebar > span,
-  .qb-fs-ring-value, :is(.qb-fs-learn-card, .qb-fs-play-card, .qb-fs-mode-chip), .qb-fs-round, .qb-fs-combo,
-  .qb-fs-tally > span, .qb-fs-best-stamp, .qb-fs-tile, .qb-fs-penalty, .qb-fs-starred > svg,
-  .qb-study .qb-spell-answer > span, .qb-study .qb-study-choices .qb-action, .qb-study .qb-input,
-  .qb-study .qb-study-prompt > h3, .qb-fs-top-actions .qb-fs-timer-low { animation: none !important; }
-  .qb-fs-confetti { display: none; }
-  .qb-fs-tile[data-state='matched'] { visibility: hidden; }
-  .qb-fs-flip-inner, .qb-fs-swipe, .qb-fs-progress-track > span, .qb-fs-ring-value, .qb-fs-settings > summary::after,
-  :is(.qb-fs-learn-card, .qb-fs-play-card, .qb-fs-mode-chip, .qb-fs-tile, .qb-fs-know-button, .qb-icon-button) { transition: none !important; }
-  /* Without the turn, show the face that is up instead of rotating to it. */
-  .qb-fs-flip-inner[data-flipped='true'] { transform: none; }
-  .qb-fs-flip-inner .qb-fs-face { backface-visibility: visible; }
-  .qb-fs-flip-inner .qb-fs-face[data-face='back'] { transform: none; visibility: hidden; }
-  .qb-fs-flip-inner[data-flipped='true'] .qb-fs-face[data-face='back'] { visibility: visible; }
-  .qb-fs-flip-inner[data-flipped='true'] .qb-fs-face[data-face='front'] { visibility: hidden; }
-  :is(.qb-fs-learn-card, .qb-fs-play-card, .qb-fs-mode-chip, .qb-fs-tile):is(:hover, :active) { transform: none !important; }
-  .qb-fs-tile[data-state='selected'] { transform: none; }
+/* ---------- Reduced motion ----------
+   html[data-motion=reduce] comes from the account setting or the device (components/motion.js).
+   Cards cross-fade instead of turning, and entrances fade in place without sliding or bouncing. */
+@keyframes qb-fs-matched-fade {
+  0%, 35% { opacity: 1; border-color: var(--qb-good); background: var(--qb-good-soft); color: var(--qb-good); }
+  100% { opacity: 0; border-color: var(--qb-good); background: var(--qb-good-soft); color: var(--qb-good); visibility: hidden; }
 }
+html[data-motion=reduce] .qb-fs-scene,
+html[data-motion=reduce] .qb-fs-card-stage,
+html[data-motion=reduce] .qb-fs-card-stage[data-complete='true'],
+html[data-motion=reduce] .qb-fs-settings-grid,
+html[data-motion=reduce] .qb-study .qb-study-feedback,
+html[data-motion=reduce] .qb-study-result > .qb-study-emblem,
+html[data-motion=reduce] .qb-fs-score,
+html[data-motion=reduce] .qb-fs-stagebar > span,
+html[data-motion=reduce] .qb-fs-learn-card,
+html[data-motion=reduce] .qb-fs-play-card,
+html[data-motion=reduce] .qb-fs-mode-chip,
+html[data-motion=reduce] .qb-fs-round,
+html[data-motion=reduce] .qb-fs-combo,
+html[data-motion=reduce] .qb-fs-tally > span,
+html[data-motion=reduce] .qb-fs-best-stamp,
+html[data-motion=reduce] .qb-fs-tile,
+html[data-motion=reduce] .qb-fs-starred > svg,
+html[data-motion=reduce] .qb-study .qb-spell-answer > span,
+html[data-motion=reduce] .qb-study .qb-study-choices .qb-action[data-state='right'] { animation-name: qb-fade-in; }
+html[data-motion=reduce] .qb-fs-penalty { animation-name: qb-fade-out; }
+html[data-motion=reduce] .qb-fs-tile[data-state='matched'] { animation-name: qb-fs-matched-fade; }
+html[data-motion=reduce] .qb-fs-tile[data-state='wrong'],
+html[data-motion=reduce] .qb-study .qb-study-choices .qb-action[data-state='wrong'],
+html[data-motion=reduce] .qb-study .qb-input[data-state='wrong'],
+html[data-motion=reduce] .qb-study .qb-study-prompt[data-answered='wrong'] > h3 { animation: none; }
+html[data-motion=reduce] .qb-fs-confetti { display: none; }
+html[data-motion=reduce] .qb-fs-swipe { transition-duration: .2s; transition-timing-function: ease; }
+/* Without the turn, the faces cross-fade where they stand. */
+html[data-motion=reduce] .qb-fs-flip-inner { transition: none; }
+html[data-motion=reduce] .qb-fs-flip-inner[data-flipped='true'] { transform: none; }
+html[data-motion=reduce] .qb-fs-flip-inner .qb-fs-face {
+  backface-visibility: visible;
+  -webkit-backface-visibility: visible;
+  transition: opacity .22s ease, visibility .22s, box-shadow .25s ease, border-color .25s ease;
+}
+html[data-motion=reduce] .qb-fs-flip-inner .qb-fs-face[data-face='back'] { transform: none; opacity: 0; visibility: hidden; }
+html[data-motion=reduce] .qb-fs-flip-inner[data-flipped='true'] .qb-fs-face[data-face='back'] { opacity: 1; visibility: visible; }
+html[data-motion=reduce] .qb-fs-flip-inner[data-flipped='true'] .qb-fs-face[data-face='front'] { opacity: 0; visibility: hidden; }
+html[data-motion=reduce] :is(.qb-fs-learn-card, .qb-fs-play-card, .qb-fs-mode-chip, .qb-fs-tile, .qb-fs-know-button):is(:hover, :active) { transform: none !important; }
+html[data-motion=reduce] .qb-fs-tile[data-state='selected'] { transform: none; }
 
 @media (max-width: 1080px) {
   .qb-fs-hub { grid-template-columns: minmax(0, 1fr); }
@@ -757,4 +785,34 @@ html[data-qb-focus='study'] .qb-app .qb-main { padding-top: clamp(18px, 3vw, 34p
   .qb-fs-know-button { font-size: 14px; padding-inline: 8px; }
   .qb-fs-know-button kbd { display: none; }
   .qb-fs-play-text small { display: none; }
+}
+
+/* ---------- Keyboard shortcuts ---------- */
+.qb-fs-runbar .qb-fs-keys-button { margin-inline-start: auto; }
+.qb-fs-keyhint {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 6px 16px;
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  animation: qb-fade-in .4s .25s ease both;
+}
+.qb-fs-keyhint > span { display: inline-flex; align-items: center; gap: 5px; }
+.qb-fs-keyhint kbd { opacity: 1; color: var(--ink); background: var(--paper); border-color: var(--line); box-shadow: 0 1px 0 var(--line); }
+.qb-fs-keyhint .qb-link { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12.5px; }
+.qb-fs-keyhint .qb-link:hover { color: var(--accent); }
+.qb-fs-keys dl div { gap: 16px; }
+.qb-fs-keys dt { font-size: 14px; }
+.qb-fs-keys dd { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.qb-fs-keycombo { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+.qb-fs-key-or { margin-inline-end: 1px; color: var(--muted); font-size: 12px; }
+.qb-study :is(.qb-fs-keys, .qb-fs-keyhint, .qb-fs-know-button) kbd { font-family: inherit; }
+.qb-fs-settings-grid .qb-fs-motion { grid-column: 1 / -1; max-width: 420px; }
+.qb-fs-settings-grid .qb-fs-motion legend { font-size: 13px; font-weight: 640; }
+/* Touch screens have no keys to remind about. */
+@media (hover: none), (pointer: coarse) {
+  .qb-fs-keyhint, .qb-fs-runbar .qb-fs-keys-button, .qb-fs-know-button kbd { display: none; }
 }

@@ -3,6 +3,7 @@
 import {useEffect, useState} from "react";
 import katex from "katex";
 import ReadingPassage from "./ReadingPassage.jsx";
+import {reducedMotion} from "./motion.js";
 import {CHOICE_MARKS, parseExamMarkup, plainExamText} from "../lib/exam-markup.js";
 
 export const SUBJECTS = ["국어", "영어", "수학", "사회", "과학", "프로그래밍"];
@@ -81,7 +82,7 @@ export function AnswerText({question, answer}) {
 export function CountUp({value, duration = 900}) {
   const [shown, setShown] = useState(0);
   useEffect(() => {
-    if (!Number.isFinite(value) || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (!Number.isFinite(value) || reducedMotion()) {
       setShown(value);
       return;
     }

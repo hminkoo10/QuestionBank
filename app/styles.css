@@ -244,10 +244,8 @@ fieldset { min-width: 0; }
   .qb-tabs button { flex: 1 1 auto; justify-content: center; padding-inline: 4px; }
   .qb-tabs button svg { display: none; }
 }
-@media (prefers-reduced-motion: reduce) {
-  [data-enter] .qb-entry-story, .qb-tab-panel:not([hidden]), .qb-keyboard-dialog[open], .qb-auth-error { animation: none; }
-  .qb-button, .qb-class-card, .qb-tabs button { transition: none; }
-}
+html[data-motion=reduce] [data-enter] .qb-entry-story { animation-name: qb-fade-in; }
+html[data-motion=reduce] :is(.qb-keyboard-dialog[open], .qb-auth-error) { animation-name: qb-fade-in; }
 
 /* Focus mode (ExamAttempt sets data-qb-focus on <html> while answering): the app chrome
    steps aside so the exam owns the screen. Leaving the attempt removes the attribute. */
@@ -255,3 +253,27 @@ html[data-qb-focus] .qb-app { display: block; }
 html[data-qb-focus] :is(.qb-sidebar, .qb-skip, .qb-breadcrumb, .qb-class-heading, .qb-tabs) { display: none; }
 html[data-qb-focus] .qb-main { width: 100%; padding-top: 0; }
 html[data-qb-focus] .qb-tab-panel { animation: none; }
+
+/* Account: display settings beside the password form. */
+.qb-account-stack { display: grid; gap: 16px; max-width: 440px; }
+.qb-account-stack .qb-password { min-width: 0; max-width: none; }
+.qb-display-settings > p { margin: 4px 0 14px; color: var(--muted); font-size: 13px; }
+
+/* Motion setting: three choices as selectable rows (or a compact segmented row). */
+.qb-motion-setting { min-width: 0; margin: 0; padding: 0; border: 0; }
+.qb-motion-setting legend { margin-bottom: 8px; padding: 0; color: var(--ink); font-size: 14px; font-weight: 700; }
+.qb-motion-options { display: grid; gap: 8px; }
+.qb-motion-options label { position: relative; display: flex; align-items: flex-start; gap: 10px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); cursor: pointer; transition: border-color .16s ease, background-color .16s ease, box-shadow .2s ease; }
+.qb-motion-options label:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+.qb-motion-options label[data-checked] { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent); }
+.qb-motion-options input { margin: 3px 0 0; accent-color: var(--accent); }
+.qb-motion-options label > span { display: grid; gap: 2px; min-width: 0; }
+.qb-motion-options b { font-size: 14px; font-weight: 680; }
+.qb-motion-options small { color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+.qb-motion-setting[data-compact] .qb-motion-options { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.qb-motion-setting[data-compact] .qb-motion-options label { justify-content: center; align-items: center; gap: 6px; padding: 8px 6px; text-align: center; }
+.qb-motion-setting[data-compact] .qb-motion-options input { position: absolute; opacity: 0; pointer-events: none; }
+.qb-motion-setting[data-compact] .qb-motion-options label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.qb-motion-setting[data-compact] .qb-motion-options b { font-size: 12.5px; }
+.qb-keyboard-note { margin: 14px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+.qb-keyboard-motion { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }

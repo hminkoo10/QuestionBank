@@ -417,9 +417,6 @@
   .qb-exam-panel { padding: 13px; }
   .qb-exam-history-row { gap: 5px; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .qb-exam-button { transition: none; }
-}
 
 .qb-exam-flag { display: inline-block; margin-inline-start: 4px; vertical-align: middle; color: #8b581e; }
 .qb-exam-flag-button[aria-pressed=true] { background: #fcf0db; color: #704713; border-color: #e9cfa9; }

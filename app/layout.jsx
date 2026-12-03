@@ -2,6 +2,7 @@ import '@fontsource-variable/noto-sans-kr';
 import 'katex/dist/katex.min.css';
 import './styles.css';
 import './motion.css';
+import { motionBootScript } from '../components/motion.js';
 
 export const metadata = {
   title: 'QuestionBank · 클래스 학습실',
@@ -11,7 +12,9 @@ export const metadata = {
 
 export default function Layout({ children }) {
   return (
-    <html lang="ko" data-type="software">
+    // data-motion is set by the boot script before React hydrates, so the server never renders it.
+    <html lang="ko" data-type="software" suppressHydrationWarning>
+      <head><script dangerouslySetInnerHTML={{ __html: motionBootScript }} /></head>
       <body>{children}</body>
     </html>
   );

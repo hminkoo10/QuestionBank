@@ -9,6 +9,8 @@ import {
   ShieldCheck, SquareStack, Users, Workflow, X,
 } from 'lucide-react';
 import MotionSkeleton from './MotionSkeleton.jsx';
+import MotionSetting from './MotionSetting.jsx';
+import { reducedMotion } from './motion.js';
 import { mayLeaveWorkspace } from './workspaceNavigation.js';
 import { readQuery, settleHistory, useHistoryNavigation, writeQuery } from './urlState.js';
 
@@ -303,6 +305,8 @@ function KeyboardHelp({ dialog, classroom, classSearch }) {
         </> : classSearch && <div><dt>클래스 검색창으로 이동</dt><dd><kbd>/</kbd></dd></div>}
         <div><dt>이 창 닫기</dt><dd><kbd>Esc</kbd></dd></div>
       </dl>
+      <p className="qb-keyboard-note">암기카드 학습 중에는 <kbd>?</kbd>를 눌러 학습 단축키를 볼 수 있습니다.</p>
+      <MotionSetting compact className="qb-keyboard-motion" />
     </dialog>
   );
 }
@@ -356,8 +360,7 @@ function ClassPage({ classroom, user, notify, updateClass, goBack }) {
       setSelected(id);
       writeQuery({ tab: id === 'exams' ? null : id, exam: null, attempt: null, material: null });
     }
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (!document.startViewTransition || reduce) {
+    if (!document.startViewTransition || reducedMotion()) {
       applyTab();
       return true;
     }
@@ -453,10 +456,13 @@ function Toast({ toast, onClose }) {
   const [paused, setPaused] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const resumed = useRef(false);
-  const leave = useCallback(() => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) onClose();
-    else setLeaving(true);
-  }, [onClose]);
+  const leave = useCallback(() => setLeaving(true), []);
+  // The exit animation closes the notice; this is a fallback if it never runs.
+  useEffect(() => {
+    if (!leaving) return;
+    const timer = setTimeout(onClose, 600);
+    return () => clearTimeout(timer);
+  }, [leaving, onClose]);
   useEffect(() => {
     if (paused || leaving) return;
     const timer = setTimeout(leave, resumed.current ? 2600 : toast.type === 'error' ? 8000 : 6000);
@@ -710,7 +716,16 @@ export default function Workspace({ initialUser }) {
               </>}
               {page === 'admin' && user.role === 'admin' && <><header className="qb-page-heading"><div><h1>계정 관리</h1><p>가입 신청을 검토하고 선생님과 학생 계정을 관리하세요.</p></div></header><AccountPanel api={api} notify={notify} /></>}
               {page === 'mcp' && user.role !== 'student' && <><header className="qb-page-heading"><div><h1>MCP 연결</h1><p>외부 도구에서 클래스의 시험과 학습 자료를 관리하세요.</p></div></header><McpWorkspace api={api} notify={notify} /></>}
-              {page === 'account' && <><header className="qb-page-heading"><div><h1>내 계정</h1><p>{user.name} · {user.username}</p></div></header><PasswordForm user={user} onChange={setUser} notify={notify} /></>}
+              {page === 'account' && <><header className="qb-page-heading"><div><h1>내 계정</h1><p>{user.name} · {user.username}</p></div></header>
+                <div className="qb-account-stack">
+                  <section className="qb-panel qb-display-settings" aria-labelledby="qb-display-title">
+                    <h2 id="qb-display-title">화면 설정</h2>
+                    <p>이 브라우저에만 저장됩니다.</p>
+                    <MotionSetting />
+                  </section>
+                  <PasswordForm user={user} onChange={setUser} notify={notify} />
+                </div>
+              </>}
             </>
           )}
         </main>
