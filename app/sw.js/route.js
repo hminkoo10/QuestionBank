@@ -9,7 +9,7 @@ const offlinePage = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#ffffff">
-<title>연결 끊김 · QuestionBank</title>
+<title>연결 끊김 · 문제은행</title>
 <style>
   :root { color-scheme: light; font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
   body { min-height: 100svh; margin: 0; display: grid; place-items: center; padding: 24px; background: #f6f5f3; color: #1d2430; }

@@ -279,7 +279,7 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
   const fails = (fn, status) => assert.rejects(fn, {status});
 
   try {
-    for (const name of ["001-accounts", "002-exams", "003-materials", "004-credential-epoch", "008-exam-documents", "013-ai-assistant", "014-one-by-one", "016-attempt-notes"]) {
+    for (const name of ["001-accounts", "002-exams", "003-materials", "004-credential-epoch", "008-exam-documents", "013-ai-assistant", "014-one-by-one", "015-ai-warnings", "016-attempt-notes", "017-ai-log"]) {
       await query(await readFile(new URL("../db/" + name + ".sql", import.meta.url), "utf8"));
     }
     await query("INSERT INTO classes(id,name,visibility) VALUES ($1,'모의고사 클래스','private')", [classId]);
@@ -663,17 +663,25 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
     });
 
     await t.test("서술형 AI 채점 grades essays against the rubric after submission and teachers stay in charge", async () => {
-      // An OpenAI-compatible AI that grades every essay 3.5 points.
+      // An OpenAI-compatible AI that grades every essay 3.5 points, and answers the helper's
+      // questions in two streamed pieces.
       const asked = [];
       const ai = createServer((request, response) => {
         let body = "";
         request.on("data", (chunk) => { body += chunk; });
         request.on("end", () => {
           const sent = JSON.parse(body);
+          if (sent.stream) {
+            response.writeHead(200, {"content-type":"text/event-stream"});
+            const chunk = (delta, finish = null) => `data: ${JSON.stringify({id:"s1", object:"chat.completion.chunk", created:1, model:"helper-1", choices:[{index:0, delta, finish_reason:finish}]})}\n\n`;
+            response.end(chunk({role:"assistant", content:"조건을 "}) + chunk({content:"빠뜨렸어요."}, "stop")
+              + `data: ${JSON.stringify({id:"s1", object:"chat.completion.chunk", created:1, model:"helper-1", choices:[], usage:{prompt_tokens:900, completion_tokens:12}})}\n\ndata: [DONE]\n\n`);
+            return;
+          }
           asked.push(sent.messages);
           const content = JSON.stringify({score:3.5, feedback:"식은 맞았지만 조건을 빠뜨렸어요."});
           response.writeHead(200, {"content-type":"application/json"});
-          response.end(JSON.stringify({id:"c1", object:"chat.completion", created:1, model:sent.model, choices:[{index:0, finish_reason:"stop", message:{role:"assistant", content}}]}));
+          response.end(JSON.stringify({id:"c1", object:"chat.completion", created:1, model:sent.model, usage:{prompt_tokens:400, completion_tokens:60}, choices:[{index:0, finish_reason:"stop", message:{role:"assistant", content}}]}));
         });
       });
       await new Promise((resolve) => ai.listen(0, "127.0.0.1", resolve));
@@ -733,6 +741,68 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
         // Essays submitted while the AI was off are graded by the teacher as before.
         const regraded = await call(teacher, offPath + "/grade", "PUT", {grades:{proof:{score:1, feedback:"선생님 채점"}}});
         assert.equal(regraded.attempt.grades.proof.score, 1);
+
+        // The student asks the helper about the graded essay.
+        const helperPath = base + attemptPath + "/assistant";
+        const helped = await routes({request:new Request("https://test.example/api/" + helperPath, {method:"POST", headers:{cookie:student.cookie},
+          body:JSON.stringify({questionId:"proof", messages:[{role:"user", content:"왜 3.5점이에요?"}]})})}, helperPath.split("/"));
+        const events = await helped.text();
+        assert.match(events, /"type":"done"/);
+
+        // The AI log: the grade on submission (no one asked), the teacher's suggestion and the
+        // student's question, each with its class, exam, question, model and tokens.
+        const { logAi, logFilters, logSummary, readEntry, readLog, routes: logRoutes } = await import("../lib/ai-log.js");
+        let log = [];
+        for (let tries = 0; log.length < 3 && tries < 50; tries++) {
+          if (tries) await new Promise((resolve) => setTimeout(resolve, 20));
+          log = (await readLog(new URLSearchParams())).entries;
+        }
+        assert.deepEqual(log.map((entry) => [entry.kind, entry.status, entry.user?.name ?? null, entry.student?.name ?? null]), [
+          ["chat", "ok", "=테스트 학생", null],
+          ["grade", "ok", "테스트 교사", "=테스트 학생"],
+          ["grade", "ok", null, "=테스트 학생"],
+        ]);
+        const [chat, suggestion, automatic] = log;
+        assert.equal(chat.className, "모의고사 클래스");
+        assert.equal(chat.examTitle, "AI 채점");
+        assert.equal(chat.questionNumber, "2");
+        assert.equal(chat.model, "helper-1", "the model that answered");
+        assert.deepEqual([chat.inputTokens, chat.outputTokens], [900, 12]);
+        assert.equal(chat.prompt, "왜 3.5점이에요?");
+        assert.equal(chat.reply, "조건을 빠뜨렸어요.");
+        assert.deepEqual([automatic.model, automatic.inputTokens, automatic.outputTokens], ["grader", 400, 60]);
+        assert.match(automatic.prompt, /^a²\+b²=c² 입니다/);
+        assert.equal((await readEntry(automatic.id)).reply, "3.5/5점 · 식은 맞았지만 조건을 빠뜨렸어요.");
+        assert.equal(suggestion.questionNumber, "2");
+
+        // Filters, a page cursor, the summary, and a failure recorded with its reason.
+        assert.deepEqual((await readLog(new URLSearchParams({kind:"grade"}))).entries.map((entry) => entry.id), [suggestion.id, automatic.id]);
+        assert.deepEqual((await readLog(new URLSearchParams({q:"교사"}))).entries.map((entry) => entry.id), [suggestion.id]);
+        assert.deepEqual((await readLog(new URLSearchParams({q:"%"}))).entries, [], "a search is taken literally");
+        assert.deepEqual((await readLog(new URLSearchParams({before:chat.id}))).entries.map((entry) => entry.id), [suggestion.id, automatic.id]);
+        assert.equal(logFilters(new URLSearchParams({kind:"drop table", before:"1; --"})).where, "");
+        await logAi({kind:"chat", status:"error", userId:student.id, classId, provider:"compatible", model:"grader", durationMs:1500, prompt:"질문", error:"(500) 서버 오류"});
+        assert.deepEqual((await readLog(new URLSearchParams({status:"error"}))).entries.map((entry) => entry.error), ["(500) 서버 오류"]);
+        const summary = await logSummary();
+        assert.deepEqual([summary.today.chat, summary.today.grade, summary.today.errors], [2, 2, 1]);
+        assert.equal(summary.week.inputTokens, 900 + 400 * 2);
+        assert.deepEqual(summary.models.map((row) => [row.model, row.requests, row.inputTokens]), [["grader", 3, 800], ["helper-1", 1, 900]]);
+
+        // Only administrators read it; the CSV keeps a name from becoming a formula.
+        const admin = await fixture("admin");
+        const asks = (viewer, name) => logRoutes({request:new Request("https://test.example/api/admin/ai/" + name, {headers:{cookie:viewer.cookie}})}, ["admin", "ai", ...name.split("?")[0].split("/")]);
+        await assert.rejects(() => asks(teacher, "log"), {status:403});
+        const read = await (await asks(admin, "log")).json();
+        assert.equal(read.entries.length, 4);
+        assert.equal(read.summary.today.chat, 2);
+        assert.equal((await (await asks(admin, "log/" + chat.id)).json()).entry.reply, "조건을 빠뜨렸어요.");
+        await assert.rejects(() => asks(admin, "log/999999999"), {status:404});
+        const csv = new TextDecoder("utf-8", {ignoreBOM:true}).decode(await (await asks(admin, "log.csv?kind=grade")).arrayBuffer());
+        assert.ok(csv.startsWith("\uFEFF\"시각(한국)\""), "Excel reads it as UTF-8");
+        assert.equal(csv.split("\r\n").length, 3);
+        assert.match(csv, /"'=테스트 학생"/);
+        assert.match(csv, /"자동 채점"/);
+        assert.equal(await logRoutes({request:new Request("https://test.example/api/admin/ai/log", {method:"POST"})}, ["admin", "ai", "log"]), undefined);
       } finally {
         await query("DELETE FROM ai_settings");
         await new Promise((resolve) => ai.close(resolve));

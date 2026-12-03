@@ -6,11 +6,11 @@ import { motionBootScript } from '../components/motion.js';
 import { installBootScript } from '../components/installApp.js';
 
 export const metadata = {
-  title: 'QuestionBank · 클래스 학습실',
+  title: '문제은행',
   description: '클래스에서 시험지와 암기카드를 만들고, 배포하고, 학습하세요.',
-  applicationName: 'QuestionBank',
+  applicationName: '문제은행',
   // Added to an iPhone or iPad home screen, the site opens as an app of its own.
-  appleWebApp: { capable: true, title: 'QuestionBank', statusBarStyle: 'default' },
+  appleWebApp: { capable: true, title: '문제은행', statusBarStyle: 'default' },
   // Numbers in questions and answers stay text: iOS would otherwise make them phone links.
   formatDetection: { telephone: false, email: false, address: false },
   other: { 'page-type': 'software', 'site-kind': 'software' },

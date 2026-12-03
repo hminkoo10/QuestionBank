@@ -21,6 +21,7 @@ const MaterialsWorkspace = dynamic(() => import('./MaterialsWorkspace.jsx'), { l
 const McpWorkspace = dynamic(() => import('./MaterialsWorkspace.jsx').then(module => module.McpWorkspace), { loading: loadingWorkspace });
 const AccountPanel = dynamic(() => import('./PeopleWorkspace.jsx').then(module => module.AccountPanel), { loading: loadingWorkspace });
 const AiSettingsPanel = dynamic(() => import('./AiSettingsPanel.jsx'), { loading: loadingWorkspace });
+const AiLogPanel = dynamic(() => import('./AiLogPanel.jsx'), { loading: loadingWorkspace });
 const ClassPeople = dynamic(() => import('./PeopleWorkspace.jsx').then(module => module.ClassPeople), { loading: loadingWorkspace });
 const ClassSettings = dynamic(() => import('./PeopleWorkspace.jsx').then(module => module.ClassSettings), { loading: loadingWorkspace });
 
@@ -42,7 +43,7 @@ async function api(path, { method = 'GET', body, signal } = {}) {
 }
 
 function Wordmark({ onClick }) {
-  const mark = <><span className="qb-logo"><BookOpen size={19} strokeWidth={2.3} /></span><span>QuestionBank</span></>;
+  const mark = <><span className="qb-logo"><BookOpen size={19} strokeWidth={2.3} /></span><span>문제은행</span></>;
   return onClick ? <button className="qb-wordmark" onClick={onClick}>{mark}</button> : <div className="qb-wordmark">{mark}</div>;
 }
 
@@ -794,7 +795,7 @@ export default function Workspace({ initialUser, initialRoute = homeRoute, initi
                   </div>
                 )}
               </>}
-              {page === 'admin' && user.role === 'admin' && <><header className="qb-page-heading"><div><h1>관리</h1><p>가입 신청과 계정, AI 도우미를 관리하세요. 선생님·학생 역할은 클래스마다 정해집니다.</p></div></header><AccountPanel api={api} notify={notify} /><AiSettingsPanel api={api} notify={notify} /></>}
+              {page === 'admin' && user.role === 'admin' && <><header className="qb-page-heading"><div><h1>관리</h1><p>가입 신청과 계정, AI 도우미와 사용 기록을 관리하세요. 선생님·학생 역할은 클래스마다 정해집니다.</p></div></header><AccountPanel api={api} notify={notify} /><AiSettingsPanel api={api} notify={notify} /><AiLogPanel api={api} /></>}
               {page === 'mcp' && <><header className="qb-page-heading"><div><h1>MCP 연결</h1><p>외부 도구에서 클래스의 시험과 학습 자료를 관리하세요.</p></div></header><McpWorkspace api={api} notify={notify} /></>}
               {page === 'account' && <><header className="qb-page-heading"><div><h1>내 계정</h1><p>{user.name} · {user.username}</p></div></header>
                 <div className="qb-account-stack">
