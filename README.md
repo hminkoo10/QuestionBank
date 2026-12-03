@@ -28,6 +28,8 @@ Node.js 24, PostgreSQL 17, Chromium과 한글 글꼴이 필요합니다. Chromiu
 3. `npm run migrate`로 DB를 초기화합니다. 관리자 아이디, 실명, 비밀번호를 `QB_ADMIN_USERNAME`, `QB_ADMIN_NAME`, `QB_ADMIN_PASSWORD` 환경 변수에 설정한 뒤 `npm run admin:create`로 첫 계정을 만듭니다.
 4. `npm run dev`를 실행하고 브라우저에서 `APP_ORIGIN` 주소를 엽니다.
 
+앱 아이콘(탭 아이콘, 홈 화면 아이콘)은 `scripts/icons.mjs`에서 그리며, 그림을 바꾼 뒤 `node scripts/icons.mjs`로 `app/`의 아이콘 파일을 다시 만듭니다.
+
 `npm test`는 단위 테스트를 실행합니다. PostgreSQL 통합 테스트도 실행하려면 개발 또는 테스트 전용 DB의 접속 주소를 `TEST_DATABASE_URL`로 지정하세요. `npm run build`는 운영 빌드를 검증합니다.
 
 ## 시험과 학습 자료
