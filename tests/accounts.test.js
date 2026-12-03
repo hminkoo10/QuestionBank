@@ -50,16 +50,46 @@ test('account lifecycle, class access, ownership, requests, and invitations', { 
     assert.match(adminCookie, /HttpOnly; SameSite=Lax/);
     assert.match(adminCookie, /; Secure$/);
 
+    // Sign-up approval is off by default: a new account is active and signed in at once.
+    assert.equal((await call('auth/me')).body.signupApproval, false);
+    const quick = { username: 'Quick.User', password: 'test-quick-password', name: '최바로' };
+    const quickSignup = await call('auth/signup', { method: 'POST', input: quick, status: 201 });
+    assert.equal(quickSignup.body.user.status, 'active');
+    assert.equal(quickSignup.body.user.role, 'user');
+    assert.equal((await call('auth/me', { cookie: quickSignup.cookie })).body.user.username, 'quick.user');
+
+    // With QB_SIGNUP_APPROVAL=on a sign-up waits for an administrator.
+    const previousApproval = process.env.QB_SIGNUP_APPROVAL;
     const student = { username: 'Pending.Student', password: 'test-student-password', name: '김학생' };
-    const signup = await call('auth/signup', { method: 'POST', input: student, status: 201 });
+    const waiting = { username: 'waiting.user', password: 'test-waiting-password', name: '정대기' };
+    let signup;
+    process.env.QB_SIGNUP_APPROVAL = 'on';
+    try {
+      assert.equal((await call('auth/me')).body.signupApproval, true);
+      signup = await call('auth/signup', { method: 'POST', input: student, status: 201 });
+      assert.equal(signup.body.user.status, 'pending');
+      assert.equal(signup.body.user.role, 'user');
+      assert.equal(signup.body.user.username, 'pending.student');
+      assert.equal('passwordHash' in signup.body.user, false);
+      assert.equal(signup.cookie, null);
+      await mustFail(() => login(student.username, student.password), 403);
+      assert.equal((await call('auth/signup', { method: 'POST', input: waiting, status: 201 })).body.user.status, 'pending');
+      await mustFail(() => login(waiting.username, waiting.password), 403);
+    } finally {
+      if (previousApproval === undefined) delete process.env.QB_SIGNUP_APPROVAL;
+      else process.env.QB_SIGNUP_APPROVAL = previousApproval;
+    }
     const studentId = signup.body.user.id;
-    assert.equal(signup.body.user.status, 'pending');
-    assert.equal(signup.body.user.role, 'user');
-    assert.equal(signup.body.user.username, 'pending.student');
-    assert.equal('passwordHash' in signup.body.user, false);
-    await mustFail(() => login(student.username, student.password), 403);
     await call(`admin/users/${studentId}`, { cookie: adminCookie, method: 'PATCH', input: { status: 'active' } });
     const { cookie: studentCookie } = await login(student.username, student.password);
+    // An account still waiting when approval is turned off can sign in, and stays active.
+    assert.equal((await login(waiting.username, waiting.password)).body.user.status, 'active');
+    assert.equal((await query("SELECT status FROM users WHERE username = 'waiting.user'")).rows[0].status, 'active');
+    // A rejected account stays locked out.
+    const rejected = { username: 'rejected.user', password: 'test-rejected-password', name: '반려됨' };
+    const { body: { user: rejectedUser } } = await call('auth/signup', { method: 'POST', input: rejected, status: 201 });
+    await call(`admin/users/${rejectedUser.id}`, { cookie: adminCookie, method: 'PATCH', input: { status: 'rejected' } });
+    await mustFail(() => login(rejected.username, rejected.password), 403);
     await mustFail(() => call('admin/users', { cookie: studentCookie }), 403);
 
     const teacher = { username: 'good.teacher', password: 'test-teacher-temp-pass', name: '이선생' };

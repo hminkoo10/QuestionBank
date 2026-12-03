@@ -63,7 +63,7 @@ function PreviewSheet() {
   );
 }
 
-function Entry({ onLogin, onInvited, invite, invitePreview }) {
+function Entry({ onLogin, onInvited, invite, invitePreview, approval }) {
   const [mode, setMode] = useState('login');
   const [form, setForm] = useState(initialSignup);
   const [busy, setBusy] = useState(false);
@@ -87,7 +87,8 @@ function Entry({ onLogin, onInvited, invite, invitePreview }) {
         const { user, class: classroom } = await api('/api/auth/signup', { method: 'POST', body: { ...form, invite } });
         onInvited(user, classroom);
       } else if (mode === 'signup') {
-        await api('/api/auth/signup', { method: 'POST', body: form });
+        const { user } = await api('/api/auth/signup', { method: 'POST', body: form });
+        if (user.status === 'active') return onLogin(user);
         setForm(initialSignup);
         setMode('sent');
       } else {
@@ -95,7 +96,7 @@ function Entry({ onLogin, onInvited, invite, invitePreview }) {
         onLogin(user);
       }
     } catch (failure) {
-      setError(failure.message || (mode === 'login' ? '로그인하지 못했습니다.' : '가입 신청을 보내지 못했습니다.'));
+      setError(failure.message || (mode === 'login' ? '로그인하지 못했습니다.' : approval ? '가입 신청을 보내지 못했습니다.' : '가입하지 못했습니다.'));
     } finally {
       setBusy(false);
     }
@@ -139,21 +140,21 @@ function Entry({ onLogin, onInvited, invite, invitePreview }) {
             </>
           ) : (
             <>
-              <h2>{mode === 'login' ? '로그인' : viaInvite ? '가입하고 참여하기' : '가입 신청'}</h2>
+              <h2>{mode === 'login' ? '로그인' : viaInvite ? '가입하고 참여하기' : approval ? '가입 신청' : '가입하기'}</h2>
               {invitedTo && <p className="qb-invite-banner"><Users size={16} aria-hidden="true" /><span><b>{invitedTo.className}</b> 클래스에 {roleNames[invitedTo.role]}(으)로 초대되었습니다.</span></p>}
               {invite && invitePreview?.error && <p className="qb-inline-note">{invitePreview.error}</p>}
-              {mode === 'signup' && <p>{viaInvite ? '가입하면 바로 로그인되어 클래스에 들어갑니다. 계정이 있으면 로그인해 주세요.' : '관리자가 승인한 뒤 로그인할 수 있습니다. 클래스를 만들면 그 클래스의 선생님이 되고, 초대받아 들어간 클래스에서는 학생이 됩니다.'}</p>}
+              {mode === 'signup' && <p>{viaInvite ? '가입하면 바로 로그인되어 클래스에 들어갑니다. 계정이 있으면 로그인해 주세요.' : `${approval ? '관리자가 승인한 뒤 로그인할 수 있습니다.' : '가입하면 바로 로그인됩니다.'} 클래스를 만들면 그 클래스의 선생님이 되고, 초대받아 들어간 클래스에서는 학생이 됩니다.`}</p>}
               {mode === 'login' && invitedTo && <p>로그인하면 초대를 수락할 수 있습니다.</p>}
               <form className="qb-form" onSubmit={submit}>
                 {mode === 'signup' && <label>실명<input {...field('name')} required maxLength={80} autoComplete="name" /></label>}
                 <label>아이디<input {...field('username')} required autoComplete="username" maxLength={32} spellCheck={false} autoCapitalize="none" /></label>
                 <label>비밀번호<input {...field('password')} required type="password" minLength={8} maxLength={128} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} /></label>
                 {error && <p className="qb-auth-error" id="qb-auth-error" role="alert"><CircleAlert size={16} aria-hidden="true" />{error}</p>}
-                <button className="qb-button primary" type="submit" disabled={busy}>{busy ? '처리 중…' : mode === 'login' ? '로그인' : viaInvite ? '가입하고 참여하기' : '가입 신청 보내기'} <ArrowRight size={16} /></button>
+                <button className="qb-button primary" type="submit" disabled={busy}>{busy ? '처리 중…' : mode === 'login' ? '로그인' : viaInvite ? '가입하고 참여하기' : approval ? '가입 신청 보내기' : '가입하기'} <ArrowRight size={16} /></button>
               </form>
               <div className="qb-auth-switch">
                 <span>{mode === 'login' ? '계정이 없나요?' : '이미 계정이 있나요?'}</span>
-                <button className="qb-link" onClick={() => switchMode(mode === 'login' ? 'signup' : 'login')}>{mode === 'login' ? (viaInvite ? '가입하고 참여하기' : '가입 신청') : '로그인'}</button>
+                <button className="qb-link" onClick={() => switchMode(mode === 'login' ? 'signup' : 'login')}>{mode === 'login' ? (viaInvite ? '가입하고 참여하기' : approval ? '가입 신청' : '가입하기') : '로그인'}</button>
               </div>
             </>
           )}
@@ -489,8 +490,9 @@ function Toast({ toast, onClose }) {
   </div>;
 }
 
-export default function Workspace({ initialUser }) {
+export default function Workspace({ initialUser, signupApproval: initialApproval = false }) {
   const [user, setUser] = useState(initialUser);
+  const [signupApproval, setSignupApproval] = useState(initialApproval);
   const [page, setPage] = useState('classes');
   const [classroom, setClassroom] = useState(null);
   const [toast, setToast] = useState(null);
@@ -538,7 +540,8 @@ export default function Workspace({ initialUser }) {
 
   useEffect(() => {
     if (initialUser !== undefined) return;
-    api('/api/auth/me').then(({ user: current }) => {
+    api('/api/auth/me').then(({ user: current, signupApproval: approval }) => {
+      setSignupApproval(Boolean(approval));
       setUser(current);
     }).catch(error => {
       setUser(null);
@@ -688,7 +691,7 @@ export default function Workspace({ initialUser }) {
   if (user === undefined) {
     content = <main className="qb-loading"><Wordmark /><p role="status">학습실을 열고 있습니다.</p></main>;
   } else if (!user) {
-    content = <Entry onLogin={setUser} invite={invite} invitePreview={invitePreview} onInvited={(account, item) => {
+    content = <Entry onLogin={setUser} invite={invite} invitePreview={invitePreview} approval={signupApproval} onInvited={(account, item) => {
       clearInvite();
       setRevision(value => value + 1);
       navigate('classes', item, true);
