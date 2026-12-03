@@ -278,8 +278,8 @@
 .qb-exam-text u { text-decoration: underline; text-decoration-thickness: max(1px, .07em); text-underline-offset: .22em; text-decoration-skip-ink: none; }
 .qb-exam-text strong { font-weight: 760; }
 .qb-exam-box { position: relative; display: block; margin: 14px 0 6px; padding: 18px 14px 12px; border: 1px solid color-mix(in srgb, var(--exam-ink, #282824) 55%, transparent); white-space: pre-wrap; }
-.qb-exam-box-label { position: absolute; top: 0; left: 50%; transform: translate(-50%, -55%); padding: 0 8px; background: var(--qb-box-bg, var(--exam-paper, #fff)); font-weight: 680; letter-spacing: .3em; text-indent: .3em; white-space: nowrap; line-height: 1.4; }
-.qb-exam-preview .qb-exam-box, .qb-exam-passage .qb-exam-box { --qb-box-bg: var(--exam-canvas); }
+.qb-exam-box-label { position: absolute; top: 0; left: 50%; transform: translate(-50%, -55%); padding: 0 8px; background: var(--qb-box-bg, var(--exam-paper, #fff)); font-family: var(--exam-sans, inherit); font-weight: 650; letter-spacing: .4em; text-indent: .4em; white-space: nowrap; line-height: 1.4; }
+.qb-exam-preview .qb-exam-box { --qb-box-bg: var(--exam-canvas); }
 .qb-exam-inline-choices-preview { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 15px; }
 .qb-exam-attempt-choices-inline { grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); }
 .qb-exam-attempt-choices-inline legend { grid-column: 1 / -1; }
@@ -329,7 +329,6 @@
 .qb-exam-attempt-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(210px, 260px); gap: 12px; align-items: start; }
 .qb-exam-attempt-paper { display: grid; gap: 15px; min-height: 435px; align-content: start; }
 .qb-exam-attempt-paper .qb-exam-question-body { display: grid; gap: 15px; min-width: 0; }
-.qb-exam-attempt-paper .qb-exam-question-body > .qb-exam-text { font-size: 16px; }
 .qb-exam-passage { border: 1px solid var(--exam-border); border-radius: 8px; padding: 13px; background: var(--exam-canvas); }
 .qb-exam-passage h4 { margin-bottom: 6px; color: var(--exam-muted); }
 .qb-exam-figure img { display: block; max-width: 100%; max-height: 380px; width: auto; height: auto; object-fit: contain; }
@@ -559,3 +558,190 @@ html[data-motion=reduce] :is(.qb-exam-retry-feedback h4 svg, .qb-exam-retry-meda
 }
 .qb-exam-retry-paper h3:focus { outline: none; }
 .qb-exam-retry-summary .qb-exam-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+/* Exam paper. The screens where a student reads questions (answering, results, wrong-answer retry)
+   are set like a CSAT paper and the exam PDF: 명조 text, bold 고딕 numbers and emphasis, justified
+   lines that keep Korean words whole, boxed <보기> with a spaced label, on a white sheet with
+   little app chrome around the text. Sizes stay larger than print for reading on screen. */
+.qb-exam {
+  --exam-serif: 'Noto Serif KR Variable', 'Noto Serif KR', 'Noto Serif CJK KR', 'Nanum Myeongjo', AppleMyungjo, Batang, serif;
+  --exam-sans: var(--font-sans, 'Noto Sans KR Variable', sans-serif);
+  --exam-print: #15171b;
+}
+.qb-exam-sheet {
+  border-color: #dcdbd6;
+  border-radius: 6px;
+  box-shadow: 0 1px 2px rgb(20 22 27 / .05), 0 14px 34px -22px rgb(20 22 27 / .3);
+}
+.qb-exam-attempt-paper.qb-exam-sheet { gap: 22px; padding: clamp(16px, 2.8vw, 34px) clamp(14px, 3.6vw, 46px) clamp(14px, 2.2vw, 24px); }
+
+/* The sheet's head: question number, the subject's 영역 in the middle, and the thick-over-thin
+   rule that runs under a CSAT paper's running head. */
+.qb-exam-sheet > .qb-exam-sheet-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 11px;
+  border-bottom: 1px solid var(--exam-print);
+  background: linear-gradient(var(--exam-print), var(--exam-print)) left bottom 3px / 100% 2px no-repeat;
+}
+.qb-exam-sheet > .qb-exam-sheet-head > :last-child { justify-self: end; }
+.qb-exam-sheet-head h3 { font-size: 16px; }
+.qb-exam .qb-exam-sheet-area { color: var(--exam-print); font-size: 19px; font-weight: 800; letter-spacing: .34em; text-indent: .34em; line-height: 1.3; white-space: nowrap; }
+
+/* The text column: at least a comfortable measure, as wide as the passage text at the chosen size,
+   centred on the sheet. Only passage text sets the width; everything else takes the column's. */
+.qb-exam-sheet .qb-exam-sheet-body {
+  --qb-stem-indent: 1.4em;
+  display: grid;
+  grid-template-columns: minmax(0, auto);
+  gap: 20px;
+  width: fit-content;
+  min-width: min(100%, 40em);
+  max-width: 100%;
+  margin-inline: auto;
+  color: var(--exam-print);
+  font-size: 17px;
+}
+/* A set width, not just a cap, so a passage of short lines (a poem) still takes 38em and strokes
+   keep the box width they were drawn at. */
+.qb-exam-sheet-body .qb-reading-content { width: 38em; max-width: 100%; }
+.qb-exam-sheet-body > :not(.qb-reading-passage),
+.qb-exam-sheet-body > .qb-reading-passage > :not(.qb-reading-content) { contain: inline-size; }
+.qb-exam-sheet-body > :is(.qb-reading-own, .qb-exam-figure, .qb-exam-table-wrap, .qb-exam-answer-field) { margin-inline-start: var(--qb-stem-indent); }
+.qb-exam-sheet-body > .qb-exam-stem + .qb-reading-own { margin-top: -4px; }
+
+/* Question sentence: bold 고딕 number hanging before 명조 text, the score after it. */
+.qb-exam-stem { display: flex; align-items: baseline; gap: .4em; color: var(--exam-print); font-family: var(--exam-serif); font-size: 16px; }
+.qb-exam-sheet-body .qb-exam-stem { font-size: 1em; }
+.qb-exam-stem > .qb-exam-text { flex: 1; min-width: 0; line-height: 1.72; }
+.qb-exam-stem-number { flex: none; min-width: calc(var(--qb-stem-indent, 1.4em) - .4em); font-family: var(--exam-sans); font-weight: 800; letter-spacing: -.02em; }
+.qb-exam-points { white-space: nowrap; }
+
+/* Printed text: justified, Korean words kept whole, a touch tighter than the face's default. */
+/* Lines break between words only and spread what is left over the letters, not just the spaces,
+   as a Korean paper does; English spreads between words. */
+:is(.qb-exam-stem, .qb-reading-content, .qb-exam-attempt-choices label, .qb-exam-preview-choices li) .qb-exam-text {
+  text-align: justify;
+  text-justify: inter-character;
+  word-break: keep-all;
+  letter-spacing: -.022em;
+}
+:is(.qb-exam-stem, .qb-reading-content, .qb-exam-attempt-choices label, .qb-exam-preview-choices li) .qb-exam-text.qb-exam-latin { text-justify: inter-word; letter-spacing: 0; }
+.qb-reading-content .qb-exam-para { text-wrap: pretty; }
+:is(.qb-exam-stem, .qb-reading-content, .qb-exam-attempt-choices, .qb-exam-preview-choices, .qb-exam-sheet-body dd, .qb-exam-retry-feedback dd) strong {
+  font-family: var(--exam-sans);
+  font-weight: 700;
+}
+/* Passages are set paragraph by paragraph; prose indents each one, a poem keeps its lines flush. */
+.qb-exam-text.qb-exam-paras { white-space: normal; }
+.qb-exam-para { display: block; white-space: pre-wrap; }
+.qb-exam-para:empty::before { content: "\200b"; }
+.qb-exam-prose > .qb-exam-para:not(.qb-exam-para-flush) { text-indent: 1em; }
+.qb-exam-para * { text-indent: 0; }
+:is(.qb-exam-sheet-body, .qb-reading-content) .katex { font-size: 1.1em; }
+:is(.qb-exam-sheet-body, .qb-reading-content) .katex-display { margin: .55em 0; }
+.qb-exam-math-break { display: none; }
+:is(.qb-exam-sheet-body, .qb-reading-content) .qb-exam-box { margin: .85em 0 .3em; padding: 1.05em .95em .7em; border-color: var(--exam-print); }
+.qb-exam-sheet-body .qb-exam-box-label { font-size: .88em; }
+
+/* Choices as on a test paper: number, then text; five short ones share a row, phrases sit three
+   to a row, sentences one per line. Picking a choice fills its number like a marked answer. */
+.qb-exam-attempt-choices { font-size: 15px; }
+.qb-exam-sheet-body .qb-exam-attempt-choices { font-size: 1em; }
+.qb-exam .qb-exam-attempt-choices legend { margin-bottom: 8px; color: var(--exam-muted); font-family: var(--exam-sans); font-size: 13px; font-weight: 650; }
+.qb-exam-attempt-choices[data-columns] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px 12px; }
+.qb-exam-sheet-body .qb-exam-attempt-choices[data-columns] { margin-inline-start: -.5em; }
+.qb-exam .qb-exam-sheet-body .qb-exam-attempt-choices[data-columns] > legend { padding-inline-start: 8px; }
+:is(.qb-exam-attempt-choices, .qb-exam-preview-choices)[data-columns="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+:is(.qb-exam-attempt-choices, .qb-exam-preview-choices)[data-columns="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+:is(.qb-exam-attempt-choices, .qb-exam-preview-choices)[data-columns="4"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+:is(.qb-exam-attempt-choices, .qb-exam-preview-choices)[data-columns="5"] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.qb-exam .qb-exam-attempt-choices label {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: .45em;
+  padding: .32em .5em;
+  border: 0;
+  border-radius: 7px;
+  color: var(--exam-print);
+  font-family: var(--exam-serif);
+  font-size: 1em;
+  line-height: 1.62;
+}
+.qb-exam .qb-exam-attempt-choices:not(:disabled) label:hover:not(.qb-exam-choice-selected) { background: color-mix(in srgb, var(--exam-ink) 4.5%, transparent); }
+.qb-exam-attempt-choices label > .qb-exam-text { flex: 1; min-width: 0; line-height: inherit; }
+/* The real radio or checkbox covers the whole choice, unseen, so clicks, keys and screen readers work as before. */
+.qb-exam .qb-exam-attempt-choices input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.qb-exam .qb-exam-retry-choices:disabled input { opacity: 0; cursor: default; }
+.qb-exam-attempt-choices label:has(input:focus-visible) { outline: 2px solid var(--exam-accent); outline-offset: 1px; }
+.qb-exam-choice-mark {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 1.5em;
+  height: 1.5em;
+  margin-block: -.25em;
+  border-radius: 50%;
+  font-family: var(--exam-serif);
+  line-height: 1;
+  transition: background-color .15s ease, color .15s ease;
+}
+.qb-exam .qb-exam-attempt-choices label.qb-exam-choice-selected { background: var(--exam-accent-soft); }
+.qb-exam-choice-selected .qb-exam-choice-mark { background: var(--exam-accent); color: #fff; }
+.qb-exam .qb-exam-attempt-choices label.qb-exam-choice-correct { background: #edf6ef; }
+.qb-exam .qb-exam-attempt-choices label.qb-exam-choice-wrong { background: #fbefec; }
+.qb-exam-choice-correct .qb-exam-choice-mark { background: #2c7a4b; color: #fff; }
+.qb-exam-choice-wrong .qb-exam-choice-mark { background: var(--exam-red); color: #fff; }
+/* Numbers only (inline choices in a passage, PDF exams): one row of large marks to tap. */
+.qb-exam .qb-exam-attempt-choices-inline { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.qb-exam .qb-exam-attempt-choices-inline label { justify-content: center; align-items: center; min-width: 48px; min-height: 46px; padding: 4px; font-size: 20px; }
+.qb-exam-attempt-choices-inline .qb-exam-choice-mark { margin: 0; }
+
+/* Short and written answers: 명조 in a plain ruled box. */
+.qb-exam-sheet-body .qb-exam-answer-field > .qb-exam-field { color: var(--exam-muted); font-size: 13px; }
+.qb-exam-sheet-body .qb-exam-field :is(input, textarea:not(.qb-exam-code-input)) {
+  padding: .45em .7em;
+  border-color: color-mix(in srgb, var(--exam-print) 30%, transparent);
+  border-radius: 4px;
+  color: var(--exam-print);
+  font-family: var(--exam-serif);
+  font-size: 17px;
+  line-height: 1.7;
+}
+.qb-exam-sheet-body .qb-exam-field input { max-width: 24em; }
+.qb-exam-sheet-body .qb-exam-answer-field > .qb-exam-back { margin: -2px 0 0; }
+
+/* Tables and figures sit in the column like the PDF's: centred cells, a shaded first row. */
+.qb-exam-sheet-body .qb-exam-table-wrap table { font-family: var(--exam-serif); font-size: .94em; }
+.qb-exam-sheet-body .qb-exam-table-wrap td { padding: .4em .7em; border-color: color-mix(in srgb, var(--exam-print) 60%, transparent); text-align: center; vertical-align: middle; }
+.qb-exam-sheet-body .qb-exam-table-wrap tr:first-child td { background: #f1f1ef; font-family: var(--exam-sans); font-weight: 600; }
+.qb-exam-sheet-body .qb-exam-figure img { margin-inline: auto; }
+
+/* Results and retry: the answer, key and explanation read in the paper's face too. */
+.qb-exam-sheet-body > dl { gap: 8px; margin-top: 2px; padding-top: 14px; }
+.qb-exam-sheet-body > dl > div { grid-template-columns: 80px minmax(0, 1fr); align-items: baseline; }
+.qb-exam-sheet-body dt, .qb-exam-retry-feedback dt { font-size: 13.5px; }
+.qb-exam-retry-feedback dl > div { align-items: baseline; }
+.qb-exam-sheet-body dd, .qb-exam-retry-feedback dd { color: var(--exam-print); font-family: var(--exam-serif); font-size: 16px; line-height: 1.65; }
+.qb-exam-review.qb-exam-sheet { gap: 18px; padding: clamp(16px, 2.6vw, 30px) clamp(14px, 3.2vw, 40px); }
+
+/* Editor preview: the same choices layout, without inputs. */
+.qb-exam-preview-choices { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px 14px; margin: 0; font-family: var(--exam-serif); font-size: 16px; }
+.qb-exam .qb-exam-preview-choices li { display: flex; align-items: baseline; gap: .45em; }
+.qb-exam-preview-choices li > .qb-exam-text { flex: 1; min-width: 0; }
+
+@media (max-width: 640px) {
+  /* A phone line holds too few words to spread evenly; it is set ragged instead. */
+  :is(.qb-exam-stem, .qb-reading-content, .qb-exam-attempt-choices label, .qb-exam-preview-choices li) .qb-exam-text { text-align: start; }
+  .qb-exam-sheet > .qb-exam-sheet-head { display: flex; justify-content: space-between; }
+  .qb-exam .qb-exam-sheet-area { display: none; }
+  .qb-exam-sheet .qb-exam-sheet-body { --qb-stem-indent: 1.3em; gap: 18px; font-size: 16px; }
+  .qb-exam-sheet .qb-exam-sheet-body .qb-exam-field :is(input, textarea:not(.qb-exam-code-input)) { font-size: 16px; }
+  .qb-exam-sheet-body .qb-exam-attempt-choices[data-columns="5"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .qb-exam-sheet-body .qb-exam-attempt-choices:is([data-columns="4"], [data-columns="3"]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .qb-exam-sheet-body > dl > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}
+html[data-motion=reduce] .qb-exam-choice-mark { transition: none; }

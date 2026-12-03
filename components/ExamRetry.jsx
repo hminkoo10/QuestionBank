@@ -3,7 +3,7 @@
 import {useEffect, useEffectEvent, useRef, useState} from "react";
 import {ArrowLeft, ArrowRight, Check, CircleCheck, CircleX, Eye, ListRestart, RotateCcw, Trophy, X} from "lucide-react";
 import ExamPdfViewer from "./ExamPdfViewer.jsx";
-import {AnswerText, ExamText, NUMBERS, QuestionBody, TYPES, examPdfUrl, questionNumber} from "./examPresentation";
+import {AnswerText, ChoiceLegend, ExamText, NUMBERS, QuestionBody, TYPES, choiceLayout, choiceText, examPdfUrl, passageInstruction, questionNumber} from "./examPresentation";
 
 // 오답 다시 풀기: a practice loop over the questions missed in a submitted attempt whose results
 // are visible. It runs entirely in the browser with the answer key the review already holds, so it
@@ -76,24 +76,25 @@ export function PracticeRestartButton({onRestart}) {
 
 function RetryChoices({question, answer, setAnswer, verdict, pdf}) {
   const multiple = question.type === "multiple";
-  const inline = Boolean(question.inlineChoices);
+  const {marksOnly, columns} = choiceLayout(question, pdf);
   const showKey = Boolean(verdict) && question.correct?.length > 0;
   const toggle = index => setAnswer(multiple ? answer?.includes(index) ? answer.filter(value => value !== index) : [...(answer ?? []), index].sort((a, b) => a - b) : [index]);
-  return <fieldset className={"qb-exam-attempt-choices qb-exam-retry-choices" + (inline ? " qb-exam-attempt-choices-inline" : "")} disabled={Boolean(verdict)}>
-    <legend>{inline ? multiple ? "본문에 표시된 번호 중 해당하는 것을 모두 고르세요." : "본문에 표시된 번호 중 답을 고르세요." : multiple ? "해당하는 선택지를 모두 고르세요." : "답안 하나를 고르세요."}</legend>
-    {question.choices.map((choice, index) => {
+  return <fieldset className={"qb-exam-attempt-choices qb-exam-retry-choices" + (marksOnly ? " qb-exam-attempt-choices-inline" : "")} data-columns={marksOnly ? undefined : columns} disabled={Boolean(verdict)}>
+    <ChoiceLegend question={question} marksOnly={marksOnly} />
+    {question.choices.map((_, index) => {
+      const text = choiceText(question, index, pdf);
       const picked = Boolean(answer?.includes(index));
       const key = showKey && question.correct.includes(index);
       const classes = [picked && "qb-exam-choice-selected", key && "qb-exam-choice-correct", showKey && picked && !key && "qb-exam-choice-wrong"].filter(Boolean).join(" ");
       return <label key={index} className={classes || undefined}>
         <input
-          aria-label={inline || !choice ? `${index + 1}번` : `${index + 1}번 ${choice}`}
+          aria-label={text ? `${index + 1}번 ${text}` : `${index + 1}번`}
           type={multiple ? "checkbox" : "radio"}
           checked={picked}
           name={multiple ? undefined : `retry-${question.id}`}
           onChange={() => toggle(index)}
         />
-        <span>{NUMBERS[index] ?? index + 1}</span>{!inline && choice && (!pdf || ![NUMBERS[index], String(index + 1), `${index + 1}번`].includes(choice)) && <ExamText>{choice}</ExamText>}
+        <span className="qb-exam-choice-mark" aria-hidden="true">{NUMBERS[index] ?? index + 1}</span>{text && <ExamText>{text}</ExamText>}
         {key && <Check size={15} className="qb-exam-choice-key" aria-label="정답" />}
         {showKey && picked && !key && <X size={15} className="qb-exam-choice-key" aria-label="고른 오답" />}
       </label>;
@@ -346,21 +347,24 @@ export default function ExamRetry({exam, attempt, questions, endpoint, onExit}) 
   const verdictDone = state.verdict === "correct" || state.verdict === "wrong";
   const roundEnds = state.queue.length === 1;
   const continueLabel = !roundEnds ? "다음" : state.verdict === "correct" && !state.next.length ? "결과 정리" : "다음 라운드";
-  const paper = <section className="qb-exam-panel qb-exam-attempt-paper qb-exam-retry-paper">
+  const printed = !pdf && Boolean(question.prompt?.trim());
+  const paper = <section className={`qb-exam-panel qb-exam-attempt-paper qb-exam-retry-paper${pdf ? "" : " qb-exam-sheet"}`}>
     {state.roundStart && <p className="qb-exam-retry-round qb-reveal" role="status"><RotateCcw size={15} aria-hidden="true" /> {state.round}라운드 · 다시 틀린 {state.queue.length}문항을 한 번 더 풀어요.</p>}
-    <div className="qb-exam-subhead">
+    <div className="qb-exam-subhead qb-exam-sheet-head">
       <h3 tabIndex={-1} ref={heading}>문항 {questionNumber(question, position)}</h3>
-      <span className="qb-exam-tag">{state.round > 1 ? `${state.round}라운드 · ` : ""}{TYPES[question.type]} · {question.points}점</span>
+      {!pdf && <p className="qb-exam-sheet-area" aria-hidden="true">{exam.subjectLabel || exam.subject} 영역</p>}
+      <span className="qb-exam-tag">{state.round > 1 ? `${state.round}라운드 · ` : ""}{TYPES[question.type]}{printed ? "" : ` · ${question.points}점`}</span>
     </div>
-    <div className="qb-exam-question-body" key={questionKey}>
-      {!pdf && <QuestionBody question={question} passage={exam.passages?.find(passage => passage.id === question.passageId)} />}
+    <div className="qb-exam-question-body qb-exam-sheet-body" key={questionKey}>
+      {!pdf && <QuestionBody question={question} passage={exam.passages?.find(passage => passage.id === question.passageId)}
+        number={questionNumber(question, position)} instruction={passageInstruction(exam.questions, question.passageId)} />}
       {pdf && <p className="qb-exam-muted">왼쪽 문제지의 {questionNumber(question, position)}번 문항을 다시 풀어 보세요.</p>}
       <fieldset className="qb-exam-answer-field">
         <RetryAnswer question={question} answer={state.answer} setAnswer={setAnswer} verdict={state.verdict} pdf={pdf} inputRef={input} />
       </fieldset>
+      {hint && <p className="qb-exam-retry-hint" role="alert">{hint}</p>}
+      {state.verdict && <Feedback question={question} attempt={attempt} answer={state.answer} verdict={state.verdict} auto={auto} feedbackRef={feedbackHeading} />}
     </div>
-    {hint && <p className="qb-exam-retry-hint" role="alert">{hint}</p>}
-    {state.verdict && <Feedback question={question} attempt={attempt} answer={state.answer} verdict={state.verdict} auto={auto} feedbackRef={feedbackHeading} />}
     <div className="qb-exam-attempt-nav qb-exam-retry-actions">
       {!state.verdict && <>
         {auto ? <button type="button" className="qb-exam-button" onClick={giveUp}>모르겠어요</button> : <span />}

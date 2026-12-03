@@ -419,6 +419,55 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       assert.deepEqual(Buffer.from(await answerPartial.arrayBuffer()), answer.subarray(25));
     });
 
+    await t.test("teachers take their class's exams like a student, outside the students' results", async () => {
+      // Not open yet and only one attempt each: the schedule and the limit hold students only.
+      const opensAt = new Date(Date.now() + 86400000).toISOString();
+      const created = (await call(teacher, "", "POST", {...examInput, title:"선생님도 푸는 시험", settings:{...examInput.settings, maxAttempts:1, opensAt}})).exam;
+      const examPath = "/" + created.id;
+      await call(teacher, examPath + "/publish", "POST");
+      await assert.rejects(() => call(student, examPath + "/attempts", "POST"), {status:409, message:/아직/});
+      const started = await call(teacher, examPath + "/attempts", "POST");
+      assert.equal(started.attempt.status, "active");
+      const ownPath = examPath + "/attempts/" + started.attempt.id;
+      // While the teacher's own attempt runs it carries no answer keys, as for a student.
+      for (const view of [started, await call(teacher, ownPath)]) {
+        assert.equal(view.exam.questions.some((question) => "correct" in question || "testCases" in question), false);
+      }
+      const done = await call(teacher, ownPath + "/submit", "POST", {answers:{word:"bar baz"}});
+      assert.equal(done.attempt.resultsVisible, true);
+      assert.equal(done.attempt.score, 2);
+      assert.equal(done.exam.questions.some((question) => "correct" in question), true);
+      const detail = await call(teacher, examPath);
+      assert.deepEqual(detail.attempts.map((attempt) => [attempt.id, attempt.score]), [[started.attempt.id, 2]]);
+      assert.equal(detail.attemptCount, 0);
+      const again = await call(teacher, examPath + "/attempts", "POST");
+      assert.notEqual(again.attempt.id, started.attempt.id);
+      await call(teacher, examPath + "/attempts/" + again.attempt.id + "/submit", "POST", {answers:{}});
+
+      // After the deadline a teacher still starts, with only the time limit on the attempt.
+      const closed = (await call(teacher, "", "POST", {...examInput, title:"마감된 시험", settings:{...examInput.settings, closesAt:"2026-11-30T00:00:00Z"}})).exam;
+      await call(teacher, "/" + closed.id + "/publish", "POST");
+      await assert.rejects(() => call(student, "/" + closed.id + "/attempts", "POST"), {status:409, message:/종료/});
+      const late = await call(teacher, "/" + closed.id + "/attempts", "POST");
+      const minutes = (Date.parse(late.attempt.expiresAt) - Date.parse(late.attempt.startedAt)) / 60000;
+      assert.equal(minutes, examInput.settings.durationMinutes);
+      await call(teacher, "/" + closed.id + "/attempts/" + late.attempt.id + "/submit", "POST", {answers:{}});
+      await call(teacher, "/" + closed.id + "/unpublish", "POST");
+      await call(teacher, "/" + closed.id, "DELETE");
+
+      // Student counts, results, analytics and exports leave the teacher's attempt out.
+      assert.equal((await call(teacher, "")).exams.find((item) => item.id === created.id).progress, null);
+      const report = await call(teacher, examPath + "/results");
+      assert.deepEqual(report.attempts, []);
+      assert.equal(report.items.every((item) => item.gradedCount === 0), true);
+      assert.doesNotMatch(await call(teacher, examPath + "/results.csv"), /테스트 교사/);
+
+      // Nor does it keep the teacher from unpublishing and deleting the exam.
+      await call(teacher, examPath + "/unpublish", "POST");
+      assert.deepEqual(await call(teacher, examPath, "DELETE"), {deleted:true});
+      await fails(() => call(teacher, ownPath), 404);
+    });
+
     await t.test("practice exams allow retakes beyond maxAttempts with immediate results, first-try analytics and a capped total", async () => {
       const practiceInput = {
         ...examInput, title:"연습용 모의시험", passages:[],

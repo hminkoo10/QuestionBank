@@ -73,7 +73,9 @@ function readSaved(key) {
   }
 }
 
-export default function ReadingPassage({ title, storageKey, children }) {
+// `instruction` is the line over a shared passage ("[1~3] 다음 글을 읽고 물음에 답하시오.");
+// `showTitle` prints the title centred over the text, as a titled passage on a paper.
+export default function ReadingPassage({ title, showTitle = false, instruction, className, storageKey, children }) {
   const shared = useContext(PassageToolsContext);
   const fallback = useRef(null);
   const tools = shared ?? (fallback.current ??= createPassageTools());
@@ -205,35 +207,38 @@ export default function ReadingPassage({ title, storageKey, children }) {
   const notice = !inkStored ? '브라우저 저장 공간에 필기를 기록하지 못했습니다.' :
     inkFull ? '이 지문에는 필기를 더 저장할 수 없습니다. 지우개로 일부를 지운 뒤 써 주세요.' :
     offWidth ? '화면 폭이나 글자 크기가 필기할 때와 달라 일부 필기가 글자와 어긋날 수 있습니다.' : '';
+  // The reading size is set on the whole passage so its title scales with the text.
   return (
-    <aside className="qb-exam-passage qb-reading-passage" aria-label={title}>
+    <aside className={'qb-exam-passage qb-reading-passage' + (className ? ' ' + className : '')} aria-label={title} style={{ '--qb-reading-size': size + 'px' }}>
+      {instruction && <p className="qb-reading-instruction">{instruction}</p>}
+      {!showTitle && <h4 className="qb-visually-hidden">{title}</h4>}
       <div className="qb-reading-toolbar">
-        <h4>{title}</h4>
-        <div className="qb-exam-inline-actions" aria-label="지문 읽기 도구">
+        {!!storage && <div className="qb-reading-marks">
+          <div className="qb-exam-inline-actions" role="group" aria-label="필기 도구">
+            {passageToolOptions.map(([value, label, Icon, keys, hint]) => <button
+              key={value} type="button" className="qb-exam-button qb-exam-note-tool qb-reading-tool" aria-pressed={tool === value}
+              aria-keyshortcuts={keys} title={hint} onClick={() => tools.setTool(value)}
+            ><Icon size={15} aria-hidden="true" /><span>{label}</span></button>)}
+          </div>
+          <div className="qb-exam-inline-actions">
+            {supportsHighlight && <button type="button" className="qb-exam-button qb-reading-mark" disabled={!hasSelection || sheet.marks.length >= markLimit}
+              aria-keyshortcuts="H" title="선택한 글 표시 (H)" onPointerDown={event => event.preventDefault()} onClick={() => markSelection(true)}><TextSelect size={15} aria-hidden="true" /><span>선택한 글 표시</span></button>}
+            <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="되돌리기" title="되돌리기 (Ctrl/⌘+Z)"
+              aria-keyshortcuts="Control+Z Meta+Z" disabled={!canUndo} onClick={() => tools.undo(storage)}><Undo2 size={15} /></button>
+            <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="다시 실행" title="다시 실행 (Ctrl/⌘+Shift+Z, Ctrl+Y)"
+              aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" disabled={!canRedo} onClick={() => tools.redo(storage)}><Redo2 size={15} /></button>
+          </div>
+        </div>}
+        <div className="qb-exam-inline-actions qb-reading-view" aria-label="지문 읽기 도구">
           <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="지문 글자 작게" disabled={sizeIndex === 0} onClick={() => updateSize(sizeIndex - 1)}><Minus size={15} /></button>
           <span className="qb-reading-fontsize" aria-label={`지문 글자 크기 ${size}`}>{size}</span>
           <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="지문 글자 크게" disabled={sizeIndex === textSizes.length - 1} onClick={() => updateSize(sizeIndex + 1)}><Plus size={15} /></button>
           {!!storage && <button type="button" className="qb-exam-button" aria-expanded={showNote} onClick={() => setShowNote(value => !value)}><NotebookPen size={15} /> 메모</button>}
         </div>
       </div>
-      {!!storage && <div className="qb-reading-marks">
-        <div className="qb-exam-inline-actions" role="group" aria-label="필기 도구">
-          {passageToolOptions.map(([value, label, Icon, keys, hint]) => <button
-            key={value} type="button" className="qb-exam-button qb-exam-note-tool qb-reading-tool" aria-pressed={tool === value}
-            aria-keyshortcuts={keys} title={hint} onClick={() => tools.setTool(value)}
-          ><Icon size={15} aria-hidden="true" /><span>{label}</span></button>)}
-        </div>
-        <div className="qb-exam-inline-actions">
-          {supportsHighlight && <button type="button" className="qb-exam-button" disabled={!hasSelection || sheet.marks.length >= markLimit}
-            aria-keyshortcuts="H" title="선택한 글 표시 (H)" onPointerDown={event => event.preventDefault()} onClick={() => markSelection(true)}><TextSelect size={15} /> 선택한 글 표시</button>}
-          <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="되돌리기" title="되돌리기 (Ctrl/⌘+Z)"
-            aria-keyshortcuts="Control+Z Meta+Z" disabled={!canUndo} onClick={() => tools.undo(storage)}><Undo2 size={15} /></button>
-          <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="다시 실행" title="다시 실행 (Ctrl/⌘+Shift+Z, Ctrl+Y)"
-            aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" disabled={!canRedo} onClick={() => tools.redo(storage)}><Redo2 size={15} /></button>
-        </div>
-      </div>}
       {notice && <p className="qb-reading-notice" role="status">{notice}</p>}
-      <div ref={content} className="qb-reading-content" data-drawing={drawing || undefined} style={{ '--qb-reading-size': size + 'px' }}>
+      {showTitle && <h4 className="qb-reading-title">{title}</h4>}
+      <div ref={content} className="qb-reading-content" data-drawing={drawing || undefined}>
         {children}
         {!!storage && <PassageInkLayer strokes={sheet.strokes} size={size} tool={tool}
           onChange={strokes => commit({ ...sheetRef.current, strokes })} onFull={() => setInkFull(true)} />}

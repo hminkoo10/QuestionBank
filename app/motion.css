@@ -20,50 +20,12 @@
   transition: transform .36s var(--qb-ease-spring), width .34s var(--qb-ease-enter);
 }
 
-.qb-tab-panel:not([hidden]) { animation: qb-panel-arrive .36s var(--qb-ease-enter) both; }
+/* A tab's content arrives on its own: the previous tab's content is gone at once, so the two
+   never overlap. It drifts in a short way from the side of the chosen tab (--qb-tab-direction:
+   1 right, -1 left, 0 on the first load, which only fades). */
+.qb-tab-panel:not([hidden]) { animation: qb-panel-arrive .26s var(--qb-ease-enter) backwards; }
 @keyframes qb-panel-arrive {
-  from { opacity: .48; transform: translateY(8px) scale(.994); transform-origin: 50% 0; }
-  to { opacity: 1; transform: none; transform-origin: 50% 0; }
-}
-html[data-class-motion] { --qb-tab-direction: 1; }
-html[data-class-motion=back] { --qb-tab-direction: -1; }
-html[data-class-motion] .qb-tab-panel:not([hidden]) {
-  animation: none;
-  view-transition-name: qb-class-content;
-}
-/* Give the marker its own transition snapshot so the tab rail's
-   screenshot cannot freeze its transform at the previous tab. */
-html[data-class-motion] .qb-tab-indicator {
-  transition: none;
-  view-transition-name: qb-class-marker;
-}
-html[data-class-motion]::view-transition-group(qb-class-marker) {
-  animation-duration: .36s;
-  animation-timing-function: var(--qb-ease-spring);
-}
-html[data-class-motion]::view-transition-old(qb-class-marker),
-html[data-class-motion]::view-transition-new(qb-class-marker) { animation: none; }
-html[data-class-motion]::view-transition-old(qb-class-marker) { opacity: 0; }
-html[data-class-motion]::view-transition { pointer-events: none; }
-html[data-class-motion]::view-transition-old(root),
-html[data-class-motion]::view-transition-new(root) { animation: none; }
-html[data-class-motion]::view-transition-old(root) { opacity: 0; }
-html[data-class-motion]::view-transition-group(qb-class-content) { animation-duration: .34s; }
-html[data-class-motion]::view-transition-image-pair(qb-class-content) { isolation: isolate; overflow: clip; }
-html[data-class-motion]::view-transition-old(qb-class-content) {
-  animation: qb-class-out .19s var(--qb-ease-exit) both;
-  mix-blend-mode: normal;
-}
-html[data-class-motion]::view-transition-new(qb-class-content) {
-  animation: qb-class-in .34s var(--qb-ease-enter) both;
-  mix-blend-mode: normal;
-}
-@keyframes qb-class-out {
-  to { opacity: 0; transform: translateX(calc(-16px * var(--qb-tab-direction))) scale(.99); }
-}
-@keyframes qb-class-in {
-  from { opacity: 0; transform: translateX(calc(22px * var(--qb-tab-direction))) scale(.99); }
-  to { opacity: 1; transform: none; }
+  from { opacity: 0; transform: translateX(calc(12px * var(--qb-tab-direction, 0))); }
 }
 
 .qb-app :is(.qb-button, .qb-action, .qb-exam-button, .qb-profile, .qb-sign-out, .qb-sidebar nav button) {
@@ -112,7 +74,8 @@ html[data-motion=reduce] .qb-app .qb-sidebar nav button:active {
   transform: none !important;
 }
 
-.qb-loading-skeleton { display: grid; gap: 11px; }
+/* A skeleton waits a moment before it shows, so a quick load never flashes it. */
+.qb-loading-skeleton { display: grid; gap: 11px; animation: qb-fade-in .2s ease .15s backwards; }
 .qb-skeleton-row {
   display: grid;
   grid-template-columns: 41px 1fr;
@@ -136,7 +99,7 @@ html:not([data-motion=reduce]) :is(.qb-skeleton-row > span:first-child, .qb-skel
 html:not([data-motion=reduce]) .qb-skeleton-row:nth-child(2) :is(span:first-child, i) { animation-delay: .1s; }
 html:not([data-motion=reduce]) .qb-skeleton-row:nth-child(3) :is(span:first-child, i) { animation-delay: .2s; }
 @keyframes qb-skeleton-sweep { to { background-position: 0 0; } }
-html[data-motion=reduce] .qb-loading-skeleton { animation: qb-skeleton-breathe 1.6s ease-in-out infinite alternate; }
+html[data-motion=reduce] .qb-loading-skeleton { animation: qb-fade-in .2s ease .15s backwards, qb-skeleton-breathe 1.6s ease-in-out .35s infinite alternate; }
 @keyframes qb-skeleton-breathe { to { opacity: .55; } }
 
 /* ---- Screen and list entrances -------------------------------------------------------

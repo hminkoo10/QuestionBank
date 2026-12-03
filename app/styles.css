@@ -196,6 +196,18 @@ fieldset { min-width: 0; }
 .qb-segmented button { display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px; border: 0; border-radius: 7px; color: var(--muted); background: transparent; font: inherit; font-size: 13.5px; font-weight: 640; cursor: pointer; transition: background-color .16s ease, color .16s ease, box-shadow .2s ease; }
 .qb-segmented button[aria-pressed=true] { color: var(--ink); background: var(--paper); box-shadow: 0 1px 3px rgb(20 24 31 / .12); }
 .qb-segmented button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.qb-visibility { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 8px; margin: 0; padding: 0; border: 0; }
+.qb-visibility legend { margin-bottom: 6px; padding: 0; font-weight: 640; }
+.qb-form .qb-visibility label { display: grid; grid-template-columns: auto 1fr; align-items: start; gap: 10px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); font-weight: 400; cursor: pointer; transition: border-color .16s ease, background-color .16s ease; }
+.qb-form .qb-visibility label:hover { border-color: var(--focus); }
+.qb-form .qb-visibility label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.qb-visibility input { width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); }
+.qb-visibility span { display: grid; gap: 3px; min-width: 0; }
+.qb-visibility b { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; }
+.qb-visibility b svg { color: var(--accent); }
+.qb-visibility small { color: var(--muted); font-size: 12px; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; }
+.qb-class-heading .qb-leave-class { margin-left: auto; }
+.qb-leave-hint { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; word-break: keep-all; }
 .qb-people-panel > .qb-hint { margin: 0 0 12px; color: var(--muted); font-size: 13px; line-height: 1.55; }
 .qb-invite-history { margin-top: 15px; }
 .qb-invite-history summary { margin-bottom: 10px; cursor: pointer; font-weight: 650; }

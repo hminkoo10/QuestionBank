@@ -252,7 +252,8 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
   const canManage = classroom.canManage;
   const practice = isPractice(exam.settings);
   const running = attempts.find(attempt => attempt.status === "active");
-  const startable = state === "open" && attempts.length < attemptLimit(exam.settings);
+  // Teachers may try a published exam at any time and as often as they like.
+  const startable = canManage ? state !== "draft" : state === "open" && attempts.length < attemptLimit(exam.settings);
   const numberQuestions = exam.questionCount ?? exam.questions?.length;
   const scored = attempts.filter(attempt => attempt.status !== "active" && attempt.resultsVisible && attempt.score != null);
   const bestScore = scored.length ? Math.max(...scored.map(attempt => attempt.score)) : null;
@@ -309,8 +310,8 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
       <div><button type="button" className="qb-exam-back" onClick={onBack}><ArrowLeft size={16} /> 시험 목록</button><div className="qb-exam-card-title"><h2>{exam.title}</h2>{practice && <PracticeTag />}<span className={`qb-exam-tag qb-exam-state-${state}`}>{stateLabel}</span></div><p>{exam.subjectLabel || exam.subject} · {classroom.name}</p></div>
       <div className="qb-exam-inline-actions">
         {canManage && <button type="button" className="qb-exam-button qb-exam-primary" onClick={onEdit}>시험 편집</button>}
-        {!canManage && Boolean(running) && <button type="button" className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} onClick={() => perform("resume", "", () => onView(running.id))}>이어서 응시 <ArrowRight size={16} /></button>}
-        {!canManage && !running && startable && <button type="button" ref={startButton} className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} aria-expanded={practice && !exam.settings.durationMinutes ? undefined : confirming} aria-controls={practice && !exam.settings.durationMinutes ? undefined : "qb-exam-start-confirm"} onClick={requestStart}>
+        {Boolean(running) && <button type="button" className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} onClick={() => perform("resume", "", () => onView(running.id))}>이어서 응시 <ArrowRight size={16} /></button>}
+        {!running && startable && <button type="button" ref={startButton} className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} aria-expanded={practice && !exam.settings.durationMinutes ? undefined : confirming} aria-controls={practice && !exam.settings.durationMinutes ? undefined : "qb-exam-start-confirm"} onClick={requestStart}>
           {pending === "start" ? "시작하는 중…" : <>{practice && attempts.length > 0 && <RotateCcw size={15} />}{startLabel} <ArrowRight size={16} /></>}
         </button>}
       </div>
@@ -320,9 +321,10 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
       <ul>
         {Number.isFinite(numberQuestions) && <li><strong>문항</strong>{numberQuestions}개</li>}
         <li><strong>제한 시간</strong>{exam.settings.durationMinutes ? `${exam.settings.durationMinutes}분 · 시작하면 바로 시간이 흐릅니다` : "없음"}</li>
-        {practice ? <li><strong>응시 기회</strong>제한 없음 · 언제든 다시 풀 수 있습니다</li> :
+        {canManage ? <li><strong>응시 기회</strong>선생님은 기간·횟수 제한 없이 풀 수 있습니다</li> :
+          practice ? <li><strong>응시 기회</strong>제한 없음 · 언제든 다시 풀 수 있습니다</li> :
           <li><strong>응시 기회</strong>{exam.settings.maxAttempts - attempts.length}회 남음{exam.settings.maxAttempts - attempts.length === 1 ? " · 이번이 마지막입니다" : ""}</li>}
-        {exam.settings.closesAt && <li><strong>마감</strong>{dateText(exam.settings.closesAt)}</li>}
+        {exam.settings.closesAt && !canManage && <li><strong>마감</strong>{dateText(exam.settings.closesAt)}</li>}
       </ul>
       <p className="qb-exam-muted">답안은 입력할 때마다 저장되고, 제출하기 전까지 고칠 수 있습니다.{practice ? " 제출하면 바로 점수와 해설을 볼 수 있습니다." : ""}</p>
       <div className="qb-exam-inline-actions">
@@ -365,8 +367,10 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
           {!exam.publishedAt && <button type="button" disabled={Boolean(pending)} className="qb-exam-button qb-exam-text-danger" onClick={remove}><Trash2 size={15} /> 초안 삭제</button>}
         </div>
       </section>}
-      {!canManage && <section className="qb-exam-panel qb-exam-stack">
+      {/* Teachers can take a published exam like a student; their attempts stay out of the results. */}
+      {(!canManage || exam.publishedAt || attempts.length > 0) && <section className="qb-exam-panel qb-exam-stack">
         <h3>내 응시 기록</h3>
+        {canManage && <p className="qb-exam-muted">선생님은 시작 전이나 마감 후에도 횟수 제한 없이 직접 풀어 볼 수 있습니다. 선생님의 응시는 학생 응시 결과와 통계에 포함되지 않습니다.</p>}
         {attempts.length === 0 && <p className="qb-exam-muted">{practice ? "아직 풀어 보지 않았습니다. 부담 없이 시작해 보세요." : "아직 응시하지 않았습니다."}</p>}
         {practice && scored.length > 0 && <dl className="qb-exam-stats qb-exam-practice-stats">
           <Stat label="최고 점수"><strong>{bestScore}</strong> / {scored[0].maxScore}점</Stat>

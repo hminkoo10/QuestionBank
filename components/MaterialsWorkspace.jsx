@@ -469,7 +469,9 @@ function MaterialEditor({ material, type, route, api, notify, onSave, onClose })
   )
 }
 
-function Assignment({ material, route, api, notify, manage }) {
+// Students hand in their answer here. Teachers grade students' submissions and may also
+// write and hand in their own answer; it is kept apart from the students' work.
+function Assignment({ material, route, api, notify, manage, user }) {
   const [submissions, setSubmissions] = useState([])
   const [text, setText] = useState('')
   const [grades, setGrades] = useState({})
@@ -477,7 +479,9 @@ function Assignment({ material, route, api, notify, manage }) {
   const [saving, setSaving] = useState(false)
   const [loadError, setLoadError] = useState('')
   const locked = material.dueAt && new Date(material.dueAt) < new Date() && !material.allowLate
-  const dirty = !manage && !busy && text !== (submissions[0]?.content ?? '')
+  const own = submissions.find((item) => item.studentId === user?.id)
+  const students = submissions.filter((item) => item.studentId !== user?.id)
+  const dirty = !busy && text !== (own?.content ?? '')
   useUnsavedWarning('제출하지 않은 과제 답안이 있습니다. 나갈까요?', dirty)
 
   useEffect(() => {
@@ -486,18 +490,18 @@ function Assignment({ material, route, api, notify, manage }) {
       if (!active) return
       const data = result.submissions ?? []
       setSubmissions(data)
-      if (!manage) setText(data[0]?.content ?? '')
+      setText(data.find((item) => item.studentId === user?.id)?.content ?? '')
       if (manage) setGrades(Object.fromEntries(data.map((item) => [item.studentId, { score: item.score ?? '', feedback: item.feedback ?? '' }])))
     }).catch((error) => { if (active) setLoadError(error.message) }).finally(() => { if (active) setBusy(false) })
     return () => { active = false }
-  }, [route, manage, api])
+  }, [route, manage, api, user?.id])
 
   async function submit(event) {
     event.preventDefault()
     setSaving(true)
     try {
       const { submission } = await api(route + '/submissions', { method: 'POST', body: { content: text } })
-      setSubmissions([submission])
+      setSubmissions((current) => [submission, ...current.filter((item) => item.studentId !== submission.studentId)])
       notify('과제를 제출했습니다.')
     } catch (error) {
       notify(error.message, 'error')
@@ -520,33 +524,47 @@ function Assignment({ material, route, api, notify, manage }) {
     }
   }
 
-  return (
+  const status = busy ? <p aria-live="polite">제출물을 불러오는 중…</p> : loadError ? <p role="alert">{loadError}</p> : null
+  const answerForm = (
+    <form className="qb-assignment-form" onSubmit={submit}>
+      <label>내 답안<textarea className="qb-input" required rows={7} value={text} onChange={(event) => setText(event.target.value)} disabled={locked || !!own?.gradedAt} /></label>
+      <span className="qb-assignment-count" aria-live="polite">{text.length.toLocaleString('ko-KR')}자{dirty && own && !own.gradedAt ? ' · 고친 내용은 아직 제출되지 않았습니다' : ''}</span>
+      {own?.gradedAt && <p><strong>{own.score} / {material.points}점</strong> {own.feedback}</p>}
+      {own?.submittedAt && <span className="qb-detail-type">{formatDate(own.submittedAt)} 제출</span>}
+      {!own?.gradedAt && <button type="submit" className="qb-action qb-primary" disabled={locked || saving}>{locked ? '마감됨' : own ? '수정 제출' : '제출'}</button>}
+    </form>
+  )
+  const deadline = material.dueAt && <span className="qb-line-meta"><CalendarDays size={16} /> {formatDate(material.dueAt)} 마감 {material.allowLate && '· 지각 제출 가능'}</span>
+
+  if (!manage) return (
     <div className="qb-form-panel">
-      <div className="qb-panel-title"><h3>{manage ? '학생 제출물' : '과제 제출'}</h3><span className="qb-detail-type">{material.points}점</span></div>
-      {material.dueAt && <span className="qb-line-meta"><CalendarDays size={16} /> {formatDate(material.dueAt)} 마감 {material.allowLate && '· 지각 제출 가능'}</span>}
-      {busy ? <p aria-live="polite">제출물을 불러오는 중…</p> : loadError ? <p role="alert">{loadError}</p> : manage ? (
-        !submissions.length ? <p className="qb-hint">제출한 학생이 없습니다.</p> : submissions.map((item) => (
-          <form className="qb-card-editor-row" key={item.studentId} onSubmit={(event) => grade(event, item.studentId)}>
-            <div className="qb-panel-title"><strong>{item.name}</strong><span className="qb-detail-type">{formatDate(item.submittedAt)}</span></div>
-            <p className="qb-material-text">{item.content}</p>
-            <div className="qb-field-row">
-              <label>점수<input className="qb-input" type="number" inputMode="decimal" required min="0" max={material.points} step="0.01" value={grades[item.studentId]?.score ?? ''} onChange={(event) => setGrades((current) => ({ ...current, [item.studentId]: { ...current[item.studentId], score: event.target.value } }))} /></label>
-              <label>피드백<input className="qb-input" value={grades[item.studentId]?.feedback ?? ''} onChange={(event) => setGrades((current) => ({ ...current, [item.studentId]: { ...current[item.studentId], feedback: event.target.value } }))} /></label>
-              <button className="qb-action qb-primary" type="submit" disabled={saving}>채점 저장</button>
-            </div>
-          </form>
-        ))
-      ) : (
-        <form className="qb-assignment-form" onSubmit={submit}>
-          <label>내 답안<textarea className="qb-input" required rows={7} value={text} onChange={(event) => setText(event.target.value)} disabled={locked || !!submissions[0]?.gradedAt} /></label>
-          <span className="qb-assignment-count" aria-live="polite">{text.length.toLocaleString('ko-KR')}자{dirty && submissions.length > 0 && !submissions[0]?.gradedAt ? ' · 고친 내용은 아직 제출되지 않았습니다' : ''}</span>
-          {submissions[0]?.gradedAt && <p><strong>{submissions[0].score} / {material.points}점</strong> {submissions[0].feedback}</p>}
-          {submissions[0]?.submittedAt && <span className="qb-detail-type">{formatDate(submissions[0].submittedAt)} 제출</span>}
-          {!submissions[0]?.gradedAt && <button type="submit" className="qb-action qb-primary" disabled={locked || saving}>{locked ? '마감됨' : submissions.length ? '수정 제출' : '제출'}</button>}
-        </form>
-      )}
+      <div className="qb-panel-title"><h3>과제 제출</h3><span className="qb-detail-type">{material.points}점</span></div>
+      {deadline}
+      {status ?? answerForm}
     </div>
   )
+  return <>
+    <div className="qb-form-panel">
+      <div className="qb-panel-title"><h3>학생 제출물</h3><span className="qb-detail-type">{material.points}점</span></div>
+      {deadline}
+      {status ?? (!students.length ? <p className="qb-hint">제출한 학생이 없습니다.</p> : students.map((item) => (
+        <form className="qb-card-editor-row" key={item.studentId} onSubmit={(event) => grade(event, item.studentId)}>
+          <div className="qb-panel-title"><strong>{item.name}</strong><span className="qb-detail-type">{formatDate(item.submittedAt)}</span></div>
+          <p className="qb-material-text">{item.content}</p>
+          <div className="qb-field-row">
+            <label>점수<input className="qb-input" type="number" inputMode="decimal" required min="0" max={material.points} step="0.01" value={grades[item.studentId]?.score ?? ''} onChange={(event) => setGrades((current) => ({ ...current, [item.studentId]: { ...current[item.studentId], score: event.target.value } }))} /></label>
+            <label>피드백<input className="qb-input" value={grades[item.studentId]?.feedback ?? ''} onChange={(event) => setGrades((current) => ({ ...current, [item.studentId]: { ...current[item.studentId], feedback: event.target.value } }))} /></label>
+            <button className="qb-action qb-primary" type="submit" disabled={saving}>채점 저장</button>
+          </div>
+        </form>
+      )))}
+    </div>
+    {material.published && !status && <div className="qb-form-panel">
+      <div className="qb-panel-title"><h3>직접 풀어 보기</h3></div>
+      <p className="qb-hint">선생님도 학생처럼 답안을 제출할 수 있습니다. 선생님의 답안은 학생 제출 현황에 포함되지 않습니다.</p>
+      {answerForm}
+    </div>}
+  </>
 }
 
 function Reports({ path, api, goal }) {
@@ -621,16 +639,17 @@ function MaterialDetails({ material, route, api, notify, manage, user, onEdit, o
   const [studyIds, setStudyIds] = useState(null)
   const type = typeDetails[material.type]
   const isCards = material.type === 'cards'
-  const [study, setStudy] = useState({ progress: [], modes: [], loading: isCards && !manage })
+  const [study, setStudy] = useState({ progress: [], modes: [], loading: isCards })
   const [favoritesVersion, setFavoritesVersion] = useState(0)
   const [report, setReport] = useState(false)
   const [live, setLive] = useState(false)
   const externalUrl = safeLink(material.url)
   const filePath = route + '/file'
 
-  // A learner's progress drives the deck page itself (stages, completion rates, due cards).
+  // The viewer's own progress drives the deck page itself (stages, completion rates, due cards).
+  // Teachers study their decks like students; their records stay out of the class report.
   useEffect(() => {
-    if (!isCards || manage) return
+    if (!isCards) return
     let active = true
     api(route + '/progress').then((data) => {
       if (active) setStudy({ progress: data.progress, modes: data.modes ?? [], loading: false })
@@ -640,7 +659,7 @@ function MaterialDetails({ material, route, api, notify, manage, user, onEdit, o
       notify(error.message, 'error')
     })
     return () => { active = false }
-  }, [api, isCards, manage, notify, route])
+  }, [api, isCards, notify, route])
 
   async function togglePublish() {
     setBusy(true)
@@ -718,7 +737,7 @@ function MaterialDetails({ material, route, api, notify, manage, user, onEdit, o
     return <div className="qb-material-detail qb-deck-detail">
       <FlashcardStudy
         material={material} progress={study.progress} modes={study.modes} loading={study.loading}
-        saveResult={saveResult} notify={notify} preview={manage} route={route} api={api}
+        saveResult={saveResult} notify={notify} route={route} api={api}
         selectedIds={studyIds} favoritesVersion={favoritesVersion}
         header={<>
           {detailBar}
@@ -727,7 +746,7 @@ function MaterialDetails({ material, route, api, notify, manage, user, onEdit, o
             {material.published && <Action onClick={() => setLive(true)} disabled={busy || material.cards?.length < 2}>
               <Radio size={16} /> 라이브 퀴즈
             </Action>}
-            <CardDeckSheet material={material} route={route} api={api} preview={manage} notify={notify} onStudy={chooseCards}
+            <CardDeckSheet material={material} route={route} api={api} notify={notify} onStudy={chooseCards}
               onFavoriteChange={() => setFavoritesVersion((value) => value + 1)} />
             {manage && <ClassCopyDialog material={material} route={route} api={api} notify={notify} />}
             {manage && <Action onClick={() => setReport(!report)} aria-expanded={report}><Target size={15} /> {report ? '현황 닫기' : '학습 현황'}</Action>}
@@ -748,7 +767,7 @@ function MaterialDetails({ material, route, api, notify, manage, user, onEdit, o
         <FileText size={21} /><div><strong>{material.fileName}</strong><span>{formatBytes(material.fileSize)}</span></div>
         <a className="qb-action" href={filePath} download={material.fileName}><Download size={16} /> 다운로드</a>
       </div> : <Empty title="첨부된 PDF가 없습니다." />)}
-      {material.type === 'assignment' && <Assignment material={material} route={route} api={api} notify={notify} manage={manage} />}
+      {material.type === 'assignment' && <Assignment material={material} route={route} api={api} notify={notify} manage={manage} user={user} />}
     </section>
   )
 }
