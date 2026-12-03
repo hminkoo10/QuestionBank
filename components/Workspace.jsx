@@ -528,6 +528,14 @@ export default function Workspace({ initialUser, signupApproval: initialApproval
   const [search, setSearch] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [revision, setRevision] = useState(0);
+  // Work done inside a class (approving requests, grading, taking an exam) changes
+  // the counts on the class cards, so the list reloads on the way back to it.
+  const shownClass = classroom?.id ?? null;
+  const previousClass = useRef(shownClass);
+  useEffect(() => {
+    if (previousClass.current && !shownClass) setRevision(value => value + 1);
+    previousClass.current = shownClass;
+  }, [shownClass]);
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const searchField = useRef(null);
