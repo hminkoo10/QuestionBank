@@ -811,3 +811,127 @@ html[data-motion=reduce] .qb-exam-choice-mark { transition: none; }
 .qb-exam-rubric { display: grid; gap: 4px; padding: 10px 12px; border-left: 3px solid var(--exam-practice-border); background: var(--exam-canvas); border-radius: 0 8px 8px 0; font-size: 14px; white-space: pre-wrap; }
 .qb-exam-rubric strong { font-size: 12.5px; color: var(--exam-practice); }
 @media (prefers-reduced-motion: reduce) { .qb-exam-ai-grading-note svg { animation: none; } }
+
+/* --- Tablets ------------------------------------------------------------------------------ */
+/* Things only a touch screen shows: the answer sheet as a drawer, full screen. */
+.qb-exam-omr-toggle, .qb-exam-omr-close, .qb-exam-omr-backdrop, .qb-exam-omr-pdf { display: none; }
+.qb-exam-omr-toggle small { color: var(--exam-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+/* 지문 나란히 보기: the passage on the left keeps its place (and scrolls on its own) while the
+   question on the right scrolls with the page. */
+.qb-exam-sheet .qb-exam-sheet-body.qb-exam-sheet-split { width: 100%; min-width: 0; }
+.qb-exam-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: inherit;
+  column-gap: clamp(20px, 3vw, 40px);
+  align-items: start;
+}
+.qb-exam-split > .qb-reading-passage {
+  position: sticky;
+  top: calc(var(--qb-attempt-bar, 0px) + var(--qb-note-toolbar, 52px) + 14px);
+  max-height: calc(100dvh - var(--qb-attempt-bar, 0px) - var(--qb-note-toolbar, 52px) - 28px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.qb-exam-split .qb-reading-content { width: 100%; }
+.qb-exam-split-question { display: grid; gap: inherit; min-width: 0; }
+/* A tablet held upright: the passage in a box of its own above the question. */
+@media (max-width: 899px) {
+  .qb-exam-split { grid-template-columns: minmax(0, 1fr); }
+  .qb-exam-split > .qb-reading-passage {
+    position: static;
+    max-height: 46dvh;
+    padding: 4px 14px 4px 4px;
+    border-bottom: 1px solid var(--exam-border);
+    box-shadow: inset 0 -14px 12px -14px rgb(20 24 31 / .25);
+  }
+}
+.qb-exam-split-button[aria-pressed="true"] { color: var(--exam-accent); background: var(--exam-accent-soft); border-color: var(--exam-selected-border); }
+
+/* Touch screens: fingers need bigger targets, double taps do not zoom, and there is no keyboard
+   to show shortcuts for. */
+.qb-finger-ink { display: none; }
+@media (pointer: coarse) {
+  .qb-exam-workspace :is(button, label, a, summary) { touch-action: manipulation; }
+  .qb-exam-workspace .qb-exam-button { min-height: 44px; }
+  .qb-exam-workspace .qb-exam-icon-button { width: 44px; }
+  .qb-exam-workspace .qb-reading-toolbar .qb-exam-button { min-height: 42px; }
+  .qb-exam-workspace .qb-reading-toolbar .qb-exam-icon-button { width: 42px; }
+  .qb-exam-omr-list button { min-height: 44px; padding-inline: 10px; font-size: 13px; }
+  .qb-exam-bubbles { gap: 4px; }
+  .qb-exam-bubbles span { min-width: 20px; height: 20px; font-size: 11px; }
+  .qb-exam-omr > p, .qb-exam-shortcuts { display: none; }
+  .qb-exam-attempt-choices label { min-height: 48px; align-items: center; }
+  .qb-finger-ink { display: inline-flex; }
+}
+
+/* Tablets (a touch screen at least 600px wide): the question takes the width, the answer sheet
+   opens from the bar, and 이전·다음 stay at the bottom of the screen. */
+@media (pointer: coarse) and (min-width: 600px) {
+  .qb-exam-attempt-layout:not(.qb-exam-pdf-layout) { grid-template-columns: minmax(0, 1fr); }
+  .qb-exam-omr-toggle { display: inline-flex; }
+  .qb-exam-attempt-side {
+    position: fixed;
+    inset: 0 0 0 auto;
+    z-index: 60;
+    display: grid;
+    align-content: start;
+    gap: 8px;
+    width: min(360px, 86vw);
+    padding: 18px 16px calc(18px + env(safe-area-inset-bottom));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: 16px 0 0 16px;
+    box-shadow: -18px 0 40px -24px rgb(20 24 31 / .45);
+    transform: translateX(104%);
+    visibility: hidden;
+    transition: transform .24s cubic-bezier(.2, .8, .2, 1), visibility 0s .24s;
+  }
+  .qb-exam-attempt-side[data-open] { transform: none; visibility: visible; transition: transform .24s cubic-bezier(.2, .8, .2, 1); }
+  html[data-qb-focus] .qb-exam-attempt-side { top: 0; }
+  .qb-exam-omr-close { display: grid; position: absolute; top: 12px; right: 12px; width: 40px; height: 40px; color: var(--exam-muted); }
+  .qb-exam-omr .qb-exam-subhead { padding-right: 44px; }
+  .qb-exam-omr-list { max-height: none; overflow: visible; }
+  .qb-exam-omr-backdrop { display: block; position: fixed; inset: 0; z-index: 59; border: 0; background: rgb(20 24 31 / .32); animation: qb-exam-fade .2s ease-out; }
+  .qb-exam-omr-pdf { display: block; padding-top: 8px; border-top: 1px solid var(--exam-border); }
+  html[data-qb-focus] .qb-exam-attempt-bar .qb-exam-pdf-links { display: none; }
+  .qb-exam-attempt-nav {
+    position: sticky;
+    bottom: 0;
+    z-index: 4;
+    padding: 10px 0 calc(10px + env(safe-area-inset-bottom));
+    background: var(--exam-paper);
+    box-shadow: 0 -10px 12px -12px rgb(20 24 31 / .25);
+  }
+  .qb-exam-attempt-nav .qb-exam-button { min-width: 120px; }
+  /* The bar keeps to one line: the title gives way first. */
+  html[data-qb-focus] .qb-exam-attempt-bar { flex-wrap: nowrap; gap: 10px; }
+  html[data-qb-focus] .qb-exam-attempt-bar > div:first-child { flex: 1; flex-wrap: nowrap; overflow: hidden; }
+  html[data-qb-focus] .qb-exam-attempt-bar h2 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  html[data-qb-focus] .qb-exam-attempt-bar p { white-space: nowrap; }
+  html[data-qb-focus] .qb-exam-attempt-header-actions { flex-wrap: nowrap; gap: 6px; }
+  /* PDF exams: the paper and the answer side by side when the tablet lies on its side. */
+  .qb-exam-attempt-layout.qb-exam-pdf-layout .qb-exam-pdf-responses { align-content: start; }
+}
+@media (pointer: coarse) and (min-width: 600px) and (max-width: 1023px) {
+  /* The note tools keep to one line: the tools show their icons, their names stay for screen readers. */
+  .qb-exam-workspace .qb-reading-toolbar :is(.qb-reading-tool, .qb-reading-mark, .qb-finger-ink, .qb-reading-memo) { width: 42px; padding: 4px; justify-content: center; }
+  :is(.qb-reading-tool, .qb-reading-mark, .qb-finger-ink, .qb-reading-memo) > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  html[data-qb-focus] .qb-exam-attempt-bar p { display: none; }
+  /* The sheet's head keeps to one line: the flag shows its icon, its name stays for screen readers. */
+  .qb-exam-attempt-paper .qb-exam-flag-button { width: 44px; padding-inline: 0; justify-content: center; }
+  .qb-exam-flag-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  html[data-qb-focus] .qb-exam-save-button { width: 44px; padding-inline: 0; }
+  html[data-qb-focus] .qb-exam-save-button .qb-exam-save-label, .qb-exam-omr-toggle > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+@media (pointer: coarse) and (min-width: 900px) {
+  .qb-exam-attempt-layout.qb-exam-pdf-layout { grid-template-columns: minmax(0, 1fr) minmax(280px, 340px); }
+  .qb-exam-pdf-layout .qb-exam-pdf-responses { position: sticky; top: calc(var(--qb-attempt-bar, 0px) + 12px); }
+}
+@keyframes qb-exam-fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .qb-exam-attempt-side, .qb-exam-attempt-side[data-open] { transition: none; }
+  .qb-exam-omr-backdrop { animation: none; }
+}

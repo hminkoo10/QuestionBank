@@ -1,7 +1,7 @@
 "use client";
 
 import {useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore} from "react";
-import {ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, CircleCheck, CircleX, Clock3, Eye, Flag, ListRestart, RotateCcw, Save, Sparkles, X} from "lucide-react";
+import {ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, CircleCheck, CircleX, ClipboardList, Clock3, Columns2, Eye, Flag, ListRestart, Maximize, Minimize, RotateCcw, Rows2, Save, Sparkles, X} from "lucide-react";
 import {useUnsavedWarning} from "./workspaceNavigation.js";
 import ExamPdfViewer from "./ExamPdfViewer.jsx";
 import {NoteToolbar, PassageToolsContext} from "./ReadingPassage.jsx";
@@ -11,6 +11,7 @@ import {AnswerText, ChoiceLegend, CountUp, ExamText, NUMBERS, PdfLinks, Question
 import ExamRetry, {PracticeRestartButton, RetryLauncher} from "./ExamRetry.jsx";
 import {AiAssistantProvider, AskAiButton, useAiAssistant} from "./AiAssistant.jsx";
 import {clearNotes, collectNotes, flagsKey, markSynced, restoreWorkspace, workspaceText} from "./attemptWorkspace.js";
+import {useFullscreen, useMedia} from "./useMedia.js";
 
 const hasAnswer = answer => Array.isArray(answer) ? answer.length > 0 : Boolean(answer?.trim());
 
@@ -285,6 +286,18 @@ function openWorkspace(exam, attempt) {
 
 const savedTime = new Intl.DateTimeFormat("ko-KR", {hour: "numeric", minute: "2-digit"});
 
+// 지문 나란히 보기: a shared passage on the left and its question on the right, on screens wide
+// enough for two columns. Touch screens (tablets) start with it on; the choice is kept here.
+const splitKey = "qb:exam-split";
+function readSplit() {
+  try {
+    const saved = localStorage.getItem(splitKey);
+    return saved === null ? null : saved === "1";
+  } catch {
+    return null;
+  }
+}
+
 export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, onBack, onReset}) {
   // 한 문제씩 풀기 (a practice attempt): each question is graded, with its key and explanation,
   // when the student presses 다음, and its answer is final from then on.
@@ -306,6 +319,15 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   const [savedNote, setSavedNote] = useState(null);
   const [resetConfirm, setResetConfirm] = useState(false);
   const [resetting, setResetting] = useState(false);
+  // Tablets: the answer sheet opens over the page from the bar, so the question gets the width.
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [splitChoice, setSplitChoice] = useState(readSplit);
+  const touch = useMedia("(pointer: coarse)");
+  const wide = useMedia("(min-width: 900px)");
+  const tablet = useMedia("(pointer: coarse) and (min-width: 600px)");
+  const fullscreen = useFullscreen();
+  const drawerClose = useRef(null);
+  const sheetBody = useRef(null);
   const resetHeading = useRef(null);
   // The notes, flags and question last sent to the account, to send them only when they change.
   const workspaceSent = useRef(workspaceText(attempt.workspace ?? {}));
@@ -327,6 +349,10 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   const [timeNotice, setTimeNotice] = useState("");
   const answerEndpoint = `${endpoint}/attempts/${attempt.id}`;
   const question = exam.questions[current];
+  const sharedPassage = exam.format === "pdf" || !question ? null : exam.passages.find(passage => passage.id === question.passageId) ?? null;
+  // Wide screens set the passage beside the question; a tablet held upright, above it in a box of its own.
+  const splitFits = wide || tablet;
+  const split = splitFits && (splitChoice ?? touch) && Boolean(sharedPassage);
   const unanswered = exam.questions.filter(item => !hasAnswer(answers[item.id])).length;
   const isChecked = oneByOne && Boolean(question) && Object.hasOwn(checked, question.id);
   const unchecked = oneByOne ? exam.questions.filter(item => !Object.hasOwn(checked, item.id)) : [];
@@ -546,6 +572,16 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
     return () => observer.disconnect();
   }, [review]);
 
+  // 지문 나란히 보기: the passage sticks under the note tools, whose height changes too.
+  useEffect(() => {
+    const tools = sheetBody.current?.querySelector(".qb-note-toolbar");
+    const root = bar.current?.parentElement;
+    if (!split || !tools || !root) return;
+    const observer = new ResizeObserver(() => root.style.setProperty("--qb-note-toolbar", `${tools.offsetHeight}px`));
+    observer.observe(tools);
+    return () => observer.disconnect();
+  }, [split, current]);
+
   useEffect(() => {
     if (!attempt.expiresAt || review) return;
     const expiresAt = new Date(attempt.expiresAt).getTime();
@@ -582,9 +618,19 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
     if (resetConfirm) resetHeading.current?.focus();
   }, [resetConfirm]);
 
+  useEffect(() => {
+    if (sheetOpen) drawerClose.current?.focus();
+  }, [sheetOpen]);
+
   function navigate(index) {
     setCurrent(Math.max(0, Math.min(exam.questions.length - 1, index)));
+    setSheetOpen(false);
     heading.current?.focus();
+  }
+
+  function chooseSplit(value) {
+    setSplitChoice(value);
+    try { localStorage.setItem(splitKey, value ? "1" : "0"); } catch {}
   }
 
   function jumpTo(index) {
@@ -672,6 +718,7 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
 
   const pdf = exam.format === "pdf";
   const number = questionNumber(question, current);
+
   // The score sits after the question sentence, as on the paper; with no sentence (a PDF exam) it stays in the tag.
   const printed = Boolean(question.prompt?.trim());
   const responses = <>
@@ -681,15 +728,18 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
           {!pdf && <p className="qb-exam-sheet-area" aria-hidden="true">{exam.subjectLabel || exam.subject} 영역</p>}
           <div className="qb-exam-inline-actions">
             <span className="qb-exam-tag">{TYPES[question.type]}{printed ? "" : ` · ${question.points}점`}</span>
+            {splitFits && sharedPassage && <button type="button" className="qb-exam-button qb-exam-split-button" aria-pressed={split}
+              title={wide ? "지문은 왼쪽, 문제는 오른쪽에 나란히 보여요" : "지문을 위쪽 상자에 따로 두고, 문제는 그 아래에 보여요"} onClick={() => chooseSplit(!split)}>
+              {wide ? <Columns2 size={15} aria-hidden="true" /> : <Rows2 size={15} aria-hidden="true" />} {wide ? "지문 나란히" : "지문 따로 보기"}</button>}
             <button type="button" className="qb-exam-button qb-exam-flag-button" aria-pressed={flags.includes(question.id)}
-              aria-keyshortcuts="F" onClick={toggleFlag}><Flag size={15} /> 다시 볼 문항</button>
+              aria-keyshortcuts="F" onClick={toggleFlag}><Flag size={15} aria-hidden="true" /> <span className="qb-exam-flag-label">다시 볼 문항</span></button>
           </div>
         </div>
         {/* The text size scales the whole question, so notes stay on their words; a PDF exam keeps its notes on the PDF. */}
-        <div className="qb-exam-question-body qb-exam-sheet-body" key={question.id}
+        <div ref={sheetBody} className={`qb-exam-question-body qb-exam-sheet-body${split ? " qb-exam-sheet-split" : ""}`} key={question.id}
           style={pdf ? undefined : {"--qb-reading-size": `${readingSize}px`, "--qb-scale": readingSize / BASE_READING_SIZE}}>
           {!pdf && <NoteToolbar memoKey={`qb:exam-memo:${attempt.id}:${question.id}`} />}
-          <QuestionBody question={question} passage={exam.passages.find(passage => passage.id === question.passageId)} annotationKey={pdf ? undefined : attempt.id}
+          <QuestionBody question={question} passage={sharedPassage ?? undefined} annotationKey={pdf ? undefined : attempt.id} split={split}
             number={number} instruction={passageInstruction(exam.questions, question.passageId)}>
             <fieldset className="qb-exam-answer-field" disabled={submitting || checking || resetting}>
               <AnswerInput question={question} answer={answers[question.id]} setAnswer={setAnswer} pdf={pdf} checked={isChecked} grade={checked[question.id]} />
@@ -715,8 +765,12 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
               <button type="button" className="qb-exam-button" onClick={() => navigate(current + 1)}>다음 문항 <ChevronRight size={17} /></button>}
         </div>
       </section>
-      <aside className="qb-exam-panel qb-exam-attempt-side">
+      {sheetOpen && <button type="button" className="qb-exam-omr-backdrop" aria-label="답안표 닫기" onClick={() => setSheetOpen(false)} />}
+      <aside className="qb-exam-panel qb-exam-attempt-side" id="qb-exam-omr-drawer" data-open={sheetOpen || undefined}
+        onKeyDown={event => event.key === "Escape" && sheetOpen && setSheetOpen(false)}>
+        <button type="button" ref={drawerClose} className="qb-exam-icon-only qb-exam-omr-close" aria-label="답안표 닫기" onClick={() => setSheetOpen(false)}><X size={18} /></button>
         <ScanSheet questions={exam.questions} answers={answers} flags={flags} current={current} navigate={navigate} pdf={pdf} checked={oneByOne ? checked : undefined} />
+        {!pdf && <div className="qb-exam-omr-pdf"><PdfLinks endpoint={endpoint} attemptId={attempt.id} /></div>}
         <div className="qb-exam-save-line"><span role="status">{status}</span>{status === "저장 실패" && <button type="button" className="qb-exam-back" onClick={persist}>다시 저장</button>}</div>
         <button type="button" className="qb-exam-back qb-exam-reset-button" disabled={submitting || resetting}
           onClick={() => { setConfirm(false); setResetConfirm(true); }}><ListRestart size={14} /> 풀이 초기화</button>
@@ -732,9 +786,15 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
         <span className={`qb-exam-timer${seconds !== null && seconds <= 60 ? " qb-exam-timer-low" : seconds !== null && seconds <= 300 ? " qb-exam-timer-warn" : ""}`} key={seconds !== null && seconds <= 60 ? "low" : seconds !== null && seconds <= 300 ? "warn" : "normal"}><Clock3 size={17} /> {seconds === null ? attempt.expiresAt ? "남은 시간 확인 중" : "제한 없음" : elapsedText(seconds)}</span>
         <span className="qb-visually-hidden" aria-live="assertive">{timeNotice}</span>
         {!pdf && <PdfLinks endpoint={endpoint} attemptId={attempt.id} />}
+        {touch && fullscreen.supported && <button type="button" className="qb-exam-button qb-exam-icon-button qb-exam-fullscreen" aria-pressed={fullscreen.active}
+          aria-label={fullscreen.active ? "전체 화면 끝내기" : "전체 화면으로 풀기"} title={fullscreen.active ? "전체 화면 끝내기" : "전체 화면으로 풀기"} onClick={fullscreen.toggle}>
+          {fullscreen.active ? <Minimize size={17} /> : <Maximize size={17} />}</button>}
         <button type="button" className="qb-exam-button qb-exam-save-button" disabled={submitting || savingNow || resetting} onClick={saveNow}
           aria-keyshortcuts="Control+S" title="지금까지 푼 답안과 필기를 계정에 저장해요 (Ctrl+S)" aria-label={savingNow ? "임시저장 중" : "임시저장"}><Save size={16} /><span className="qb-exam-save-label">{savingNow ? "저장 중…" : "임시저장"}</span></button>
-        <button type="button" className="qb-exam-button qb-exam-primary" disabled={submitting} onClick={() => { setResetConfirm(false); setConfirm(true); }}>{oneByOne ? "끝내기" : "답안 제출"}</button>
+        <button type="button" className="qb-exam-button qb-exam-omr-toggle" aria-expanded={sheetOpen} aria-controls="qb-exam-omr-drawer"
+          aria-label={`답안표 열기, ${exam.questions.length - unanswered}/${exam.questions.length} 답함`} onClick={() => setSheetOpen(open => !open)}>
+          <ClipboardList size={17} aria-hidden="true" /><span>답안표</span><small>{exam.questions.length - unanswered}/{exam.questions.length}</small></button>
+        <button type="button" className="qb-exam-button qb-exam-primary" disabled={submitting} onClick={() => { setResetConfirm(false); setSheetOpen(false); setConfirm(true); }}>{oneByOne ? "끝내기" : "답안 제출"}</button>
       </div>
     </header>
     {error && <p role="alert" className="qb-exam-error">{error}</p>}

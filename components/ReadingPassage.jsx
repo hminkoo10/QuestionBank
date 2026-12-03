@@ -4,6 +4,7 @@ import { Fragment, createContext, useContext, useEffect, useRef, useState, useSy
 import { Eraser, Highlighter, Minus, MousePointer2, NotebookPen, PenLine, Plus, Redo2, TextSelect, Undo2 } from 'lucide-react';
 import PassageInkLayer from './PassageInkLayer.jsx';
 import PenColorPicker from './PenColorPicker.jsx';
+import FingerInkToggle from './FingerInkToggle.jsx';
 import { readSavedPenColor, savePenColor } from './inkColors.js';
 import { READING_SIZES, createPassageTools, inkBoxWidth, inkStorageKey, inkWidthChanged, readPassageInk, writePassageInk } from './passageInk.js';
 import './reading-passage.css';
@@ -27,7 +28,7 @@ const supportsHighlights = () => Boolean(window.CSS?.highlights && window.Highli
 
 export const passageToolOptions = [
   ['select', '선택', MousePointer2, 'V Escape', '선택·스크롤 (V 또는 Esc): 글을 고르고 답을 누르고 화면을 움직입니다'],
-  ['pen', '펜', PenLine, 'P', '펜 (P): 휴대폰에서는 두 손가락으로 화면을 움직입니다'],
+  ['pen', '펜', PenLine, 'P', '펜 (P): 터치 화면에서는 두 손가락으로 화면을 움직입니다. 펜슬로 쓰면 한 손가락으로도 움직입니다'],
   ['highlight', '형광펜', Highlighter, 'H', '형광펜 (H): 글을 선택한 채 H를 누르면 그 글에 바로 표시합니다'],
   ['erase', '지우개', Eraser, 'E', '지우개 (E): 닿은 획을 통째로 지웁니다'],
 ];
@@ -176,6 +177,7 @@ export function NoteToolbar({ memoKey }) {
           </Fragment>)}
         </div>
         <div className="qb-exam-inline-actions">
+          <FingerInkToggle />
           {supportsHighlight && <button type="button" className="qb-exam-button qb-reading-mark" disabled={!hasSelection}
             aria-keyshortcuts="H" title="선택한 글 표시 (H)" onPointerDown={event => event.preventDefault()} onClick={() => tools.markSelection(true)}><TextSelect size={15} aria-hidden="true" /><span>선택한 글 표시</span></button>}
           <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="되돌리기" title="되돌리기 (Ctrl/⌘+Z)"

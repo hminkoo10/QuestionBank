@@ -7,6 +7,7 @@ import PenColorPicker from './PenColorPicker.jsx';
 import { DEFAULT_PEN_COLOR, readSavedPenColor, savePenColor } from './inkColors.js';
 import { annotationStorageKey } from './pdfAnnotations.js';
 import { attemptShortcut, isTypingTarget } from './examShortcuts.js';
+import FingerInkToggle from './FingerInkToggle.jsx';
 import './exam-document-view.css';
 
 const zoomLevels = [65, 80, 100, 125, 150, 175, 200, 250, 300];
@@ -267,6 +268,7 @@ export default function ExamPdfViewer({ url, requestedPage, jumpKey, title = '�
             ><Icon size={16} /> {label}</button>
             {value === 'pen' && <PenColorPicker color={penColor} onPick={pickPenColor} disabled={!notesReady} />}
           </Fragment>)}
+          <FingerInkToggle />
           <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="필기 실행 취소" aria-keyshortcuts="Control+Z Meta+Z" title="필기 실행 취소 (Ctrl/⌘+Z)" disabled={!canUndo || loadingPage} onClick={() => undoNotes.current?.undo()}><Undo2 size={17} /></button>
           <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="필기 다시 실행" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" title="필기 다시 실행 (Ctrl/⌘+Shift+Z, Ctrl+Y)" disabled={!canRedo || loadingPage} onClick={() => undoNotes.current?.redo()}><Redo2 size={17} /></button>
         </div>
