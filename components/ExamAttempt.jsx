@@ -203,7 +203,11 @@ function ReviewScreen({exam, attempt, endpoint, onBack}) {
           return <article className="qb-exam-panel qb-exam-review qb-exam-sheet" key={question.id}>
             <div className="qb-exam-subhead"><h3>문항 {questionNumber(question, index)}</h3><span className={isMissed(question) ? "qb-exam-tag qb-exam-tag-danger" : "qb-exam-tag"}>{completed ? `${grade.score} / ${question.points}점` : "채점 대기"}</span></div>
             <div className="qb-exam-sheet-body">
-              <QuestionBody question={question} passage={passage} number={questionNumber(question, index)} instruction={passage && passageInstruction(exam.questions, question.passageId)} />
+              <QuestionBody question={question} passage={passage} number={questionNumber(question, index)} instruction={passage && passageInstruction(exam.questions, question.passageId)}>
+                {/* The choices as on the paper, with the key and a wrong pick marked. */}
+                {["single", "multiple"].includes(question.type) && question.choices?.length > 0 &&
+                  <ChoiceInput question={question} answer={attempt.answers?.[question.id]} setAnswer={() => {}} pdf={exam.format === "pdf"} checked />}
+              </QuestionBody>
               <dl>
                 <div><dt>내 답안</dt><dd><AnswerText question={question} answer={attempt.answers?.[question.id]} /></dd></div>
                 {question.correct?.length > 0 && <div><dt>정답</dt><dd>{question.type === "short" ? <ExamText>{question.correct.join(" 또는 ")}</ExamText> : <AnswerText question={question} answer={question.correct} />}</dd></div>}
