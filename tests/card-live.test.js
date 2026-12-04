@@ -6,7 +6,7 @@ import pg from 'pg';
 
 const database = process.env.TEST_DATABASE_URL;
 
-test('live cards use server timing, hold scores through reveal, and accept one response per learner', { skip: !database }, async () => {
+test('live cards use server timing, hold scores through reveal, and accept one response per learner', { skip: !database }, async (t) => {
   const schema = `card_live_test_${randomUUID().replaceAll('-', '')}`;
   const control = new pg.Pool({ connectionString: database });
   await control.query(`CREATE SCHEMA ${schema}`);
@@ -142,6 +142,49 @@ test('live cards use server timing, hold scores through reveal, and accept one r
     const { room: synonymQuestion } = await call(teacher, `${synonymPath}/live/start`, 'POST', { roomId: synonymLobby.id });
     assert.equal(synonymQuestion.question.prompt, 'B');
     assert.deepEqual(new Set(synonymQuestion.question.choices.map((option) => option.text)), new Set(['첫째', '둘째']));
+
+    async function roomQuestions(title, cards) {
+      const { material: deck } = await call(teacher, materialPath, 'POST', { type: 'cards', title, cards }, 201);
+      const path = `${materialPath}/${deck.id}`;
+      await call(teacher, `${path}/publish`, 'POST', { published: true });
+      const { room: newRoom } = await call(teacher, `${path}/live`, 'POST', { secondsPerQuestion: 10, questionCount: 20 }, 201);
+      const { rows: [{ questions }] } = await query('SELECT questions FROM card_live_rooms WHERE id=$1', [newRoom.id]);
+      const { rows: snapshot } = await query('SELECT id, front, back FROM card_live_cards WHERE room_id=$1', [newRoom.id]);
+      const byId = new Map(snapshot.map((card) => [card.id, card]));
+      return new Map(questions.map(({ cardId, choices }) => [
+        byId.get(cardId).front, choices.map((choice) => byId.get(choice).back),
+      ]));
+    }
+
+    await t.test('new rooms prefer similar cards while keeping the original choice text', async () => {
+      const choices = await roomQuestions('비슷한 오답', [
+        { front: 'Rain weather forecast', back: 'rainwater' },
+        { front: 'Rain weather report', back: 'rainfall' },
+        { front: 'Rain weather warning', back: 'rainstorm' },
+        { front: 'Rain weather equipment', back: 'raincoat' },
+        { front: 'Space exploration', back: ' moon ' },
+        { front: 'Mathematical equation', back: 'variable' },
+        { front: 'Home decor', back: 'sofa' },
+        { front: 'Map coordinates', back: 'latitude' },
+        { front: 'Type of sport', back: 'cycling' },
+      ]);
+      assert.equal(choices.size, 9);
+      assert.deepEqual(new Set(choices.get('Rain weather forecast')), new Set(['rainwater', 'rainfall', 'rainstorm', 'raincoat']));
+    });
+
+    await t.test('aliases cannot be incorrect choices and prompts without a distractor are skipped', async () => {
+      const choices = await roomQuestions('겹치는 정답', [
+        { front: 'A', back: '첫째 / 둘째' },
+        { front: 'Ａ', back: '셋째' },
+        { front: 'B', back: '둘째' },
+        { front: 'C', back: '셋째' },
+      ]);
+      assert.deepEqual(new Set(choices.keys()), new Set(['B', 'C']));
+      assert.deepEqual(new Set(choices.get('B')), new Set(['둘째', '셋째']));
+      const forC = choices.get('C');
+      assert.equal(forC.length, 2);
+      assert(forC.includes('셋째'));
+    });
   } finally {
     await getPool().end();
     await control.query(`DROP SCHEMA ${schema} CASCADE`);

@@ -6,7 +6,8 @@ import './flashcard-study.css'
 import { reducedMotion } from './motion.js'
 import MotionSetting from './MotionSetting.jsx'
 import { MaterialAiAssistant } from './AiAssistant.jsx'
-import { answerMatches, exampleParts, firstAnswer } from '../lib/card-answers.js'
+import { answerKey, answerMatches, exampleParts, firstAnswer } from '../lib/card-answers.js'
+import { cardAnswerKeys, chooseCardDistractors, rankSimilarCards } from '../lib/card-similarity.js'
 
 // Study modes. Three of them feed the per-family completion rates shown on the deck:
 // memorize (flip cards), recall (pick from choices) and spell (type the answer).
@@ -248,6 +249,47 @@ function FaceText({ face, as: Tag = 'strong', reveal = false }) {
       : <span key={place} className="qb-fs-blank" role="img" aria-label="빈칸">{'\u00a0'.repeat(Math.max(4, Math.min(12, part.text.length)))}</span>)}</Tag>
 }
 const answerOf = (card, side) => side === 'back' ? card.front : card.back
+// Keep every valid answer to an indistinguishable prompt away from its distractors,
+// including the alternate words that produce the same blanked example.
+function makeRecallPlan(cards, presentation) {
+  const answerSide = presentation === 'front' ? 'back' : 'front'
+  const groups = new Map()
+  const byCard = new Map()
+  for (const card of cards) {
+    const face = promptFace(card, presentation)
+    const text = face.example ? face.example.map(part => part.hit ? '\u0000' : part.text).join('') : face.text
+    const promptKey = face.label + ':' + (answerKey(text) || normalize(text))
+    let group = groups.get(promptKey)
+    if (!group) {
+      group = { answers: new Set(), keys: new Set(), playable: false }
+      groups.set(promptKey, group)
+    }
+    const answer = card[answerSide]
+    const keys = cardAnswerKeys(answer)
+    group.answers.add(answer)
+    for (const key of keys) group.keys.add(key)
+    byCard.set(card.id, { card, group, keys })
+  }
+  const entries = [...byCard.values()]
+  for (const group of groups.values()) {
+    group.playable = entries.some(entry => entry.group !== group
+      && entry.keys.length > 0 && !entry.keys.some(key => group.keys.has(key)))
+  }
+  return { answerSide, byCard, entries }
+}
+
+function canRecall(plan, card) {
+  const entry = plan.byCard.get(card.id)
+  return Boolean(entry?.keys.length && entry.group.playable)
+}
+
+function recallOptions(card, plan) {
+  const { group } = plan.byCard.get(card.id)
+  const pool = plan.entries.filter(entry => entry.group !== group).map(entry => entry.card)
+  const distractors = chooseCardDistractors(card, shuffled(pool), { answerSide: plan.answerSide, validAnswers: [...group.answers] })
+  return shuffled([card, ...distractors].map(option => option[plan.answerSide]))
+}
+
 const stageOf = (item) => !item ? 'new' : item.streak >= 3 ? 'mastered' : 'learning'
 
 export function speakCard(card, notify) {
@@ -525,19 +567,47 @@ function SwipeCard({ card, present, flipped, onFlip, onSwipe, disabled, cardRef,
   </div>
 }
 
-function dealBoard(pool) {
-  const fronts = new Set()
-  const backs = new Set()
+function matchEntries(pool) {
+  return pool.map(card => ({
+    card,
+    keys: [...new Set([...cardAnswerKeys(card.front), ...cardAnswerKeys(card.back)])],
+  }))
+}
+
+function distinctMatchPairs(entries) {
+  const seen = new Set()
   const chosen = []
-  for (const card of shuffled(pool)) {
-    const front = normalize(card.front)
-    const back = normalize(card.back)
-    if (fronts.has(front) || backs.has(back) || fronts.has(back) || backs.has(front)) continue
-    fronts.add(front)
-    backs.add(back)
-    chosen.push(card)
+  for (const entry of entries) {
+    if (!entry.keys.length || entry.keys.some(key => seen.has(key))) continue
+    for (const key of entry.keys) seen.add(key)
+    chosen.push(entry)
     if (chosen.length === MATCH_PAIRS) break
   }
+  return chosen
+}
+
+function playableMatchPairs(entries) {
+  const plain = distinctMatchPairs(entries)
+  if (plain.length !== 1 || entries.length < 3) return plain
+  // A card may block two otherwise compatible pairs. Try a compatible pair as the seed.
+  for (const [index, first] of entries.entries()) {
+    const second = entries.slice(index + 1).find(entry =>
+      entry.keys.length > 0 && !entry.keys.some(key => first.keys.includes(key))
+    )
+    if (first.keys.length && second) return distinctMatchPairs([first, second, ...entries])
+  }
+  return plain
+}
+
+function dealBoard(pool) {
+  const entries = matchEntries(pool)
+  const shuffledEntries = shuffled(entries)
+  const [anchor, ...rest] = shuffledEntries
+  const byCard = new Map(rest.map(entry => [entry.card, entry]))
+  const neighbors = anchor ? rankSimilarCards(anchor.card, rest.map(entry => entry.card)) : []
+  const close = anchor ? distinctMatchPairs([anchor, ...neighbors.map(card => byCard.get(card))]) : []
+  const fallback = playableMatchPairs(entries)
+  const chosen = (close.length >= fallback.length ? close : fallback).map(entry => entry.card)
   const tiles = shuffled(chosen.flatMap(card => [
     {key: card.id + ':front', cardId: card.id, side: 'front', text: card.front, image: card.frontImage},
     {key: card.id + ':back', cardId: card.id, side: 'back', text: card.back, image: card.backImage},
@@ -546,18 +616,7 @@ function dealBoard(pool) {
 }
 
 export function matchPairCount(pool) {
-  const seen = new Set()
-  let pairs = 0
-  for (const card of pool) {
-    const front = normalize(card.front)
-    const back = normalize(card.back)
-    if (seen.has(front) || seen.has(back)) continue
-    seen.add(front)
-    seen.add(back)
-    pairs += 1
-    if (pairs === MATCH_PAIRS) break
-  }
-  return pairs
+  return playableMatchPairs(matchEntries(pool)).length
 }
 
 // Timed pairs game: every word and meaning is a tile, the clock starts on the first
@@ -779,7 +838,15 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
   const position = finished ? queue.length : Math.min(index, queue.length)
   const personalApi = !preview && api && route
   const recordedTest = mode === 'test' ? history.sessions.find(session => session.id === testRun?.id) : null
-  const choiceReady = new Set(cards.map(card => normalize(answerOf(card, side)))).size > 1
+  const recallPlans = useMemo(() => Object.fromEntries(
+    PRESENTATIONS.map(([presentation]) => [presentation, makeRecallPlan(cards, presentation)])
+  ), [cards])
+  const recallPlan = recallPlans[present]
+  const choiceReady = activeCards.some(card => canRecall(recallPlan, card))
+
+  function recallPresentationAvailable(presentation) {
+    return mode !== 'multiple' || queue.slice(index).every(card => canRecall(recallPlans[presentation], card))
+  }
 
   // Per-card outcome of this run: every answer in order, so a card that was missed and
   // then answered again keeps both the first miss and the later recovery.
@@ -939,37 +1006,26 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
     setAutoAdvancePending(false)
   }
 
-  function prepareCard(card, currentMode, askSide = side) {
+  function prepareCard(card, currentMode, presentation = present) {
     stopAutoAdvance()
     setInput('')
     setDraftAnswer(null)
     setFlipped(false)
     setPicked([])
     if (!card) return
-    if (currentMode === 'multiple') {
-      const answer = answerOf(card, askSide)
-      const seen = new Set([normalize(answer)])
-      const distractors = []
-      for (const other of shuffled(cards)) {
-        const option = answerOf(other, askSide)
-        if (seen.has(normalize(option))) continue
-        seen.add(normalize(option))
-        distractors.push(option)
-        if (distractors.length === 3) break
-      }
-      setChoices(shuffled([answer, ...distractors]))
-    }
+    if (currentMode === 'multiple') setChoices(recallOptions(card, recallPlans[presentation]))
     if (currentMode === 'spell') {
       // Tiles spell the first listed meaning; spaces need no tile, since spacing is not marked.
-      const tiles = graphemes(firstAnswer(answerOf(card, askSide))).filter(value => value.trim())
+      const tiles = graphemes(firstAnswer(answerOf(card, presentation === 'front' ? 'front' : 'back'))).filter(value => value.trim())
       setLetters(shuffled(tiles.map((value, place) => ({ value, position: place }))))
     }
   }
 
   // 학습 방법 can change in the middle of a mode; an unanswered card is asked again the new way.
   function changePresent(next) {
+    if ((mode === 'multiple' && draftAnswer) || !recallPresentationAvailable(next)) return
     changePreferences({present: next})
-    if (mode && current && !draftAnswer && !currentResult && !finished) prepareCard(current, mode, next === 'front' ? 'front' : 'back')
+    if (mode && current && !draftAnswer && !currentResult && !finished) prepareCard(current, mode, next)
   }
 
   async function transitionMode(nextMode, prepare) {
@@ -988,7 +1044,8 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
   }
 
   function start(nextMode, subset, nextRound = 1) {
-    const eligible = subset ?? (nextMode === 'review' ? dueCards : activeCards)
+    const pool = subset ?? (nextMode === 'review' ? dueCards : activeCards)
+    const eligible = nextMode === 'multiple' ? pool.filter(card => canRecall(recallPlan, card)) : pool
     if (!eligible.length) return
     transitionMode(nextMode, () => {
       if (nextMode === 'match') {
@@ -1073,7 +1130,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
   function submitAnswer(value) {
     if (progressLock.current || draftAnswer || !current) return
     const expected = mode === 'listen' ? current.front : answerOf(current, side)
-    const correct = answerMatches(value, expected)
+    const correct = (mode === 'multiple' && value === expected) || answerMatches(value, expected)
     const feedback = { value, expected, correct }
     if (mode === 'test') {
       confirmCard(correct ? 'good' : 'again', feedback)
@@ -1241,7 +1298,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
     : ['all', 'favorites', 'weak', ...(selectedCards.length ? ['selected'] : [])]
   const familyPercent = (family) => activeCards.length
     ? Math.round(100 * activeCards.filter(card => familyByCard.get(card.id)?.[family]).length / activeCards.length) : 0
-  const pairCount = matchPairCount(activeCards)
+  const pairCount = mode ? 0 : matchPairCount(activeCards)
   const bestMatch = history.matches.best.find(record => record.total === pairCount)
   const lastTest = history.sessions[0]
 
@@ -1309,7 +1366,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
                       {!preview && <span className="qb-fs-ring-wrap"><Ring value={loading ? 0 : percent / 100} /><b>{loading ? '–' : percent}<small>%</small></b></span>}
                     </span>
                     <strong>{label}</strong>
-                    <span>{hint}</span>
+                    <span>{key === 'multiple' && !choiceReady ? '서로 다른 정답을 가진 비교 카드가 필요해요.' : hint}</span>
                   </button>
                 })}
               </div>
@@ -1405,8 +1462,8 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
               <div className="qb-fs-progress-heading">
                 <strong>{activeMode?.label}{mode === 'flip' && round > 1 && <span className="qb-fs-round">{round}라운드</span>}</strong>
                 <div className="qb-fs-top-actions">
-                  {PRESENT_MODES.has(mode) && !finished && <select className="qb-input qb-fs-present-select" aria-label="학습 방법" value={present} disabled={busy} onChange={(event) => changePresent(event.target.value)}>
-                    {PRESENTATIONS.map(([key, label]) => <option key={key} value={key} disabled={key === 'example' && !exampleCount}>{label}</option>)}
+                  {PRESENT_MODES.has(mode) && !finished && <select className="qb-input qb-fs-present-select" aria-label="학습 방법" value={present} disabled={busy || (mode === 'multiple' && Boolean(draftAnswer))} onChange={(event) => changePresent(event.target.value)}>
+                    {PRESENTATIONS.map(([key, label]) => <option key={key} value={key} disabled={(key === 'example' && !exampleCount) || !recallPresentationAvailable(key)}>{label}</option>)}
                   </select>}
                   {quizMode && streak >= 2 && !finished && <span className="qb-fs-combo" key={streak} aria-label={streak + '문제 연속 정답'}><Flame size={15} /> {streak}연속</span>}
                   {mode === 'test' && !finished && <span className={'qb-fs-timer' + (testRemaining <= 15 ? ' qb-fs-timer-low' : '')} role="timer" aria-label={'남은 시간 ' + timeText(testRemaining ?? 0)}><Clock3 size={16} />{timeText(testRemaining ?? 0)}</span>}
