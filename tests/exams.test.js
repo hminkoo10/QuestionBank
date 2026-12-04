@@ -8,7 +8,7 @@ import { canSeeResults, gradeObjective, normalizeExam, presentContent, sanitizeA
 import { gradeCode } from "../lib/exam-code.js";
 import { examHtml, examPdf } from "../lib/exam-pdf.js";
 import { examPdfLimit, hasPdfSignature, parsePdfRange, readExamUpload } from "../lib/exam-documents.js";
-import { countChoiceMarks, parseExamMarkup, plainExamText } from "../lib/exam-markup.js";
+import { choiceColumns, countChoiceMarks, parseExamMarkup, plainExamText } from "../lib/exam-markup.js";
 import { codeBlockInfo, codeLines } from "../lib/code-highlight.js";
 import { PRACTICE_ATTEMPT_LIMIT, attemptLimit } from "../lib/exam-modes.js";
 
@@ -130,6 +130,33 @@ test("exam markup parses underline, bold, <보기> boxes and keeps code and math
   assert.equal(plainExamText("$f(1)$의 __값__은?"), "f(1)의 값은?");
   assert.equal(countChoiceMarks("①__is__ ②__that__", "③__to__"), 3);
   assert.equal(countChoiceMarks("②만 있음"), 0);
+});
+
+test("Korean passage forms: plain and titled boxes, [A] regions, boxed words, blanks, 드러냄표 and aligned lines", () => {
+  const text = "앞 글\n```[A]\n첫 줄 [[핵심어]]\n둘째 줄\n```\n```박스 자료\n자료 __내용__\n```\n```상자\n그냥 상자\n```\n```오른쪽\n- 김소월, 「진달래꽃」 -\n```\n빈칸 [[   ]]과 ^^드러냄^^";
+  assert.deepEqual(parseExamMarkup(text), [
+    {type:"text", value:"앞 글"},
+    {type:"region", label:"A", children:[{type:"text", value:"첫 줄 "}, {type:"inlinebox", children:[{type:"text", value:"핵심어"}]}, {type:"text", value:"\n둘째 줄"}]},
+    {type:"box", label:"자료", children:[{type:"text", value:"자료 "}, {type:"underline", children:[{type:"text", value:"내용"}]}]},
+    {type:"box", label:"", children:[{type:"text", value:"그냥 상자"}]},
+    {type:"align", align:"right", children:[{type:"text", value:"- 김소월, 「진달래꽃」 -"}]},
+    {type:"text", value:"빈칸 "}, {type:"inlinebox", blank:true, children:[{type:"text", value:"   "}]},
+    {type:"text", value:"과 "}, {type:"dots", children:[{type:"text", value:"드러냄"}]},
+  ]);
+  assert.equal(plainExamText(text), "앞 글 [A] 첫 줄 핵심어 둘째 줄 <자료> 자료 내용 그냥 상자 - 김소월, 「진달래꽃」 - 빈칸 □과 드러냄");
+  // Code keeps its brackets, and a language fence is still code.
+  assert.deepEqual(parseExamMarkup("[[1, 2], [3, 4]] `a[[i]]` ^^ 웃음 ^^"), [{type:"text", value:"[[1, 2], [3, 4]] "}, {type:"code", value:"a[[i]]"}, {type:"text", value:" ^^ 웃음 ^^"}]);
+  assert.equal(parseExamMarkup("```c\nint a;\n```")[0].type, "pre");
+  assert.equal(parseExamMarkup("```[A] x\nint a;\n```")[0].type, "pre", "only a bare [label] marks a region");
+  // A block never fits a row of choices.
+  assert.equal(choiceColumns(["가", "나", "```[A]\n다\n```"]), 1);
+  assert.equal(choiceColumns(["[[가]]", "나", "다"]), 3);
+
+  const paper = examHtml({...exam, questions:[{...exam.questions[0], prompt:"다음 [[빈칸]]에 들어갈 말은?\n```[B]\n구간 글\n```", passage:"```박스\n상자 글\n```\n```가운데\n제목\n```\n^^점^^ [[  ]]"}]}, "question");
+  assert.match(paper, /<span class="ibox">빈칸<\/span>에 들어갈 말은\? <span class="points">\[3점\]<\/span><div class="region" data-label="\[B\]"><div class="fit">구간 글<\/div><\/div>/);
+  assert.match(paper, /<div class="box plain"><div class="fit">상자 글<\/div><\/div>/);
+  assert.match(paper, /<div class="align-center">제목<\/div>/);
+  assert.match(paper, /<em class="dots">점<\/em> <span class="ibox blank">  <\/span>/);
 });
 
 test("questions carry their own passage and inline choices that are never shuffled", () => {

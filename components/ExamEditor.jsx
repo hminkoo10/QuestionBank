@@ -1,7 +1,7 @@
 "use client";
 
 import {cloneElement, useEffect, useEffectEvent, useId, useRef, useState} from "react";
-import {ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bold, Code, Copy, Eye, Plus, RotateCcw, Trash2, Underline, X} from "lucide-react";
+import {ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bold, Code, Copy, Eye, Plus, RotateCcw, SquareDashed, Trash2, Underline, X} from "lucide-react";
 import {useUnsavedWarning} from "./workspaceNavigation.js";
 import {ChoiceList, NUMBERS, QuestionBody, RELEASES, SUBJECTS, TYPES, method, plainPreview} from "./examPresentation";
 import {countChoiceMarks} from "../lib/exam-markup.js";
@@ -54,14 +54,14 @@ function MarkupArea({value, onChange, marks = false, ...props}) {
     requestAnimationFrame(() => textarea.setSelectionRange(start + select[0], start + select[1]));
   }
   // Spaces at the edges of a selection stay outside the markers, which need text right inside them.
-  const wrap = (marker, fallback) => apply(selected => {
+  const wrap = (marker, fallback, close = marker) => apply(selected => {
     const lead = selected.match(/^\s*/)[0];
     const trail = selected.slice(lead.length).match(/\s*$/)[0];
     const inner = selected.trim() || fallback;
     const from = lead.length + marker.length;
-    const after = from + inner.length + marker.length;
+    const after = from + inner.length + close.length;
     // Wrapped text keeps the caret after it; the placeholder word is selected so typing replaces it.
-    return {insert: lead + marker + inner + marker + trail, select: selected.trim() ? [after, after] : [from, from + inner.length]};
+    return {insert: lead + marker + inner + close + trail, select: selected.trim() ? [after, after] : [from, from + inner.length]};
   });
   const choice = () => apply((selected, before) => {
     const mark = NUMBERS[Math.min(countChoiceMarks(before), NUMBERS.length - 1)];
@@ -70,17 +70,27 @@ function MarkupArea({value, onChange, marks = false, ...props}) {
     const insert = `${lead}${mark}__${selected.trim()}__${selected.slice(lead.length).match(/\s*$/)[0]}`;
     return {insert, select: [insert.length, insert.length]};
   });
-  const box = () => apply((selected, before) => {
-    const open = (before && !before.endsWith("\n") ? "\n" : "") + "```보기\n";
-    const inner = selected || "보기 내용";
+  // A fenced block around the selection, on lines of its own: ```보기, ```박스, ```[A], ```python …
+  const fence = (info, placeholder) => apply((selected, before) => {
+    const name = typeof info === "function" ? info(before) : info;
+    const open = (before && !before.endsWith("\n") ? "\n" : "") + "```" + name + "\n";
+    const inner = selected.replace(/\n$/, "") || placeholder;
     return {insert: `${open}${inner}\n\`\`\``, select: [open.length, open.length + inner.length]};
   });
+  const box = () => fence("보기", "보기 내용");
   // A code editor box for one language (```python), or a terminal box for a program's output or input.
-  const code = language => apply((selected, before) => {
-    const open = (before && !before.endsWith("\n") ? "\n" : "") + "```" + language + "\n";
-    const inner = selected.replace(/\n$/, "") || ({출력: "실행 결과", 입력: "입력 내용"}[language] ?? "코드");
-    return {insert: `${open}${inner}\n\`\`\``, select: [open.length, open.length + inner.length]};
-  });
+  const code = language => fence(language, {출력: "실행 결과", 입력: "입력 내용"}[language] ?? "코드");
+  // The forms Korean passages take; a region is lettered after the ones before it ([A], [B] …).
+  const formats = {
+    박스: () => fence("박스", "상자에 넣을 글"),
+    자료: () => fence("박스 자료", "자료 내용"),
+    구간: () => fence(before => `[${String.fromCharCode(65 + Math.min(25, (before.match(/```\[[A-Z]\]/g) ?? []).length))}]`, "표시할 부분"),
+    네모: () => wrap("[[", "글자", "]]"),
+    빈칸: () => apply(() => ({insert: "[[    ]]", select: [8, 8]})),
+    드러냄: () => wrap("^^", "글자"),
+    가운데: () => fence("가운데", "가운데에 놓을 줄"),
+    오른쪽: () => fence("오른쪽", "- 지은이, 「작품」 -"),
+  };
   const keep = event => event.preventDefault();
   return <div className="qb-markup-area">
     <div className="qb-markup-tools" role="toolbar" aria-label="서식">
@@ -88,6 +98,26 @@ function MarkupArea({value, onChange, marks = false, ...props}) {
       <button type="button" onPointerDown={keep} onClick={() => wrap("**", "굵게")} title="굵게 (Ctrl+B) · **글자**"><Bold size={14} aria-hidden="true" /><span>굵게</span></button>
       {marks && <button type="button" onPointerDown={keep} onClick={choice} title="선택한 부분 앞에 다음 번호를 붙이고 밑줄을 긋습니다">① 선지</button>}
       <button type="button" onPointerDown={keep} onClick={box} title="<보기> 상자">&lt;보기&gt;</button>
+      <label className="qb-markup-code" title="국어 지문 서식: 글상자, [A] 구간 표시, 네모 칸, 드러냄표, 가운데·오른쪽 정렬">
+        <SquareDashed size={14} aria-hidden="true" />
+        <select value="" aria-label="지문 서식 넣기" onChange={event => formats[event.target.value]?.()}>
+          <option value="">지문 서식</option>
+          <optgroup label="상자">
+            <option value="박스">글상자 (```박스)</option>
+            <option value="자료">제목 있는 상자 &lt;자료&gt;</option>
+          </optgroup>
+          <optgroup label="표시">
+            <option value="구간">[A] 구간 표시</option>
+            <option value="네모">네모 칸 글자 [[글자]]</option>
+            <option value="빈칸">빈 네모 칸 [[    ]]</option>
+            <option value="드러냄">드러냄표 ^^글자^^</option>
+          </optgroup>
+          <optgroup label="정렬">
+            <option value="가운데">가운데 정렬 (제목)</option>
+            <option value="오른쪽">오른쪽 정렬 (출처)</option>
+          </optgroup>
+        </select>
+      </label>
       <label className="qb-markup-code" title="코드 상자 · ```python 처럼 언어를 붙이면 편집기 모양, ```출력은 터미널 모양">
         <Code size={14} aria-hidden="true" />
         <select value="" aria-label="코드 상자 넣기" onChange={event => event.target.value && code(event.target.value)}>
@@ -297,7 +327,7 @@ function QuestionEditor({question, passages, update, showError, remember}) {
           <option value="">연결된 지문 없음</option>
           {passages.map((passage, index) => <option key={passage.id} value={passage.id}>{passage.title || `지문 ${index + 1}`}</option>)}
         </select></Field>
-        <Field label="문제" details="수식은 $…$·$$…$$, 밑줄은 __글자__, 굵게는 **글자**, 코드는 ```python처럼 언어를 붙여 백틱 3개로 감싸세요(```출력은 실행 결과)." className="qb-exam-wide">
+        <Field label="문제" details="수식은 $…$·$$…$$, 밑줄은 __글자__, 굵게는 **글자**, 네모 칸은 [[글자]], 드러냄표는 ^^글자^^, 코드는 ```python처럼 언어를 붙여 백틱 3개로 감싸세요(```출력은 실행 결과). 글상자·[A] 구간·정렬은 '지문 서식'에서 넣어요." className="qb-exam-wide">
           <MarkupArea marks={choiceType} rows="4" placeholder="예) 다음 글의 밑줄 친 부분 중, 어법상 틀린 것은?" value={question.prompt} onChange={prompt => update({prompt})} />
         </Field>
         <Field label="문항 지문" details="이 문항에만 쓰는 지문입니다. 여러 문항이 함께 보는 지문은 '공통 지문'에서 만드세요." className="qb-exam-wide">

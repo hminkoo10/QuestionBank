@@ -178,6 +178,14 @@ test("the helper's rules keep it on this question: no code for other problems, a
   assert.ok(system.trimEnd().endsWith("[[OFF_TOPIC]] 한 줄로만 답합니다."));
 });
 
+test("the brief explains passage markup only when the question uses it", () => {
+  const exam = {title: "국어", subject: "국어", questions: []};
+  const brief = prompt => questionBrief({exam, attempt: {answers: {}, grades: {}}, question: {id: "q", type: "short", prompt, points: 2}, number: "1", passage: null, images: false});
+  assert.match(brief("```[A]\n구간\n```\n[A]의 내용은?"), /\[표기\]\n```\[A\] … ```는 지문의 \[A\] 구간/);
+  assert.match(brief("[[    ]]에 들어갈 말은?"), /\[표기\]/);
+  assert.doesNotMatch(brief("두 수의 합은? [[1, 2], [3, 4]]"), /\[표기\]/);
+});
+
 test("an answer is cut only when it runs long: code past the question's own length, or very long text", () => {
   const code = lines => Array.from({length: lines}, (_, line) => `x = ${line}`).join("\n");
   // A normal answer, short code and code in several blocks within the allowance are untouched.

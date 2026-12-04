@@ -350,6 +350,20 @@
 .qb-exam-box { position: relative; display: block; margin: 14px 0 6px; padding: 18px 14px 12px; border: 1px solid color-mix(in srgb, var(--exam-ink, #282824) 55%, transparent); white-space: pre-wrap; }
 .qb-exam-box-label { position: absolute; top: 0; left: 50%; transform: translate(-50%, -55%); padding: 0 8px; background: var(--qb-box-bg, var(--exam-paper, #fff)); font-family: var(--exam-sans, inherit); font-weight: 650; letter-spacing: .4em; text-indent: .4em; white-space: nowrap; line-height: 1.4; }
 .qb-exam-preview .qb-exam-box { --qb-box-bg: var(--exam-canvas); }
+.qb-exam-box-plain { margin-top: 10px; padding-top: 12px; }
+/* [A]: a bracket down the right of a part of a passage with its label beside it, as on a CSAT
+   paper. Both are drawn here, so the passage's text holds only the passage. */
+.qb-exam-region { position: relative; margin: 6px 2.7em 6px 0; padding-right: .8em; }
+.qb-exam-region::before { content: ""; position: absolute; top: .3em; bottom: .3em; right: 0; width: .42em; border: 1px solid color-mix(in srgb, var(--exam-ink, #282824) 75%, transparent); border-left: 0; pointer-events: none; }
+.qb-exam-region::after { content: attr(data-label); position: absolute; top: 50%; right: -2.55em; transform: translateY(-50%); font-family: var(--exam-sans, inherit); font-size: .92em; font-weight: 650; letter-spacing: 0; line-height: 1; white-space: nowrap; pointer-events: none; }
+.qb-exam-align { display: block; white-space: pre-wrap; }
+.qb-exam-text .qb-exam-align-center { text-align: center; text-align-last: center; }
+.qb-exam-text .qb-exam-align-right { text-align: right; text-align-last: right; }
+/* A boxed word; an empty one is a box to fill in. */
+.qb-exam-inline-box { margin: 0 .05em; padding: 0 .2em; border: 1px solid currentColor; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.qb-exam-inline-blank { display: inline-block; min-width: 2.6em; line-height: 1.3; vertical-align: -.12em; }
+/* 드러냄표: a dot over each letter. */
+.qb-exam-dots { font-style: normal; -webkit-text-emphasis: filled dot; text-emphasis: filled dot; -webkit-text-emphasis-position: over right; text-emphasis-position: over right; }
 .qb-exam-inline-choices-preview { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 15px; }
 .qb-exam-attempt-choices-inline { grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); }
 .qb-exam-attempt-choices-inline legend { grid-column: 1 / -1; }
@@ -729,12 +743,15 @@ html[data-motion=reduce] :is(.qb-exam-retry-feedback h4 svg, .qb-exam-retry-meda
 .qb-exam-text.qb-exam-paras { white-space: normal; }
 .qb-exam-para { display: block; white-space: pre-wrap; }
 .qb-exam-para:empty::before { content: "\200b"; }
-.qb-exam-prose > .qb-exam-para:not(.qb-exam-para-flush) { text-indent: 1em; }
+:is(.qb-exam-prose, .qb-exam-prose .qb-exam-region-body) > .qb-exam-para:not(.qb-exam-para-flush) { text-indent: 1em; }
 .qb-exam-para * { text-indent: 0; }
 :is(.qb-exam-sheet-body, .qb-reading-content) .katex { font-size: 1.1em; }
 :is(.qb-exam-sheet-body, .qb-reading-content) .katex-display { margin: .55em 0; }
 .qb-exam-math-break { display: none; }
 :is(.qb-exam-sheet-body, .qb-reading-content) .qb-exam-box { margin: .85em 0 .3em; padding: 1.05em .95em .7em; border-color: var(--exam-print); }
+:is(.qb-exam-sheet-body, .qb-reading-content) .qb-exam-box-plain { margin-top: .5em; padding-top: .7em; }
+:is(.qb-exam-sheet-body, .qb-reading-content) .qb-exam-region { margin-block: .35em; }
+:is(.qb-exam-sheet-body, .qb-reading-content) .qb-exam-region::before { border-color: var(--exam-print); }
 .qb-exam-sheet-body .qb-exam-box-label { font-size: .88em; }
 
 /* Choices as on a test paper: number, then text; five short ones share a row, phrases sit three
