@@ -3,6 +3,7 @@
 import {useCallback, useEffect, useRef, useState} from "react";
 import {ArrowLeft, ArrowRight, CalendarDays, CircleAlert, ClipboardList, Clock3, Copy, Download, FileText, ListChecks, NotebookPen, Plus, RefreshCw, RotateCcw, Search, Sparkles, Trash2} from "lucide-react";
 import ExamAttempt, {AttemptReview, GradedQuestionNumber, ReviewedQuestion} from "./ExamAttempt";
+import ExamAiGradingStatus from "./ExamAiGradingStatus.jsx";
 import ExamEditor from "./ExamEditor";
 import ExamPdfViewer from "./ExamPdfViewer.jsx";
 import MotionSkeleton from "./MotionSkeleton.jsx";
@@ -198,6 +199,7 @@ function ManualGrade({exam, attempt: initialAttempt, api, endpoint, onSaved, onB
     </div>
     {error && <p className="qb-exam-error" role="alert">{error}</p>}
     {attempt.codeGrading && <p className="qb-exam-panel qb-exam-code-grading-note" role="status"><Clock3 size={17} aria-hidden="true" /> 코드 답안을 자동 채점하고 있어요. 채점이 끝나면 점수가 여기에 표시돼요.</p>}
+    <ExamAiGradingStatus active={aiBusy === "all"} detail="서술형 답안을 검토해 점수와 피드백을 제안하고 있어요." />
     {gradable.length > 0 && <p className="qb-exam-muted qb-exam-ai-grade-hint">AI 채점은 제안이에요. 점수와 피드백을 확인하고 고친 뒤 <strong>채점 저장</strong>을 눌러야 학생에게 반영돼요.</p>}
     {!manual.length && <p className="qb-exam-muted">모든 문항이 자동 채점되었습니다.</p>}
     {exam.questions.map((question, index) => <section className="qb-exam-panel qb-exam-review qb-exam-sheet" key={question.id}>
@@ -214,6 +216,7 @@ function ManualGrade({exam, attempt: initialAttempt, api, endpoint, onSaved, onB
           {grades[question.id]?.ai && <span className="qb-exam-tag qb-exam-ai-tag">AI 채점</span>}
           {aiErrors[question.id] && <span className="qb-exam-error" role="alert">{aiErrors[question.id]}</span>}
         </div>}
+        <ExamAiGradingStatus active={aiBusy === question.id} detail="이 문항의 점수와 피드백을 제안하고 있어요." />
         <div className="qb-exam-form-grid">
           <label className="qb-exam-field"><span>획득 점수 · 최대 {question.points}점</span><input type="number" min="0" max={question.points} step="0.01" value={grades[question.id]?.score ?? ""} onChange={event => edit(question.id, "score", event.target.value)} /></label>
           <label className="qb-exam-field"><span>피드백</span><textarea rows="3" value={grades[question.id]?.feedback ?? ""} onChange={event => edit(question.id, "feedback", event.target.value)} /></label>
@@ -390,7 +393,7 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
         {canManage && <button type="button" className="qb-exam-button qb-exam-primary" onClick={onEdit}>시험 편집</button>}
         {startable && allowsOneByOne(exam.settings) && <button type="button" className="qb-exam-button qb-exam-one-by-one" disabled={Boolean(pending)} onClick={() => requestStart(true)}
           aria-expanded={confirmsStart ? confirming && oneByOne : undefined} aria-controls={confirmsStart ? "qb-exam-start-confirm" : undefined}
-          title={running ? "풀던 응시를 제출하고, 처음부터 한 문제씩 풀어요" : "한 문제를 풀고 다음을 누르면 바로 채점하고 해설을 보여 줘요"}>
+          title={running ? "풀던 응시를 제출하고, 처음부터 한 문제씩 풀어요" : "한 문제를 풀고 다음을 누르면 채점하고 해설을 보여 줘요"}>
           <ListChecks size={16} aria-hidden="true" /> 한 문제씩 풀기
         </button>}
         {startable && <button type="button" ref={startButton} className={`qb-exam-button${running ? "" : " qb-exam-primary"}`} disabled={Boolean(pending)}
@@ -413,7 +416,7 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
           <li><strong>응시 기회</strong>{exam.settings.maxAttempts - attempts.length}회 남음{exam.settings.maxAttempts - attempts.length === 1 ? " · 이번이 마지막입니다" : ""}</li>}
         {exam.settings.closesAt && !canManage && <li><strong>마감</strong>{dateText(exam.settings.closesAt)}</li>}
       </ul>
-      <p className="qb-exam-muted">{oneByOne ? "한 문제를 풀고 다음을 누르면 바로 채점하고 정답과 해설을 보여 줍니다. 채점한 문항의 답은 바꿀 수 없어요."
+      <p className="qb-exam-muted">{oneByOne ? "한 문제를 풀고 다음을 누르면 채점하고 정답과 해설을 보여 줍니다. 채점한 문항의 답은 바꿀 수 없어요."
         : `답안은 입력할 때마다 저장되고, 제출하기 전까지 고칠 수 있습니다.${practice ? " 제출하면 바로 점수와 해설을 볼 수 있습니다." : ""}`}</p>
       <div className="qb-exam-inline-actions">
         <button type="button" className="qb-exam-button" onClick={cancelStart}>취소</button>
@@ -429,7 +432,7 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
     {active === "info" && <>
       <section className="qb-exam-panel qb-exam-stack">
         <div className="qb-exam-subhead"><h3>시험 정보</h3>{(canManage || (state === "open" && running)) && <PdfLinks endpoint={endpoint} exam={exam} teacher={canManage} attemptId={canManage ? undefined : running.id} />}</div>
-        {practice && <p className="qb-exam-practice-note"><NotebookPen size={16} aria-hidden="true" /> 모의시험은 횟수 제한 없이 언제든 다시 풀 수 있고, 제출하면 바로 점수·정답·해설을 확인합니다. <b>한 문제씩 풀기</b>를 고르면 문항마다 바로 채점해 줘요.</p>}
+        {practice && <p className="qb-exam-practice-note"><NotebookPen size={16} aria-hidden="true" /> 모의시험은 횟수 제한 없이 언제든 다시 풀 수 있고, 제출하면 점수·정답·해설을 확인할 수 있어요. <b>한 문제씩 풀기</b>를 고르면 문항마다 채점해 줘요.</p>}
         {exam.description && <ExamText>{exam.description}</ExamText>}
         {canManage && exam.format === "pdf" && exam.documents?.question && <>
           <button type="button" className="qb-exam-button" aria-expanded={preview} onClick={() => setPreview(value => !value)}>

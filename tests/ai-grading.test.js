@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import {createServer} from "node:http";
 import test from "node:test";
-import {essaysToGrade, gradingBrief, parseGrade} from "../lib/ai-grading.js";
+import {setTimeout as delay} from "node:timers/promises";
+import {essaysToGrade, gradeEssay, gradingBrief, parseGrade} from "../lib/ai-grading.js";
 import {normalizeExam, presentContent} from "../lib/exam-domain.js";
 
 const exam = normalizeExam({
@@ -56,4 +58,39 @@ test("the AI grades the answered essays not graded yet, or any of them when a te
   assert.deepEqual(essaysToGrade(graded).map(question => question.id), []);
   assert.deepEqual(essaysToGrade(graded, {regrade: true}).map(question => question.id), ["q2"]);
   assert.deepEqual(essaysToGrade({...graded, answers: {...graded.answers, q3: "재미있었다"}}, {questionId: "q3"}).map(question => question.id), ["q3"]);
+});
+
+test("a cancelled essay grading request leaves the AI queue before any worker is free", {timeout: 10000}, async () => {
+  const release = Promise.withResolvers();
+  const occupied = Promise.withResolvers();
+  let calls = 0;
+  const server = createServer((request, response) => {
+    request.resume();
+    request.on("end", async () => {
+      if (++calls === 4) occupied.resolve();
+      await release.promise;
+      response.setHeader("Content-Type", "application/json");
+      response.end(JSON.stringify({choices: [{message: {content: '{"score": 3.5, "feedback": "조건을 확인해 보세요."}'}}]}));
+    });
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const settings = {provider: "compatible", model: "mock-grader", base_url: `http://127.0.0.1:${server.address().port}/v1`};
+  const material = {exam, question: exam.questions[1], answer: "a²+b²=c²"};
+  const active = Array.from({length: 4}, () => gradeEssay(settings, material));
+  try {
+    await occupied.promise;
+    const abort = new AbortController();
+    const cancelled = assert.rejects(gradeEssay(settings, material, abort.signal), {name: "AbortError"});
+    abort.abort();
+    await Promise.race([cancelled, delay(1500, undefined, {ref: false}).then(() => assert.fail("the cancelled request is still queued"))]);
+    assert.equal(calls, 4);
+    const next = gradeEssay(settings, material);
+    release.resolve();
+    assert.equal((await next).score, 3.5);
+    assert.equal(calls, 5);
+  } finally {
+    release.resolve();
+    await Promise.allSettled(active);
+    await new Promise(resolve => server.close(resolve));
+  }
 });

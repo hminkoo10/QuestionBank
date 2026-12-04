@@ -218,11 +218,11 @@ function Settings({settings, change, pdf}) {
     </>}
     {practice && <label className="qb-exam-check qb-exam-ai-grading qb-exam-wide">
       <input type="checkbox" checked={settings.oneByOne !== false} onChange={e => change("oneByOne", e.target.checked)} />
-      <span><strong>한 문제씩 풀기 허용</strong><small>학생이 한 문제를 풀 때마다 바로 채점하고 정답·해설을 보며 풀 수 있어요. 풀던 중에도 한 번에 풀기와 서로 바꿀 수 있어요(바꾸면 풀던 내용은 지워져요). 끄면 시험지 전체를 풀고 제출하는 방식만 써요.</small></span>
+      <span><strong>한 문제씩 풀기 허용</strong><small>학생이 한 문제를 풀 때마다 채점하고 정답·해설을 보여 줘요. 풀던 중에도 한 번에 풀기와 서로 바꿀 수 있어요(바꾸면 풀던 내용은 지워져요). 끄면 시험지 전체를 풀고 제출하는 방식만 써요.</small></span>
     </label>}
     <label className="qb-exam-check qb-exam-ai-grading qb-exam-wide">
       <input type="checkbox" checked={settings.aiGrading === true} onChange={e => change("aiGrading", e.target.checked)} />
-      <span><strong>서술형 AI 채점</strong><small>제출하면 AI가 문항별 채점 기준에 맞춰 점수와 피드백을 매겨요. 선생님은 언제든 고칠 수 있어요. 관리자가 AI 도우미를 켜 두어야 해요.</small></span>
+      <span><strong>서술형 AI 채점</strong><small>답안을 제출하면 AI가 문항별 채점 기준에 맞춰 점수와 피드백을 매겨요. 한 문제씩 풀 때는 서술형 답안을 작성하고 다음을 누르면 채점해요. 선생님은 점수와 피드백을 고칠 수 있어요. 관리자가 AI 도우미를 켜 두어야 해요.</small></span>
     </label>
   </div>;
 }

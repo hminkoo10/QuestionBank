@@ -914,7 +914,7 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       assert.notEqual(again.attempt.id, own.attempt.id);
     });
 
-    await t.test("서술형 AI 채점 grades essays against the rubric after submission and teachers stay in charge", async () => {
+    await t.test("서술형 AI 채점 grades essays against the rubric after submission and teachers stay in charge", async (aiCases) => {
       // An OpenAI-compatible AI that grades every essay 3.5 points, and answers the helper's
       // questions in two streamed pieces.
       const asked = [];
@@ -923,10 +923,12 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       const efforts = [];
       const thoughtless = new Set();
       let helperReply = ["조건을 ", "빠뜨렸어요."];
+      let rejectGrade = false;
+      let holdGrade = null;
       const ai = createServer((request, response) => {
         let body = "";
         request.on("data", (chunk) => { body += chunk; });
-        request.on("end", () => {
+        request.on("end", async () => {
           const sent = JSON.parse(body);
           efforts.push([sent.stream ? "chat" : "grade", sent.model, sent.reasoning_effort ?? null]);
           if (sent.reasoning_effort && thoughtless.has(sent.model)) {
@@ -943,6 +945,15 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
             return;
           }
           asked.push(sent.messages);
+          if (holdGrade) {
+            holdGrade.started.resolve();
+            await holdGrade.release.promise;
+          }
+          if (rejectGrade) {
+            response.writeHead(403, {"content-type":"application/json"});
+            response.end(JSON.stringify({error:{message:"채점 요청을 처리하지 못했어요.", type:"permission_denied"}}));
+            return;
+          }
           const content = JSON.stringify({score:3.5, feedback:"식은 맞았지만 조건을 빠뜨렸어요."});
           response.writeHead(200, {"content-type":"application/json"});
           response.end(JSON.stringify({id:"c1", object:"chat.completion", created:1, model:sent.model, usage:{prompt_tokens:400, completion_tokens:60}, choices:[{index:0, finish_reason:"stop", message:{role:"assistant", content}}]}));
@@ -1221,6 +1232,115 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
         assert.equal(aboutMaterials[0].materialType, "assignment");
         assert.equal(aboutMaterials[0].examTitle, "독후감");
         assert.equal(aboutMaterials[0].className, "모의고사 클래스");
+
+        const beginOneByOne = async (viewer, path = examPath) => {
+          const { attempt } = await call(viewer, path + "/attempts", "POST", {oneByOne:true});
+          return path + "/attempts/" + attempt.id;
+        };
+
+        await aiCases.test("한 문제씩 풀기 saves the AI essay grade once and carries it into submission", async () => {
+          const path = await beginOneByOne(student);
+          const proof = "피타고라스 정리의 식은 a²+b²=c²입니다.";
+          const grade = {score:3.5, feedback:"식은 맞았지만 조건을 빠뜨렸어요.", ai:true};
+          const before = asked.length;
+          const checked = await call(student, path + "/check", "POST", {questionId:"proof", answers:{proof}});
+          assert.equal(checked.attempt.status, "active");
+          assert.deepEqual(checked.attempt.checked.proof, grade);
+          assert.match(asked.at(-1)[1].content, new RegExp(rubric));
+          assert.ok(asked.at(-1)[1].content.includes(proof));
+          assert.equal(asked.length, before + 1);
+
+          const edited = {proof:"채점 후 다시 고친 답"};
+          assert.equal((await call(student, path, "PUT", {answers:edited})).attempt.answers.proof, proof);
+          const retried = await call(student, path + "/check", "POST", {questionId:"proof", answers:edited});
+          assert.deepEqual(retried.attempt.checked.proof, grade);
+          assert.equal(retried.attempt.answers.proof, proof);
+          const blank = await call(student, path + "/check", "POST", {questionId:"blank", answers:{...edited, blank:"   "}});
+          assert.deepEqual(blank.attempt.checked.blank, {score:0, feedback:""});
+
+          const submitted = await call(student, path + "/submit", "POST", {answers:edited});
+          assert.equal(submitted.attempt.status, "graded");
+          assert.equal(submitted.attempt.aiGrading, undefined);
+          assert.equal(submitted.attempt.answers.proof, proof);
+          assert.deepEqual(submitted.attempt.grades.proof, grade);
+          assert.equal(asked.length, before + 1, "retry, blank checks and submission do not call the provider again");
+        });
+
+        await aiCases.test("한 문제씩 풀기 defers essays when AI is disabled or the provider fails", async () => {
+          const proof = "조건과 식을 답에 적었습니다.";
+          const before = asked.length;
+          const offExam = (await call(teacher, "", "POST", {...input, settings:{...input.settings, aiGrading:false}})).exam;
+          const offPath = "/" + offExam.id;
+          await call(teacher, offPath + "/publish", "POST");
+          const manual = await beginOneByOne(student, offPath);
+          const unchecked = await call(student, manual + "/check", "POST", {questionId:"proof", answers:{proof}});
+          assert.deepEqual(unchecked.attempt.checked.proof, {});
+          assert.equal(asked.length, before);
+
+          await query("UPDATE ai_settings SET enabled = false");
+          try {
+            const disabled = await beginOneByOne(classmate);
+            const checked = await call(classmate, disabled + "/check", "POST", {questionId:"proof", answers:{proof}});
+            assert.deepEqual(checked.attempt.checked.proof, {});
+            assert.equal(checked.aiGradingDeferred, true);
+            assert.equal(asked.length, before);
+          } finally {
+            await query("UPDATE ai_settings SET enabled = true");
+          }
+
+          const failed = await beginOneByOne(student);
+          rejectGrade = true;
+          try {
+            const deferred = await call(student, failed + "/check", "POST", {questionId:"proof", answers:{proof}});
+            assert.deepEqual(deferred.attempt.checked.proof, {});
+            assert.equal(deferred.attempt.answers.proof, proof);
+            assert.equal(deferred.aiGradingDeferred, true);
+            assert.equal(asked.length, before + 1);
+          } finally {
+            rejectGrade = false;
+          }
+
+          const repeated = await call(student, failed + "/check", "POST", {questionId:"proof", answers:{proof:"바뀐 답"}});
+          assert.equal(repeated.aiGradingDeferred, true);
+          assert.equal(repeated.attempt.answers.proof, proof);
+          assert.equal(asked.length, before + 1);
+          let submitted = await call(student, failed + "/submit", "POST", {answers:{proof:"바뀐 답"}});
+          for (let tries = 0; submitted.attempt.aiGrading && tries < 100; tries++) {
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            submitted = await call(student, failed);
+          }
+          assert.equal(submitted.attempt.answers.proof, proof);
+          assert.equal(submitted.attempt.grades.proof?.score, 3.5);
+          assert.equal(asked.length, before + 2, "a deferred grade is retried after submission");
+        });
+
+        await aiCases.test("한 문제씩 풀기 shares its pending AI grade with a concurrent submission", async () => {
+          const path = await beginOneByOne(student);
+          const answers = {proof:"직각삼각형에서 a²+b²=c²입니다."};
+          const before = asked.length;
+          const hold = {started:Promise.withResolvers(), release:Promise.withResolvers()};
+          holdGrade = hold;
+          const check = call(student, path + "/check", "POST", {questionId:"proof", answers});
+          try {
+            await Promise.race([hold.started.promise, check.then(() => assert.fail("checking should wait for the provider"))]);
+            let submitted = await call(student, path + "/submit", "POST", {answers});
+            assert.equal(submitted.attempt.status, "submitted", "submission saves without waiting for the provider");
+            assert.equal(submitted.attempt.aiGrading, true);
+            hold.release.resolve();
+            await check;
+            for (let tries = 0; submitted.attempt.aiGrading && tries < 100; tries++) {
+              await new Promise(resolve => setTimeout(resolve, 50));
+              submitted = await call(student, path);
+            }
+            assert.equal(submitted.attempt.status, "graded");
+            assert.deepEqual(submitted.attempt.grades.proof, {score:3.5, feedback:"식은 맞았지만 조건을 빠뜨렸어요.", ai:true});
+            assert.equal(asked.length, before + 1);
+          } finally {
+            holdGrade = null;
+            hold.release.resolve();
+            await Promise.allSettled([check]);
+          }
+        });
       } finally {
         await query("DELETE FROM ai_settings");
         await new Promise((resolve) => ai.close(resolve));
