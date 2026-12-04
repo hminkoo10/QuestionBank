@@ -411,6 +411,8 @@
 .qb-exam-jump:active:not(:disabled) { transform: scale(.94); }
 .qb-exam-start-confirm { display: grid; gap: 12px; border-color: color-mix(in srgb, var(--exam-accent) 30%, var(--exam-border)); background: linear-gradient(180deg, #f6f9fd, #fff); }
 .qb-exam-start-confirm h3:focus { outline: none; }
+.qb-exam-start-warning { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 9px 12px; border: 1px solid #ecd9b0; border-radius: 8px; background: #fdf6e7; color: #7a4a0c; font-size: 13.5px; line-height: 1.55; }
+.qb-exam-start-warning svg { flex: none; margin-top: 2px; }
 .qb-exam-start-confirm ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 14px; }
 .qb-exam-start-confirm li { display: flex; gap: 10px; }
 .qb-exam-start-confirm li strong { flex: none; width: 72px; color: var(--exam-muted); font-weight: 680; }
@@ -871,16 +873,24 @@ html[data-motion=reduce] .qb-exam-choice-mark { transition: none; }
 }
 
 /* 임시저장 and 풀이 초기화 */
-.qb-exam-save-button { gap: 6px; }
+:is(.qb-exam-save-button, .qb-exam-reset-button) { gap: 6px; }
+.qb-exam-reset-button:hover:not(:disabled), .qb-exam-reset-button[aria-expanded=true] { color: var(--exam-red); }
 .qb-exam-saved-note { margin: 0; padding: 9px 13px; border-radius: 8px; font-size: 14px; line-height: 1.5; }
 .qb-exam-saved-note:empty { display: none; }
 .qb-exam-saved-ok { border: 1px solid #c4e2cf; background: #eef7f1; color: #1d6b40; }
 .qb-exam-saved-fail { border: 1px solid #ead1cb; background: #fbefec; color: var(--exam-red); }
-.qb-exam-attempt-side .qb-exam-reset-button { margin: 10px 0 0; font-size: 12.5px; }
-.qb-exam-attempt-side .qb-exam-reset-button:hover:not(:disabled) { color: var(--exam-red); }
+/* 풀이 초기화: clear this attempt, or hand it in and start a new one. */
+.qb-exam-confirm.qb-exam-restart { display: grid; justify-content: stretch; align-items: stretch; gap: 12px; }
+.qb-exam-confirm.qb-exam-restart > .qb-exam-restart-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.qb-exam-restart-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 10px; }
+.qb-exam-restart-option { display: grid; grid-template-rows: auto 1fr auto; gap: 8px; padding: 13px 14px; border: 1px solid #e9e1c6; border-radius: 10px; background: #fffdf7; }
+.qb-exam-restart-option h4 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 14.5px; }
+.qb-exam-confirm .qb-exam-restart-option p { margin: 0; line-height: 1.6; }
+.qb-exam-restart-option .qb-exam-button { justify-self: start; }
+.qb-exam-confirm .qb-exam-restart-note { color: #8a5a00; font-weight: 650; }
 @media (max-width: 760px) {
-  html[data-qb-focus] .qb-exam-save-button { width: 38px; padding-inline: 0; justify-content: center; }
-  html[data-qb-focus] .qb-exam-save-button .qb-exam-save-label { display: none; }
+  html[data-qb-focus] :is(.qb-exam-save-button, .qb-exam-reset-button) { width: 38px; padding-inline: 0; justify-content: center; }
+  html[data-qb-focus] :is(.qb-exam-save-button, .qb-exam-reset-button) .qb-exam-save-label { display: none; }
 }
 
 /* AI grading of essays */
@@ -1026,8 +1036,8 @@ html[data-motion=reduce] .qb-exam-grade-mark path { animation: none; stroke-dash
   /* The sheet's head keeps to one line: the flag shows its icon, its name stays for screen readers. */
   .qb-exam-attempt-paper .qb-exam-flag-button { width: 44px; padding-inline: 0; justify-content: center; }
   .qb-exam-flag-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  html[data-qb-focus] .qb-exam-save-button { width: 44px; padding-inline: 0; }
-  html[data-qb-focus] .qb-exam-save-button .qb-exam-save-label, .qb-exam-omr-toggle > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  html[data-qb-focus] :is(.qb-exam-save-button, .qb-exam-reset-button) { width: 44px; padding-inline: 0; }
+  html[data-qb-focus] :is(.qb-exam-save-button, .qb-exam-reset-button) .qb-exam-save-label, .qb-exam-omr-toggle > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 @media (pointer: coarse) and (min-width: 900px) {
   .qb-exam-attempt-layout.qb-exam-pdf-layout { grid-template-columns: minmax(0, 1fr) minmax(280px, 340px); }
@@ -1038,5 +1048,3 @@ html[data-motion=reduce] .qb-exam-grade-mark path { animation: none; stroke-dash
   .qb-exam-attempt-side, .qb-exam-attempt-side[data-open] { transition: none; }
   .qb-exam-omr-backdrop { animation: none; }
 }
-.qb-exam-attempt-side .qb-exam-mode-button { display: flex; margin: 6px 0 0; font-size: 12.5px; }
-.qb-exam-attempt-side .qb-exam-mode-button:hover:not(:disabled) { color: var(--exam-accent); }

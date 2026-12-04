@@ -1,7 +1,7 @@
 "use client";
 
 import {useCallback, useEffect, useEffectEvent, useId, useRef, useState, useSyncExternalStore} from "react";
-import {ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, CircleCheck, CircleX, ClipboardList, Clock3, Columns2, Eye, Flag, ListChecks, ListRestart, Maximize, Minimize, RotateCcw, Rows2, Save, Sparkles, X} from "lucide-react";
+import {ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, CircleCheck, CircleX, ClipboardList, Clock3, Columns2, Eye, Flag, ListRestart, Maximize, Minimize, RotateCcw, Rows2, Save, Sparkles, X} from "lucide-react";
 import {useUnsavedWarning} from "./workspaceNavigation.js";
 import ExamPdfViewer from "./ExamPdfViewer.jsx";
 import {NoteToolbar, PassageToolsContext} from "./ReadingPassage.jsx";
@@ -12,7 +12,7 @@ import ExamRetry, {PracticeRestartButton, RetryLauncher} from "./ExamRetry.jsx";
 import {AiAssistantProvider, AskAiButton, useAiAssistant} from "./AiAssistant.jsx";
 import {clearNotes, collectNotes, flagsKey, markSynced, restoreWorkspace, workspaceText} from "./attemptWorkspace.js";
 import {useFullscreen, useMedia} from "./useMedia.js";
-import {allowsOneByOne, isPractice} from "../lib/exam-modes.js";
+import {allowsOneByOne} from "../lib/exam-modes.js";
 
 const hasAnswer = answer => Array.isArray(answer) ? answer.length > 0 : Boolean(answer?.trim());
 
@@ -346,10 +346,9 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   const [savedNote, setSavedNote] = useState(null);
   const [resetConfirm, setResetConfirm] = useState(false);
   const [resetting, setResetting] = useState(false);
-  // Switching between 한 문제씩 풀기 and the whole exam at once starts the attempt over.
-  const [modeConfirm, setModeConfirm] = useState(false);
-  const [switching, setSwitching] = useState(false);
-  const switchable = isPractice(initialExam.settings) && (oneByOne || allowsOneByOne(initialExam.settings));
+  // 새로 응시하기 (풀이 초기화): this attempt is handed in and a new one starts, while attempts are left.
+  const [restarting, setRestarting] = useState(false);
+  const restartable = attempt.newAttempts !== 0;
   // Tablets: the answer sheet opens over the page from the bar, so the question gets the width.
   const [sheetOpen, setSheetOpen] = useState(false);
   const [splitChoice, setSplitChoice] = useState(readSplit);
@@ -360,7 +359,6 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   const drawerClose = useRef(null);
   const sheetBody = useRef(null);
   const resetHeading = useRef(null);
-  const modeHeading = useRef(null);
   // The notes, flags and question last sent to the account, to send them only when they change.
   const workspaceSent = useRef(workspaceText(attempt.workspace ?? {}));
   const syncing = useRef(Promise.resolve(true));
@@ -485,30 +483,6 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
     return () => window.clearInterval(handle);
   }, [review, syncNotes]);
 
-  // 한 문제씩 풀기 ↔ 한 번에 풀기: this attempt, with its answers and notes, is discarded and a
-  // new one starts in the other mode.
-  async function switchMode() {
-    if (switching) return;
-    setSwitching(true);
-    setError("");
-    finalizing.current = true;
-    try {
-      await saving.current;
-      await syncing.current;
-      const result = await api(`${answerEndpoint}/mode`, method("POST", {oneByOne: !oneByOne}));
-      try {
-        clearNotes(localStorage, attempt.id);
-        sessionStorage.removeItem(flagsKey(attempt.id));
-      } catch {}
-      savedRevision.current = revision.current;
-      onReset(result);
-    } catch (failure) {
-      finalizing.current = false;
-      setError(failure.message || "풀이 방식을 바꾸지 못했어요. 다시 시도해 주세요.");
-      setSwitching(false);
-    }
-  }
-
   // 초기화: answers, notes and flags go and the attempt starts over; the time limit keeps running.
   async function reset() {
     if (resetting) return;
@@ -531,6 +505,30 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
       finalizing.current = false;
       setError(failure.message || "초기화하지 못했어요. 다시 시도해 주세요.");
       setResetting(false);
+    }
+  }
+
+  // 새로 응시: the answers on the screen are handed in with this attempt, which is graded like
+  // any submission; the new attempt starts blank, with its own time.
+  async function restart() {
+    if (restarting) return;
+    setRestarting(true);
+    setError("");
+    finalizing.current = true;
+    try {
+      await saving.current;
+      await syncing.current;
+      const result = await api(`${answerEndpoint}/restart`, method("POST", {answers: answersRef.current}));
+      try {
+        clearNotes(localStorage, attempt.id);
+        sessionStorage.removeItem(flagsKey(attempt.id));
+      } catch {}
+      savedRevision.current = revision.current;
+      onReset(result);
+    } catch (failure) {
+      finalizing.current = false;
+      setError(failure.message || "새로 응시하지 못했어요. 다시 시도해 주세요.");
+      setRestarting(false);
     }
   }
 
@@ -673,9 +671,6 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   useEffect(() => {
     if (resetConfirm) resetHeading.current?.focus();
   }, [resetConfirm]);
-  useEffect(() => {
-    if (modeConfirm) modeHeading.current?.focus();
-  }, [modeConfirm]);
 
   useEffect(() => {
     if (sheetOpen) drawerClose.current?.focus();
@@ -727,7 +722,7 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   const keyboard = useEffectEvent(event => {
     if (!question || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     // 한 문제씩 풀기: Enter presses 다음, from a choice or the short-answer box too.
-    if (oneByOne && event.key === "Enter" && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !confirm && !resetConfirm && !modeConfirm && !submitting) {
+    if (oneByOne && event.key === "Enter" && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !confirm && !resetConfirm && !submitting) {
       if (event.target.closest?.("button, a, summary, select, textarea, [contenteditable], dialog, [role=dialog], .qb-exam-pdf-view")) return;
       event.preventDefault();
       if (isChecked) advance();
@@ -742,7 +737,7 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
       return;
     }
     const repeatable = action.type === "undo" || action.type === "redo";
-    if (confirm || resetConfirm || modeConfirm || submitting || (event.repeat && !repeatable) || isTypingTarget(event.target) ||
+    if (confirm || resetConfirm || submitting || (event.repeat && !repeatable) || isTypingTarget(event.target) ||
         event.target.closest?.("dialog, [role=dialog], [role=alertdialog]") || document.querySelector("dialog[open]")) return;
     let handled = false;
     if (action.type === "move") {
@@ -800,7 +795,7 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
           {!pdf && <NoteToolbar memoKey={`qb:exam-memo:${attempt.id}:${question.id}`} />}
           <QuestionBody question={question} passage={sharedPassage ?? undefined} annotationKey={pdf ? undefined : attempt.id} split={split}
             number={number} instruction={passageInstruction(exam.questions, question.passageId)}>
-            <fieldset className="qb-exam-answer-field" disabled={submitting || checking || resetting}>
+            <fieldset className="qb-exam-answer-field" disabled={submitting || checking || resetting || restarting}>
               <AnswerInput question={question} answer={answers[question.id]} setAnswer={setAnswer} pdf={pdf} checked={isChecked} grade={checked[question.id]} />
               {!isChecked && hasAnswer(answers[question.id]) && <button type="button" className="qb-exam-back" onClick={() => setAnswer(["single", "multiple"].includes(question.type) ? [] : "")}><RotateCcw size={14} /> 답안 지우기</button>}
             </fieldset>
@@ -831,12 +826,6 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
         <ScanSheet questions={exam.questions} answers={answers} flags={flags} current={current} navigate={navigate} pdf={pdf} checked={oneByOne ? checked : undefined} />
         {!pdf && <div className="qb-exam-omr-pdf"><PdfLinks endpoint={endpoint} attemptId={attempt.id} /></div>}
         <div className="qb-exam-save-line"><span role="status">{status}</span>{status === "저장 실패" && <button type="button" className="qb-exam-back" onClick={persist}>다시 저장</button>}</div>
-        <button type="button" className="qb-exam-back qb-exam-reset-button" disabled={submitting || resetting || switching}
-          onClick={() => { setConfirm(false); setModeConfirm(false); setResetConfirm(true); }}><ListRestart size={14} /> 풀이 초기화</button>
-        {switchable && <button type="button" className="qb-exam-back qb-exam-mode-button" disabled={submitting || resetting || switching}
-          onClick={() => { setConfirm(false); setResetConfirm(false); setSheetOpen(false); setModeConfirm(true); }}>
-          {oneByOne ? <><ClipboardList size={14} aria-hidden="true" /> 한 번에 풀기로 바꾸기</> : <><ListChecks size={14} aria-hidden="true" /> 한 문제씩 풀기로 바꾸기</>}
-        </button>}
       </aside>
   </>;
 
@@ -852,7 +841,10 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
         {touch && fullscreen.supported && <button type="button" className="qb-exam-button qb-exam-icon-button qb-exam-fullscreen" aria-pressed={fullscreen.active}
           aria-label={fullscreen.active ? "전체 화면 끝내기" : "전체 화면으로 풀기"} title={fullscreen.active ? "전체 화면 끝내기" : "전체 화면으로 풀기"} onClick={fullscreen.toggle}>
           {fullscreen.active ? <Minimize size={17} /> : <Maximize size={17} />}</button>}
-        <button type="button" className="qb-exam-button qb-exam-save-button" disabled={submitting || savingNow || resetting} onClick={saveNow}
+        <button type="button" className="qb-exam-button qb-exam-reset-button" disabled={submitting || resetting || restarting} aria-expanded={resetConfirm} aria-controls="qb-exam-reset-confirm"
+          onClick={() => { setConfirm(false); setSheetOpen(false); setResetConfirm(open => !open); }}
+          title="답안을 지우고 다시 풀거나, 이 응시를 제출하고 새로 응시해요" aria-label="풀이 초기화"><ListRestart size={16} aria-hidden="true" /><span className="qb-exam-save-label">풀이 초기화</span></button>
+        <button type="button" className="qb-exam-button qb-exam-save-button" disabled={submitting || savingNow || resetting || restarting} onClick={saveNow}
           aria-keyshortcuts="Control+S" title="지금까지 푼 답안과 필기를 계정에 저장해요 (Ctrl+S)" aria-label={savingNow ? "임시저장 중" : "임시저장"}><Save size={16} /><span className="qb-exam-save-label">{savingNow ? "저장 중…" : "임시저장"}</span></button>
         <button type="button" className="qb-exam-button qb-exam-omr-toggle" aria-expanded={sheetOpen} aria-controls="qb-exam-omr-drawer"
           aria-label={`답안표 열기, ${exam.questions.length - unanswered}/${exam.questions.length} 답함`} onClick={() => setSheetOpen(open => !open)}>
@@ -862,37 +854,34 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
     </header>
     {error && <p role="alert" className="qb-exam-error">{error}</p>}
     <p className={`qb-exam-saved-note${savedNote ? savedNote.ok ? " qb-exam-saved-ok" : " qb-exam-saved-fail" : ""}`} role="status">{savedNote?.text}</p>
-    {resetConfirm && <section className="qb-exam-confirm qb-exam-panel qb-reveal" role="alertdialog" aria-labelledby="exam-reset-title" aria-describedby="exam-reset-description"
-      onKeyDown={event => event.key === "Escape" && !resetting && setResetConfirm(false)}>
-      <div>
-        <h3 id="exam-reset-title" ref={resetHeading} tabIndex={-1}>풀던 내용을 모두 지울까요?</h3>
-        <p id="exam-reset-description">
-          답안, 필기·형광펜, 메모, 다시 볼 문항 표시를 모두 지우고 처음부터 다시 풀어요.
-          {attempt.expiresAt ? " 시간 제한은 초기화되지 않아서 남은 시간은 그대로 흘러가요." : ""}
-          {oneByOne && Object.keys(checked).length ? ` 이미 채점한 ${Object.keys(checked).length}문항은 그대로 남아요.` : ""}
-          {" "}지운 내용은 되돌릴 수 없어요.
-        </p>
+    {resetConfirm && <section id="qb-exam-reset-confirm" className="qb-exam-confirm qb-exam-restart qb-exam-panel qb-reveal" role="alertdialog" aria-labelledby="exam-reset-title"
+      onKeyDown={event => event.key === "Escape" && !resetting && !restarting && setResetConfirm(false)}>
+      <div className="qb-exam-restart-head">
+        <h3 id="exam-reset-title" ref={resetHeading} tabIndex={-1}>풀이를 초기화할까요?</h3>
+        <button type="button" className="qb-exam-button" disabled={resetting || restarting} onClick={() => setResetConfirm(false)}>계속 풀기</button>
       </div>
-      <div className="qb-exam-inline-actions">
-        <button type="button" className="qb-exam-button" disabled={resetting} onClick={() => setResetConfirm(false)}>계속 풀기</button>
-        <button type="button" className="qb-exam-button qb-exam-danger" disabled={resetting} onClick={reset}>{resetting ? "지우는 중…" : "모두 지우고 다시 풀기"}</button>
-      </div>
-    </section>}
-    {modeConfirm && <section className="qb-exam-confirm qb-exam-panel qb-reveal" role="alertdialog" aria-labelledby="exam-mode-title" aria-describedby="exam-mode-description"
-      onKeyDown={event => event.key === "Escape" && !switching && setModeConfirm(false)}>
-      <div>
-        <h3 id="exam-mode-title" ref={modeHeading} tabIndex={-1}>{oneByOne ? "한 번에 풀기로 바꿀까요?" : "한 문제씩 풀기로 바꿀까요?"}</h3>
-        <p id="exam-mode-description">
-          {oneByOne
-            ? `지금까지 ${Object.keys(checked).length ? `채점한 ${Object.keys(checked).length}문항과 ` : ""}쓴 답안, 필기·형광펜, 메모를 모두 지우고 처음부터 시험지 전체를 풀어요. 다 풀고 제출하면 한꺼번에 채점해요.`
-            : "지금까지 쓴 답안, 필기·형광펜, 메모, 다시 볼 문항 표시를 모두 지우고 첫 문제부터 한 문제씩 풀어요. 한 문제를 풀고 다음을 누르면 바로 채점하고 해설을 보여 줘요."}
-          {attempt.expiresAt ? " 제한 시간은 처음부터 다시 시작해요." : ""}
-          {" "}지운 내용은 되돌릴 수 없어요.
-        </p>
-      </div>
-      <div className="qb-exam-inline-actions">
-        <button type="button" className="qb-exam-button" disabled={switching} onClick={() => setModeConfirm(false)}>계속 풀기</button>
-        <button type="button" className="qb-exam-button qb-exam-danger" disabled={switching} onClick={switchMode}>{switching ? "바꾸는 중…" : "지우고 바꾸기"}</button>
+      <div className="qb-exam-restart-options">
+        <div className="qb-exam-restart-option" aria-labelledby="exam-restart-new" aria-describedby="exam-restart-new-text">
+          <h4 id="exam-restart-new"><RotateCcw size={15} aria-hidden="true" /> 새로 응시하기</h4>
+          <p id="exam-restart-new-text">
+            지금 응시는 지금까지 쓴 답으로 제출해 끝내고, 새 응시를 빈 시험지로 시작해요.
+            {attempt.expiresAt ? " 제한 시간도 처음부터 다시 시작해요." : ""}
+            {attempt.newAttempts > 0 ? ` 응시 기회가 ${attempt.newAttempts}번 남아 있어요.` : ""}
+          </p>
+          {restartable
+            ? <button type="button" className="qb-exam-button qb-exam-primary" disabled={resetting || restarting} onClick={restart}>{restarting ? "새 응시 시작하는 중…" : "제출하고 새로 응시"}</button>
+            : <p className="qb-exam-restart-note">응시 기회를 모두 써서 새로 응시할 수 없어요.</p>}
+        </div>
+        <div className="qb-exam-restart-option" aria-labelledby="exam-restart-clear" aria-describedby="exam-restart-clear-text">
+          <h4 id="exam-restart-clear"><ListRestart size={15} aria-hidden="true" /> 이 응시에서 지우고 다시 풀기</h4>
+          <p id="exam-restart-clear-text">
+            답안, 필기·형광펜, 메모, 다시 볼 문항 표시를 모두 지워요. 제출하지 않고 이 응시 안에서 다시 풀어요.
+            {attempt.expiresAt ? " 남은 시간은 그대로 흘러가요." : ""}
+            {oneByOne && Object.keys(checked).length ? ` 이미 채점한 ${Object.keys(checked).length}문항은 그대로 남아요.` : ""}
+            {" "}지운 내용은 되돌릴 수 없어요.
+          </p>
+          <button type="button" className="qb-exam-button qb-exam-danger" disabled={resetting || restarting} onClick={reset}>{resetting ? "지우는 중…" : "모두 지우고 다시 풀기"}</button>
+        </div>
       </div>
     </section>}
     {confirm && <section className="qb-exam-confirm qb-exam-panel qb-reveal" role="alertdialog" aria-labelledby="exam-submit-title" aria-describedby="exam-submit-description" onKeyDown={event => event.key === "Escape" && !submitting && setConfirm(false)}>

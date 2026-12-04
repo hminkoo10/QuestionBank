@@ -1,7 +1,7 @@
 "use client";
 
 import {useCallback, useEffect, useRef, useState} from "react";
-import {ArrowLeft, ArrowRight, CalendarDays, ClipboardList, Clock3, Copy, Download, FileText, ListChecks, NotebookPen, Plus, RefreshCw, RotateCcw, Search, Sparkles, Trash2} from "lucide-react";
+import {ArrowLeft, ArrowRight, CalendarDays, CircleAlert, ClipboardList, Clock3, Copy, Download, FileText, ListChecks, NotebookPen, Plus, RefreshCw, RotateCcw, Search, Sparkles, Trash2} from "lucide-react";
 import ExamAttempt, {AttemptReview} from "./ExamAttempt";
 import ExamEditor from "./ExamEditor";
 import ExamPdfViewer from "./ExamPdfViewer.jsx";
@@ -341,32 +341,39 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
     if (result) onRemoved();
   }
 
-  // A practice exam without a time limit starts at once; with one, students confirm first as for an exam.
-  const startLabel = practice ? attempts.length ? "다시 풀기" : "모의시험 시작" : "시험 시작";
-  const begin = each => perform("start", "", () => onBegin({oneByOne: each}));
+  // 응시하기 and 한 문제씩 풀기 start from the beginning; with an attempt in progress, that one is
+  // handed in as it stands (이어서 하기 goes on with it). A practice exam without a time limit and
+  // nothing in progress starts at once; otherwise the student confirms first.
+  const begin = each => perform("start", "", () => onBegin({oneByOne: each, restarting: running?.id}));
   function requestStart(each = false) {
     setOneByOne(each);
-    if (practice && !exam.settings.durationMinutes) begin(each);
+    if (practice && !exam.settings.durationMinutes && !running) begin(each);
     else setConfirming(true);
   }
+  const confirmsStart = !(practice && !exam.settings.durationMinutes) || Boolean(running);
 
   return <div className="qb-exam-workspace">
     <header className="qb-exam-page-heading">
       <div><button type="button" className="qb-exam-back" onClick={onBack}><ArrowLeft size={16} /> 시험 목록</button><div className="qb-exam-card-title"><h2>{exam.title}</h2>{practice && <PracticeTag />}<span className={`qb-exam-tag qb-exam-state-${state}`}>{stateLabel}</span></div><p>{exam.subjectLabel || exam.subject} · {classroom.name}</p></div>
       <div className="qb-exam-inline-actions">
         {canManage && <button type="button" className="qb-exam-button qb-exam-primary" onClick={onEdit}>시험 편집</button>}
-        {Boolean(running) && <button type="button" className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} onClick={() => perform("resume", "", () => onView(running.id))}>이어서 응시 <ArrowRight size={16} /></button>}
-        {!running && startable && allowsOneByOne(exam.settings) && <button type="button" className="qb-exam-button qb-exam-one-by-one" disabled={Boolean(pending)} onClick={() => requestStart(true)}
-          title="한 문제를 풀고 다음을 누르면 바로 채점하고 해설을 보여 줘요">
+        {startable && allowsOneByOne(exam.settings) && <button type="button" className="qb-exam-button qb-exam-one-by-one" disabled={Boolean(pending)} onClick={() => requestStart(true)}
+          aria-expanded={confirmsStart ? confirming && oneByOne : undefined} aria-controls={confirmsStart ? "qb-exam-start-confirm" : undefined}
+          title={running ? "풀던 응시를 제출하고, 처음부터 한 문제씩 풀어요" : "한 문제를 풀고 다음을 누르면 바로 채점하고 해설을 보여 줘요"}>
           <ListChecks size={16} aria-hidden="true" /> 한 문제씩 풀기
         </button>}
-        {!running && startable && <button type="button" ref={startButton} className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} aria-expanded={practice && !exam.settings.durationMinutes ? undefined : confirming} aria-controls={practice && !exam.settings.durationMinutes ? undefined : "qb-exam-start-confirm"} onClick={() => requestStart(false)}>
-          {pending === "start" ? "시작하는 중…" : <>{practice && attempts.length > 0 && <RotateCcw size={15} />}{startLabel} <ArrowRight size={16} /></>}
+        {startable && <button type="button" ref={startButton} className={`qb-exam-button${running ? "" : " qb-exam-primary"}`} disabled={Boolean(pending)}
+          aria-expanded={confirmsStart ? confirming && !oneByOne : undefined} aria-controls={confirmsStart ? "qb-exam-start-confirm" : undefined}
+          title={running ? "풀던 응시를 제출하고, 처음부터 새로 풀어요" : undefined} onClick={() => requestStart(false)}>
+          {pending === "start" && !confirming ? "시작하는 중…" : <>{running ? <RotateCcw size={15} aria-hidden="true" /> : null}응시하기{running ? null : <ArrowRight size={16} />}</>}
         </button>}
+        {Boolean(running) && <button type="button" className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} onClick={() => perform("resume", "", () => onView(running.id))}
+          title="풀던 응시를 그대로 이어서 풀어요">이어서 하기 <ArrowRight size={16} /></button>}
       </div>
     </header>
-    {confirming && !running && startable && <section id="qb-exam-start-confirm" className="qb-exam-panel qb-exam-start-confirm qb-reveal" aria-labelledby="qb-exam-start-title" onKeyDown={event => event.key === "Escape" && cancelStart()}>
-      <h3 id="qb-exam-start-title" ref={confirmHeading} tabIndex={-1}>{oneByOne ? "한 문제씩 풀기를 시작할까요?" : practice ? "모의시험을 시작할까요?" : "시험을 시작할까요?"}</h3>
+    {confirming && startable && <section id="qb-exam-start-confirm" className="qb-exam-panel qb-exam-start-confirm qb-reveal" aria-labelledby="qb-exam-start-title" onKeyDown={event => event.key === "Escape" && cancelStart()}>
+      <h3 id="qb-exam-start-title" ref={confirmHeading} tabIndex={-1}>{running ? oneByOne ? "처음부터 한 문제씩 풀까요?" : "처음부터 새로 응시할까요?" : oneByOne ? "한 문제씩 풀기를 시작할까요?" : practice ? "모의시험을 시작할까요?" : "시험을 시작할까요?"}</h3>
+      {running && <p className="qb-exam-start-warning" role="note"><CircleAlert size={16} aria-hidden="true" /><span>풀던 응시는 지금까지 쓴 답으로 제출하고 끝나요. 이어서 풀려면 <b>이어서 하기</b>를 눌러 주세요.</span></p>}
       <ul>
         {Number.isFinite(numberQuestions) && <li><strong>문항</strong>{numberQuestions}개</li>}
         <li><strong>제한 시간</strong>{exam.settings.durationMinutes ? `${exam.settings.durationMinutes}분 · 시작하면 바로 시간이 흐릅니다` : "없음"}</li>
@@ -379,7 +386,7 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
         : `답안은 입력할 때마다 저장되고, 제출하기 전까지 고칠 수 있습니다.${practice ? " 제출하면 바로 점수와 해설을 볼 수 있습니다." : ""}`}</p>
       <div className="qb-exam-inline-actions">
         <button type="button" className="qb-exam-button" onClick={cancelStart}>취소</button>
-        <button type="button" className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} onClick={() => begin(oneByOne)}>{pending === "start" ? "시작하는 중…" : "시작하기"} <ArrowRight size={16} /></button>
+        <button type="button" className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} onClick={() => begin(oneByOne)}>{pending === "start" ? "시작하는 중…" : running ? "제출하고 새로 시작" : "시작하기"} <ArrowRight size={16} /></button>
       </div>
     </section>}
     {error && <p className="qb-exam-error" role="alert">{error}</p>}
@@ -430,7 +437,7 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
         {attempts.map((attempt, index) => <div className="qb-exam-history-row" key={attempt.id}>
           <span><strong>{attempts.length - index}회차</strong>{attempt === bestAttempt && <span className="qb-exam-tag qb-exam-state-open qb-exam-best-tag">최고</span>}<small>{dateText(attempt.startedAt)}</small></span>
           <span>{attempt.status === "active" ? "응시 중" : attempt.resultsVisible && attempt.score != null ? `${attempt.score} / ${attempt.maxScore}점` : "제출 완료"}</span>
-          <button type="button" className="qb-exam-button" disabled={Boolean(pending)} onClick={() => perform("view", "", () => onView(attempt.id))}>{attempt.status === "active" ? "이어서 응시" : "결과 보기"}</button>
+          <button type="button" className="qb-exam-button" disabled={Boolean(pending)} onClick={() => perform("view", "", () => onView(attempt.id))}>{attempt.status === "active" ? "이어서 하기" : "결과 보기"}</button>
         </div>)}
       </section>}
     </>}
@@ -478,9 +485,12 @@ function ClassExams({classroom, api, notify}) {
     }
   }, [api, base, fallBackToIndex]);
 
-  const loadAttempt = useCallback(async (examId, attemptId, {record = true, oneByOne = false} = {}) => {
+  // `restarting`: the attempt in progress, handed in for a new one from the beginning.
+  const loadAttempt = useCallback(async (examId, attemptId, {record = true, oneByOne = false, restarting = null} = {}) => {
     const endpoint = `${base}/${examId}/attempts`;
-    const result = attemptId ? await api(`${endpoint}/${attemptId}`) : await api(endpoint, method("POST", oneByOne ? {oneByOne: true} : undefined));
+    const result = attemptId ? await api(`${endpoint}/${attemptId}`)
+      : restarting ? await api(`${endpoint}/${restarting}/restart`, method("POST", {oneByOne}))
+        : await api(endpoint, method("POST", oneByOne ? {oneByOne: true} : undefined));
     setView({name: "attempt", ...result});
     if (record) writeRoute({exam: examId, attempt: result.attempt.id});
   }, [api, base]);
@@ -547,7 +557,7 @@ function ClassExams({classroom, api, notify}) {
           view.name === "detail" ? <Details key={view.detail.exam.id} detail={view.detail} classroom={classroom} api={api} endpoint={`${base}/${view.detail.exam.id}`} notify={notify} onBack={back} onEdit={() => setView({name: "edit", exam: view.detail.exam})} onOpen={open} onRemoved={back} onBegin={options => loadAttempt(view.detail.exam.id, null, options)} onView={id => loadAttempt(view.detail.exam.id, id)} /> :
             view.attempt.status === "active" ? <ExamAttempt key={`${view.attempt.id}:${view.restarts ?? 0}`} exam={view.exam} attempt={view.attempt} api={api} endpoint={`${base}/${view.exam.id}`} onBack={next => leaveAttempt(view.exam.id, next)}
               onReset={result => {
-                // Switching 한 문제씩 풀기 replaces the attempt: the address follows, without a new history entry.
+                // 새로 응시하기 starts another attempt: the address follows, without a new history entry.
                 if (result.attempt.id !== view.attempt.id) writeRoute({exam: view.exam.id, attempt: result.attempt.id}, {push: false});
                 setView(current => ({name: "attempt", ...result, restarts: (current.restarts ?? 0) + 1}));
               }} /> :

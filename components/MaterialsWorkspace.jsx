@@ -891,6 +891,8 @@ function MaterialsView({ classroom, user, api, notify }) {
     try {
       const result = await api(route + '/' + id)
       setSelection(result.material)
+      // Opening it counts as reading it (the server notes that too).
+      setMaterials((list) => list?.map((item) => item.id === id && item.isNew ? { ...item, isNew: false } : item) ?? list)
       if (record) writeRoute({ material: id })
     } catch (reason) {
       notify(reason.message, 'error')
@@ -991,7 +993,7 @@ function MaterialsView({ classroom, user, api, notify }) {
           {visible.map((material, index) => {
             const { Icon, label } = typeDetails[material.type]
             return <button className="qb-material-tile" key={material.id} type="button" onClick={() => open(material.id)} aria-busy={loading === material.id || undefined} style={{ '--i': Math.min(index, 12) }}>
-              <span className="qb-tile-top"><span className={'qb-material-icon qb-icon-' + material.type}><Icon size={21} /></span>{manage ? <span className={'qb-small-tag' + (material.published ? ' qb-published' : '')}>{publishText(material.published)}</span> : <LearnerTag material={material} />}</span>
+              <span className="qb-tile-top"><span className={'qb-material-icon qb-icon-' + material.type}><Icon size={21} /></span><span className="qb-tile-tags">{material.isNew && <span className="qb-small-tag qb-tag-new">새 자료</span>}{manage ? <span className={'qb-small-tag' + (material.published ? ' qb-published' : '')}>{publishText(material.published)}</span> : <LearnerTag material={material} />}</span></span>
               <span className="qb-tile-body"><span className="qb-detail-type">{label}{material.type === 'cards' && ' · ' + (material.cardCount ?? material.cards?.length ?? 0) + '개'}</span><strong>{material.title}</strong>{material.description && <span className="qb-tile-description">{material.description}</span>}
                 <TileProgress material={material} manage={manage} studentCount={studentCount} /></span>
               <span className="qb-tile-footer"><span>{tileFooter(material)}</span> <ArrowRight size={17} /></span>

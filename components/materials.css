@@ -315,6 +315,18 @@
   color: #7a4a0c;
 }
 
+.qb-tile-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  justify-content: flex-end;
+}
+
+.qb-small-tag.qb-tag-new {
+  background: #e3eefb;
+  color: #1f62b8;
+}
+
 .qb-small-tag.qb-tag-overdue {
   background: #fbefec;
   color: #9a3a2a;

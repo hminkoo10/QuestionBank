@@ -74,7 +74,7 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
   }
 
   try {
-    for (const file of ['001-accounts.sql', '002-exams.sql', '003-materials.sql', '004-credential-epoch.sql', '006-card-study.sql', '009-card-modes.sql', '010-decimal-points.sql']) {
+    for (const file of ['001-accounts.sql', '002-exams.sql', '003-materials.sql', '004-credential-epoch.sql', '006-card-study.sql', '009-card-modes.sql', '010-decimal-points.sql', '021-material-news.sql']) {
       await query(await readFile(new URL(`../db/${file}`, import.meta.url), 'utf8'));
     }
     const teacher = await actor('teacher');
@@ -243,6 +243,25 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
     await fails(() => call(`${assignmentPath}/submissions`, {
       method: 'POST', cookie: student.cookie, input: { content: '재제출' },
     }), 409);
+
+    // 새 자료: what someone else published since the student joined, until the student opens it.
+    const news = async (cookie) => call(`${path}/news`, { cookie });
+    const studentNews = await news(student.cookie);
+    assert.equal(studentNews.count, 2);
+    assert.deepEqual(studentNews.materials.map((item) => [item.id, item.type]), [[assignment.id, 'assignment'], [pdf.id, 'pdf']]);
+    assert.equal((await news(teacher.cookie)).count, 0);
+    const isNew = Object.fromEntries((await call(path, { cookie: student.cookie })).materials.map((item) => [item.id, item.isNew]));
+    assert.deepEqual([isNew[deck.id], isNew[pdf.id], isNew[assignment.id]], [false, true, true]);
+    await call(pdfPath, { cookie: student.cookie });
+    assert.deepEqual((await news(student.cookie)).materials.map((item) => item.id), [assignment.id]);
+    // Published again after it was taken down, it is news once more; 모두 읽음 clears the class.
+    await call(`${pdfPath}/publish`, { method: 'POST', cookie: teacher.cookie, input: { published: false } });
+    await call(`${pdfPath}/publish`, { method: 'POST', cookie: teacher.cookie, input: { published: true } });
+    assert.equal((await news(student.cookie)).count, 2);
+    assert.deepEqual(await call(`${path}/news/read`, { method: 'POST', cookie: student.cookie }), { count: 0, materials: [] });
+    assert.equal((await news(student.cookie)).count, 0);
+    await fails(() => call(`${path}/news/read`, { cookie: student.cookie }), 405);
+    await fails(() => news(outsider.cookie), 404);
 
     // Any account may hold a token, but it only reaches classes the account teaches.
     const { token: studentToken } = await call('mcp/tokens', {

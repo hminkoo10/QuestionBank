@@ -306,7 +306,7 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
   const fails = (fn, status) => assert.rejects(fn, {status});
 
   try {
-    for (const name of ["001-accounts", "002-exams", "003-materials", "004-credential-epoch", "008-exam-documents", "013-ai-assistant", "014-one-by-one", "015-ai-warnings", "016-attempt-notes", "017-ai-log", "018-ai-log-limited", "019-ai-log-materials"]) {
+    for (const name of ["001-accounts", "002-exams", "003-materials", "004-credential-epoch", "008-exam-documents", "013-ai-assistant", "014-one-by-one", "015-ai-warnings", "016-attempt-notes", "017-ai-log", "018-ai-log-limited", "019-ai-log-materials", "020-class-themes", "021-material-news"]) {
       await query(await readFile(new URL("../db/" + name + ".sql", import.meta.url), "utf8"));
     }
     await query("INSERT INTO classes(id,name,visibility) VALUES ($1,'모의고사 클래스','private')", [classId]);
@@ -644,35 +644,39 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       assert.equal(plain.attempt.oneByOne, undefined);
       await fails(() => call(student, practicePath + "/attempts/" + plain.attempt.id + "/check", "POST", {questionId:"choice", answers:{}}), 409);
 
-      // Mid-attempt, the student switches to 한 문제씩 풀기 and back: each time what was done so far
-      // (answers, checked questions, notes) is discarded and a new attempt starts.
+      // From the exam page, 한 문제씩 풀기 or 응시하기 while an attempt is in progress starts over in
+      // that mode: the attempt in progress is handed in as it stands (notes and all stay with it).
       const plainPath = practicePath + "/attempts/" + plain.attempt.id;
       await call(student, plainPath, "PUT", {answers:{word:"bar baz"}});
       await call(student, plainPath + "/notes", "PUT", {notes:{[`qb:exam-memo:${plain.attempt.id}:word`]: "메모"}, flags:["word"], position:2});
-      await fails(() => call(classmate, plainPath + "/mode", "POST", {oneByOne:true}), 404);
-      await fails(() => call(student, plainPath + "/mode", "POST", {}), 400);
-      const switched = await call(student, plainPath + "/mode", "POST", {oneByOne:true});
+      await fails(() => call(classmate, plainPath + "/restart", "POST", {oneByOne:true}), 404);
+      await fails(() => call(student, plainPath + "/restart", "POST", {oneByOne:"yes"}), 400);
+      await fails(() => call(student, plainPath + "/mode", "POST", {oneByOne:true}), 404, "the attempt no longer switches mode in place");
+      const switched = await call(student, plainPath + "/restart", "POST", {oneByOne:true});
       assert.equal(switched.attempt.oneByOne, true);
       assert.notEqual(switched.attempt.id, plain.attempt.id);
       assert.deepEqual(switched.attempt.answers, {});
       assert.equal(switched.attempt.status, "active");
-      await fails(() => call(student, plainPath), 404, "the attempt switched from is gone");
-      const { rows: leftNotes } = await getPool().query("SELECT count(*)::integer AS count FROM exam_attempt_notes WHERE attempt_id = $1", [plain.attempt.id]);
-      assert.equal(leftNotes[0].count, 0, "its notes go with it");
+      const handedIn = (await call(student, plainPath)).attempt;
+      assert.equal(handedIn.status, "graded", "the attempt left is handed in");
+      assert.equal(handedIn.answers.word, "bar baz");
       const switchedPath = practicePath + "/attempts/" + switched.attempt.id;
-      assert.equal((await call(student, switchedPath + "/mode", "POST", {oneByOne:true})).attempt.id, switched.attempt.id, "already in that mode: nothing changes");
       await call(student, switchedPath + "/check", "POST", {questionId:"word", answers:{word:"bar baz"}});
-      const back = await call(student, switchedPath + "/mode", "POST", {oneByOne:false});
+      // Without a mode the new attempt keeps the old one's.
+      const again = await call(student, switchedPath + "/restart", "POST");
+      assert.equal(again.attempt.oneByOne, true);
+      const back = await call(student, practicePath + "/attempts/" + again.attempt.id + "/restart", "POST", {oneByOne:false});
       assert.equal(back.attempt.oneByOne, undefined);
       assert.deepEqual(back.attempt.answers, {});
-      assert.equal(back.attempt.checked, undefined, "the checked questions are discarded too");
+      assert.equal(back.attempt.checked, undefined);
+      assert.equal((await call(student, switchedPath)).attempt.grades.word.score, 2, "the checked answer was handed in");
 
-      // A submitted attempt cannot be switched; nor can a regular exam's.
+      // A submitted attempt cannot be started over; nor can a regular exam go to 한 문제씩 풀기.
       await call(student, practicePath + "/attempts/" + back.attempt.id + "/submit", "POST", {answers:{}});
-      await fails(() => call(student, practicePath + "/attempts/" + back.attempt.id + "/mode", "POST", {oneByOne:true}), 409);
+      await fails(() => call(student, practicePath + "/attempts/" + back.attempt.id + "/restart", "POST", {oneByOne:true}), 409);
       const exam = await call(student, "/" + regular.id + "/attempts", "POST");
-      await fails(() => call(student, "/" + regular.id + "/attempts/" + exam.attempt.id + "/mode", "POST", {oneByOne:true}), 400);
-      assert.equal((await call(student, "/" + regular.id + "/attempts/" + exam.attempt.id)).attempt.status, "active", "a refused switch keeps the attempt");
+      await fails(() => call(student, "/" + regular.id + "/attempts/" + exam.attempt.id + "/restart", "POST", {oneByOne:true}), 400);
+      assert.equal((await call(student, "/" + regular.id + "/attempts/" + exam.attempt.id)).attempt.status, "active", "a refused start keeps the attempt");
 
       // Teachers may turn 한 문제씩 풀기 off for a practice exam: it can neither start nor be switched to.
       const whole = (await call(teacher, "", "POST", {...examInput, title:"한 번에만", settings:{mode:"practice", oneByOne:false}})).exam;
@@ -684,7 +688,7 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       const emptyPost = async (route) => (await routes({request:new Request("https://test.example/api/" + base + route, {method:"POST", body:"", headers:{cookie:student.cookie}})}, (base + route).split("/"))).json();
       const wholeAttempt = await emptyPost("/" + whole.id + "/attempts");
       assert.equal(wholeAttempt.attempt.status, "active", "an attempt starts from an empty body");
-      await fails(() => call(student, "/" + whole.id + "/attempts/" + wholeAttempt.attempt.id + "/mode", "POST", {oneByOne:true}), 400);
+      await fails(() => call(student, "/" + whole.id + "/attempts/" + wholeAttempt.attempt.id + "/restart", "POST", {oneByOne:true}), 400);
       assert.equal((await call(student, "/" + whole.id + "/attempts/" + wholeAttempt.attempt.id)).attempt.status, "active");
       assert.equal((await emptyPost("/" + whole.id + "/attempts/" + wholeAttempt.attempt.id + "/submit")).attempt.status, "graded", "and is submitted from one");
     });
@@ -731,6 +735,47 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       const kept = await call(student, onePath + "/reset", "POST", {});
       assert.deepEqual(kept.attempt.answers, {word:"bar baz"});
       assert.ok(Object.hasOwn(kept.attempt.checked, "word"));
+    });
+
+    await t.test("처음부터 다시 응시 hands the attempt in and starts a new one, while attempts are left", async () => {
+      const twice = (await call(teacher, "", "POST", {...examInput, title:"두 번 응시", settings:{...examInput.settings, maxAttempts:2, durationMinutes:30}})).exam;
+      const twicePath = "/" + twice.id;
+      await call(teacher, twicePath + "/publish", "POST");
+      const first = await call(student, twicePath + "/attempts", "POST");
+      assert.equal(first.attempt.newAttempts, 1, "one more attempt after this one");
+      const firstPath = twicePath + "/attempts/" + first.attempt.id;
+      await call(student, firstPath, "PUT", {answers:{word:"bar"}});
+      await call(student, firstPath + "/notes", "PUT", {notes:{[`qb:exam-memo:${first.attempt.id}:word`]: "메모"}, flags:[], position:0});
+      await fails(() => call(classmate, firstPath + "/restart", "POST", {}), 404);
+
+      // The answers on the screen go in with the attempt left behind.
+      const second = await call(student, firstPath + "/restart", "POST", {answers:{word:"bar baz"}});
+      assert.notEqual(second.attempt.id, first.attempt.id);
+      assert.equal(second.attempt.status, "active");
+      assert.deepEqual(second.attempt.answers, {});
+      assert.equal(second.attempt.workspace, null, "the new attempt starts blank");
+      assert.equal(second.attempt.newAttempts, 0);
+      const handedIn = await call(student, firstPath);
+      assert.notEqual(handedIn.attempt.status, "active");
+      assert.equal(handedIn.attempt.answers.word, "bar baz");
+      const { rows: notesLeft } = await getPool().query("SELECT count(*)::integer AS count FROM exam_attempt_notes WHERE attempt_id = $1", [first.attempt.id]);
+      assert.equal(notesLeft[0].count, 0);
+      await fails(() => call(student, firstPath + "/restart", "POST", {}), 409);
+
+      // No attempt left: the one in progress stays as it is.
+      const secondPath = twicePath + "/attempts/" + second.attempt.id;
+      await call(student, secondPath, "PUT", {answers:{word:"foo"}});
+      await fails(() => call(student, secondPath + "/restart", "POST", {answers:{word:"bar"}}), 409);
+      const still = await call(student, secondPath);
+      assert.equal(still.attempt.status, "active");
+      assert.deepEqual(still.attempt.answers, {word:"foo"});
+      assert.equal(still.attempt.newAttempts, 0);
+
+      // A teacher trying the exam has no limit.
+      const own = await call(teacher, twicePath + "/attempts", "POST");
+      assert.equal(own.attempt.newAttempts, null);
+      const again = await call(teacher, twicePath + "/attempts/" + own.attempt.id + "/restart", "POST", {});
+      assert.notEqual(again.attempt.id, own.attempt.id);
     });
 
     await t.test("서술형 AI 채점 grades essays against the rubric after submission and teachers stay in charge", async () => {

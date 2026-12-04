@@ -116,6 +116,20 @@ test('account lifecycle, class access, ownership, requests, and invitations', { 
       name: '국어 비공개반', visibility: 'private',
     }, status: 201 });
     assert.deepEqual((await call('classes?search=수학', { cookie: studentCookie })).body.classes.map(row => row.id), [classroom.id]);
+    // A class's subject and color: chosen by its teacher, or (null) guessed from its name.
+    assert.deepEqual([classroom.subject, classroom.color], [null, null]);
+    const themed = await call(`classes/${privateClass.id}`, { cookie: teacherCookie, method: 'PATCH', input: { subject: 'korean', color: 'teal' } });
+    assert.deepEqual([themed.body.class.subject, themed.body.class.color, themed.body.class.name], ['korean', 'teal', '국어 비공개반']);
+    await mustFail(() => call(`classes/${privateClass.id}`, { cookie: teacherCookie, method: 'PATCH', input: { subject: 'alchemy' } }), 400);
+    await mustFail(() => call(`classes/${privateClass.id}`, { cookie: teacherCookie, method: 'PATCH', input: { color: '#ff0000' } }), 400);
+    const unthemed = await call(`classes/${privateClass.id}`, { cookie: teacherCookie, method: 'PATCH', input: { color: '' } });
+    assert.deepEqual([unthemed.body.class.subject, unthemed.body.class.color], ['korean', null]);
+    const { body: { class: englishClass } } = await call('classes', { cookie: teacherCookie, method: 'POST', input: {
+      name: '영문법 기초', subject: 'english', color: 'violet',
+    }, status: 201 });
+    assert.deepEqual([englishClass.subject, englishClass.color], ['english', 'violet']);
+    await mustFail(() => call('classes', { cookie: teacherCookie, method: 'POST', input: { name: '잘못된 색', color: 'gold' } }), 400);
+    await query('DELETE FROM classes WHERE id = $1', [englishClass.id]);
     await mustFail(() => call(`classes/${privateClass.id}`, { cookie: studentCookie }), 404);
     await mustFail(() => call(`classes/${privateClass.id}/join`, { cookie: studentCookie, method: 'POST' }), 404);
 
@@ -167,6 +181,17 @@ test('account lifecycle, class access, ownership, requests, and invitations', { 
     await query('INSERT INTO assignment_submissions (material_id, student_id, content) VALUES ($1, $2, $3)', [todoAssignmentId, studentId, '제출']);
     assert.equal(await todoFor(studentCookie), null);
     assert.deepEqual(await todoFor(teacherCookie), { toGrade: 1 });
+    // A material the teacher has just published is news on the student's card, not the teacher's.
+    const { rows: [{ id: teacherId }] } = await query("SELECT user_id AS id FROM class_members WHERE class_id = $1 AND role = 'owner'", [privateClass.id]);
+    const newsId = randomUUID();
+    await query(
+      "INSERT INTO class_materials (id, class_id, type, title, published, published_at, created_by) VALUES ($1, $2, 'notice', '새 공지', true, now() + interval '1 second', $3)",
+      [newsId, privateClass.id, teacherId],
+    );
+    assert.deepEqual(await todoFor(studentCookie), { news: 1 });
+    assert.deepEqual(await todoFor(teacherCookie), { toGrade: 1 });
+    await query('INSERT INTO material_reads (material_id, user_id, read_at) VALUES ($1, $2, now() + interval \'2 seconds\')', [newsId, studentId]);
+    assert.equal(await todoFor(studentCookie), null);
 
     const { body: { invite: shareable } } = await call(`classes/${classroom.id}/invites`, { cookie: adminCookie, method: 'POST',
       input: { role: 'teacher', expiresInHours: 24 }, status: 201,

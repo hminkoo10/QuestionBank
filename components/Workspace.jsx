@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
-  ArrowLeft, ArrowRight, BookOpen, Check, ChevronRight, CircleAlert, ClipboardList,
+  ArrowLeft, ArrowRight, BellDot, BookOpen, Check, ChevronRight, CircleAlert, ClipboardList,
   Compass, Keyboard, Layers3, LogOut, Plus, Search, Settings,
   ShieldCheck, SquareStack, Users, Workflow, X,
 } from 'lucide-react';
@@ -11,6 +11,7 @@ import MotionSkeleton from './MotionSkeleton.jsx';
 import MotionSetting from './MotionSetting.jsx';
 import InstallApp from './InstallApp.jsx';
 import { VisibilityCaption, VisibilityField } from './classVisibility.jsx';
+import { ClassIcon, ClassThemeFields, themeStyle } from './ClassTheme.jsx';
 import { mayLeaveWorkspace } from './workspaceNavigation.js';
 import { readRoute, RouteProvider, settleHistory, useHistoryNavigation, useStartingRoute, writeRoute } from './urlState.js';
 import { homeRoute } from '../lib/routes.js';
@@ -205,6 +206,7 @@ function PasswordForm({ user, onChange, notify, onLogout }) {
 function todoItems(todo) {
   if (!todo) return [];
   return [
+    todo.news && `새 자료 ${todo.news}`,
     todo.exams && `응시할 시험 ${todo.exams}`,
     todo.assignments && `제출할 과제 ${todo.assignments}`,
     todo.toGrade && `채점 대기 ${todo.toGrade}`,
@@ -216,14 +218,14 @@ function ClassCard({ classroom, onOpen, onJoin, index = 0 }) {
   const member = classroom.role || classroom.canManage;
   const todos = todoItems(classroom.todo);
   return (
-    <article className="qb-class-card" style={{ '--i': Math.min(index, 12) }}>
+    <article className="qb-class-card" style={{ '--i': Math.min(index, 12), ...themeStyle(classroom) }}>
       <div className="qb-class-top">
-        <span className="qb-class-icon"><BookOpen size={22} strokeWidth={1.8} /></span>
+        <span className="qb-class-icon"><ClassIcon classroom={classroom} /></span>
         <span className="qb-class-caption"><VisibilityCaption value={classroom.visibility} /></span>
       </div>
       <h3>{classroom.name}</h3>
       {classroom.description && <p>{classroom.description}</p>}
-      {todos.length > 0 && <ul className="qb-class-todos" aria-label="할 일">{todos.map(text => <li key={text}>{text}</li>)}</ul>}
+      {todos.length > 0 && <ul className="qb-class-todos" aria-label="할 일">{todos.map(text => <li key={text} className={text.startsWith('새 자료') ? 'qb-todo-news' : undefined}>{text}</li>)}</ul>}
       <div className="qb-class-bottom">
         {member ? (
           <><span>{roleNames[classroom.role] || '관리자'}</span><button onClick={() => onOpen(classroom)} className="qb-link qb-class-card-action" aria-label={`${classroom.name} 열기`}>클래스 열기 <ArrowRight size={15} /></button></>
@@ -337,6 +339,10 @@ function ClassPage({ classroom, user, notify, updateClass, goBack, onLeave, onDe
   const [leaving, setLeaving] = useState(false);
   // The owner hands the class to another teacher first (구성원 → 소유권 넘기기).
   const canLeave = Boolean(classroom.role) && classroom.role !== 'owner';
+  // 새 자료: materials posted since the member last looked; opening one from the notice opens
+  // the materials tab on it (a new key, so it reads the address afresh).
+  const [news, setNews] = useState(null);
+  const [materialsKey, setMaterialsKey] = useState(0);
 
   async function leave() {
     if (!mayLeaveWorkspace()) return;
@@ -395,6 +401,32 @@ function ClassPage({ classroom, user, notify, updateClass, goBack, onLeave, onDe
     return true;
   }, [tab]);
 
+  // Read again on leaving the materials tab, where opening a material marks it as read.
+  const onMaterials = tab === 'materials';
+  useEffect(() => {
+    if (!classroom.role || onMaterials) return undefined;
+    let live = true;
+    api(`/api/classes/${classroom.id}/materials/news`).then(result => live && setNews(result)).catch(() => {});
+    return () => { live = false; };
+  }, [classroom.id, classroom.role, onMaterials]);
+
+  function openNews(materialId) {
+    if (!mayLeaveWorkspace()) return;
+    setDirection(classTabs.findIndex(item => item.id === 'materials') > classTabs.findIndex(item => item.id === tab) ? 1 : -1);
+    writeRoute({ tab: 'materials', exam: null, attempt: null, material: materialId });
+    setSelected('materials');
+    setMaterialsKey(value => value + 1);
+  }
+
+  async function readAllNews() {
+    setNews({ count: 0, materials: [] });
+    try {
+      await api(`/api/classes/${classroom.id}/materials/news/read`, { method: 'POST' });
+    } catch (error) {
+      notify(error.message, 'error');
+    }
+  }
+
   // Fetch the other tabs' code while the page is idle, so the first visit to a tab does not
   // wait on a download behind a loading skeleton.
   useEffect(() => {
@@ -441,11 +473,25 @@ function ClassPage({ classroom, user, notify, updateClass, goBack, onLeave, onDe
   return (
     <>
       <div className="qb-breadcrumb"><button className="qb-link" onClick={goBack}><ArrowLeft size={14} /> 내 클래스</button><ChevronRight size={14} /><span>{classroom.name}</span></div>
-      <header className="qb-page-heading qb-class-heading">
-        <div className="qb-heading-icon"><BookOpen size={24} strokeWidth={1.7} /></div>
+      <header className="qb-page-heading qb-class-heading" style={themeStyle(classroom)}>
+        <div className="qb-heading-icon"><ClassIcon classroom={classroom} size={24} strokeWidth={1.7} /></div>
         <div><h1>{classroom.name}</h1>{classroom.description && <p>{classroom.description}</p>}</div>
         {canLeave && <button type="button" className="qb-button small qb-leave-class" disabled={leaving} onClick={leave}><LogOut size={14} /> {leaving ? '나가는 중…' : '클래스 나가기'}</button>}
       </header>
+      {news?.count > 0 && !onMaterials && <aside className="qb-news" aria-label="새 학습 자료 알림">
+        <span className="qb-news-icon" aria-hidden="true"><BellDot size={19} /></span>
+        <div className="qb-news-body">
+          <strong>새 학습 자료가 {news.count}개 올라왔어요</strong>
+          <ul>
+            {news.materials.slice(0, 3).map(item => <li key={item.id}><button type="button" className="qb-link" onClick={() => openNews(item.id)}>{item.title}</button></li>)}
+            {news.count > 3 && <li className="qb-news-more">외 {news.count - 3}개</li>}
+          </ul>
+        </div>
+        <div className="qb-news-actions">
+          <button type="button" className="qb-button small" onClick={() => openNews(null)}>학습 자료 보기</button>
+          <button type="button" className="qb-icon-button" aria-label="새 자료 알림 닫기 (모두 읽음으로 표시)" title="모두 읽음으로 표시하고 닫기" onClick={readAllNews}><X size={17} /></button>
+        </div>
+      </aside>}
       <div className="qb-tabs" ref={tabList} role="tablist" aria-label="클래스 메뉴" onKeyDown={navigateTabs}>
         {visibleTabs.map(({ id, label, icon: Icon }, index) => (
           <button type="button" key={id} ref={node => {
@@ -454,6 +500,7 @@ function ClassPage({ classroom, user, notify, updateClass, goBack, onLeave, onDe
           }} id={`qb-tab-${id}`} role="tab" aria-selected={tab === id} aria-controls={`qb-panel-${id}`}
             tabIndex={tab === id ? 0 : -1} aria-keyshortcuts={`Alt+${index + 1}`} onClick={() => chooseTab(id)}>
             <Icon size={16} />{label}
+            {id === 'materials' && !onMaterials && news?.count > 0 && <span className="qb-tab-badge" aria-label={`새 자료 ${news.count}개`}>{news.count}</span>}
           </button>
         ))}
         <span className="qb-tab-indicator" ref={indicator} aria-hidden="true" />
@@ -463,7 +510,7 @@ function ClassPage({ classroom, user, notify, updateClass, goBack, onLeave, onDe
           style={tab === id ? { '--qb-tab-direction': direction } : undefined}>
           {tab === id && <>
             {id === 'exams' && <ExamWorkspace classroom={classroom} user={user} api={api} notify={notify} />}
-            {id === 'materials' && <MaterialsWorkspace classroom={classroom} user={user} api={api} notify={notify} />}
+            {id === 'materials' && <MaterialsWorkspace key={materialsKey} classroom={classroom} user={user} api={api} notify={notify} />}
             {id === 'people' && <ClassPeople classroom={classroom} user={user} api={api} notify={notify} />}
             {id === 'settings' && <ClassSettings classroom={classroom} api={api} notify={notify} onSave={updateClass} onDelete={onDelete} />}
           </>}
@@ -525,6 +572,7 @@ export default function Workspace({ initialUser, initialRoute = homeRoute, initi
   }, [shownClass]);
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState('');
   const searchField = useRef(null);
   const helpDialog = useRef(null);
   const notify = useCallback((message, type = 'success') => setToast({ message, type, id: ++toastSequence.current }), []);
@@ -674,6 +722,7 @@ export default function Workspace({ initialUser, initialRoute = homeRoute, initi
       const body = Object.fromEntries(new FormData(event.currentTarget));
       const { class: item } = await api('/api/classes', { method: 'POST', body });
       setCreateOpen(false);
+      setNewName('');
       setRevision(value => value + 1);
       navigate('classes', item);
       notify('클래스를 만들었습니다.');
@@ -776,8 +825,9 @@ export default function Workspace({ initialUser, initialRoute = homeRoute, initi
                   <h2>새 클래스</h2>
                   <p className="qb-hint">만든 클래스에서는 내가 선생님(소유자)이 됩니다. 학생은 공개 범위에 따라 클래스 찾기에서 들어오거나, 구성원 메뉴의 초대 링크로 부를 수 있습니다.</p>
                   <form className="qb-form" onSubmit={createClass}>
-                    <label>클래스 이름<input name="name" required maxLength="100" /></label>
+                    <label>클래스 이름<input name="name" required maxLength="100" onChange={event => setNewName(event.target.value)} /></label>
                     <label>설명<textarea name="description" rows={3} maxLength="1000" /></label>
+                    <ClassThemeFields name={newName} />
                     <VisibilityField defaultValue="private" />
                     <div className="qb-actions"><button className="qb-button primary" disabled={creating}>클래스 만들기</button><button type="button" className="qb-button" onClick={() => setCreateOpen(false)}>취소</button></div>
                   </form>
