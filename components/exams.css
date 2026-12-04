@@ -474,7 +474,8 @@
 .qb-exam-attempt-paper .qb-exam-question-body { display: grid; gap: 15px; min-width: 0; }
 .qb-exam-passage { border: 1px solid var(--exam-border); border-radius: 8px; padding: 13px; background: var(--exam-canvas); }
 .qb-exam-passage h4 { margin-bottom: 6px; color: var(--exam-muted); }
-.qb-exam-figure img { display: block; max-width: 100%; max-height: 380px; width: auto; height: auto; object-fit: contain; }
+/* A question's picture sits in the middle of its column, as on the PDF and in the editor's preview. */
+.qb-exam-figure img { display: block; max-width: 100%; max-height: 380px; width: auto; height: auto; margin-inline: auto; object-fit: contain; }
 .qb-exam-attempt-choices label {
   display: flex;
   align-items: start;
@@ -901,7 +902,6 @@ html[data-motion=reduce] :is(.qb-exam-retry-feedback h4 svg, .qb-exam-retry-meda
 .qb-exam-sheet-body .qb-exam-table-wrap table { font-family: var(--exam-serif); font-size: .94em; }
 .qb-exam-sheet-body .qb-exam-table-wrap td { padding: .4em .7em; border-color: color-mix(in srgb, var(--exam-print) 60%, transparent); text-align: center; vertical-align: middle; }
 .qb-exam-sheet-body .qb-exam-table-wrap tr:first-child td { background: #f1f1ef; font-family: var(--exam-sans); font-weight: 600; }
-.qb-exam-sheet-body .qb-exam-figure img { margin-inline: auto; }
 
 /* Results and retry: the answer, key and explanation read in the paper's face too. */
 .qb-exam-sheet-body > dl { gap: 8px; margin-top: 2px; padding-top: 14px; }

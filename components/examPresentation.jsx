@@ -214,6 +214,18 @@ export function ChoiceList({question}) {
 }
 
 // A submitted answer or answer key: code stays verbatim, everything else renders math and inline code.
+// The answer key: a short answer's accepted forms, or a single-choice question's accepted answers (중복 정답), read "또는".
+export function keyText(question) {
+  const correct = question.correct ?? [];
+  if (question.type === "short") return correct.join(" 또는 ");
+  if (question.type === "single" && correct.length > 1) return correct.map(index => answerText(question, [index])).join(" 또는 ") + " (중복 정답)";
+  return answerText(question, correct);
+}
+
+export function KeyText({question}) {
+  return <ExamText>{keyText(question)}</ExamText>;
+}
+
 export function AnswerText({question, answer}) {
   const text = answerText(question, answer);
   return question.type === "code" && text !== "미응답" ? <pre className="qb-exam-answer-code"><code>{text}</code></pre> : <ExamText>{text}</ExamText>;
@@ -273,7 +285,7 @@ export function QuestionBody({question, passage, annotationKey, number, instruct
     <ExamText passage>{question.passage}</ExamText>
   </ReadingPassage>;
   if (annotationKey) {
-    const ink = <InkSurface key={question.id} storageKey={`${annotationKey}:sheet:${question.id}`} className="qb-exam-question-ink" label="문항">
+    const ink = <InkSurface key={question.id} storageKey={`${annotationKey}:sheet:${question.id}`} className="qb-exam-question-ink" label="문항" scratch>
       <QuestionContent question={question} number={number} points={points}>{own}</QuestionContent>
       {children}
     </InkSurface>;

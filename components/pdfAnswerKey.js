@@ -78,7 +78,6 @@ function parseLine(raw, index) {
     throw new Error("선택지 번호는 ①~⑫ 또는 1~12를 사용하세요. 숫자 단답은 단답: 뒤에 적으세요.");
   }
   type ??= manual || detected?.length === 1 ? "single" : detected ? "multiple" : "short";
-  if (type === "single" && detected?.length > 1) throw new Error("객관식 정답은 한 개만 선택할 수 있습니다.");
   if ((type === "essay" || type === "code") && !manual) throw new Error("서술형과 코드는 배점만 입력하고 상세 설정에서 채점 기준을 추가하세요.");
   const correct = manual || type === "essay" || type === "code" ? []
     : isChoiceType(type) ? detected

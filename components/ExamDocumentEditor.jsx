@@ -65,9 +65,17 @@ function MoveButton({icon: Icon, label, onClick, disabled}) {
 function ObjectiveKey({question, update, label}) {
   const selected = question.correct ?? [];
   const choices = question.choices?.length ? question.choices : pdfChoices();
+  const single = question.type === "single";
+  // 중복 정답: a single-choice question that accepts several answers.
+  const [severalFor, setSeveralFor] = useState(null);
+  const several = single && (selected.length > 1 || severalFor === question.id);
   function choose(index) {
     if (selected.includes(index)) update({correct: selected.filter(value => value !== index)});
-    else update({correct: question.type === "single" ? [index] : [...selected, index].sort((a, b) => a - b)});
+    else update({correct: single && !several ? [index] : [...selected, index].sort((a, b) => a - b)});
+  }
+  function setSeveral(on) {
+    setSeveralFor(on ? question.id : null);
+    if (!on && selected.length > 1) update({correct: selected.slice(0, 1)});
   }
   return <div className="qb-pdf-objective" aria-label={label + " 정답"}>
     <div className="qb-pdf-choice-buttons">
@@ -81,6 +89,7 @@ function ObjectiveKey({question, update, label}) {
         {Array.from({length: 11}, (_, index) => index + 2).map(count => <option key={count} value={count}>{count}개</option>)}
       </select>
     </label>
+    {single && <label className="qb-exam-check" title="표시한 정답 중 하나만 골라도 맞아요"><input type="checkbox" aria-label={label + " 중복 정답 인정"} checked={several} onChange={event => setSeveral(event.target.checked)} /> 중복 정답</label>}
     {!selected.length && <span className="qb-exam-muted">수동 채점</span>}
   </div>;
 }

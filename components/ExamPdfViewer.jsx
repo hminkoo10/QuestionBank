@@ -1,6 +1,7 @@
 'use client';
 
 import { Fragment, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { ChevronLeft, ChevronRight, Download, Eraser, FileText, Hand, Highlighter, Minus, PenLine, Plus, Redo2, Undo2 } from 'lucide-react';
 import PdfAnnotationLayer from './PdfAnnotationLayer.jsx';
 import PenColorPicker from './PenColorPicker.jsx';
@@ -8,12 +9,13 @@ import { DEFAULT_HIGHLIGHT_COLOR, DEFAULT_PEN_COLOR, HIGHLIGHT_COLORS, readSaved
 import { annotationStorageKey } from './pdfAnnotations.js';
 import { attemptShortcut, isTypingTarget } from './examShortcuts.js';
 import FingerInkToggle from './FingerInkToggle.jsx';
+import { holdStylus, notePen, startOn, stylusStarts } from './touchInk.js';
 import './exam-document-view.css';
 
 const zoomLevels = [65, 80, 100, 125, 150, 175, 200, 250, 300];
 const renderLimit = 8_000_000;
 const noteOptions = [
-  ['pan', '이동', Hand, 'V Escape', '이동 (V 또는 Esc)'],
+  ['pan', '이동', Hand, 'V Escape', '이동 (V 또는 Esc): 펜슬을 대면 바로 펜으로 써집니다'],
   ['pen', '펜', PenLine, 'P', '펜 (P)'],
   ['highlight', '형광펜', Highlighter, 'H', '형광펜 (H)'],
   ['erase', '지우개', Eraser, 'E', '지우개 (E)'],
@@ -44,6 +46,7 @@ export default function ExamPdfViewer({ url, requestedPage, jumpKey, title = '�
   const notesHistory = useRef(new Map());
   const undoNotes = useRef(null);
   const panDrag = useRef(null);
+  const sheet = useRef(null);
   const pages = pdfDocument?.numPages ?? 0;
   const noteKey = annotationKey && rendered ? annotationStorageKey(annotationKey, rendered.page) : null;
   const canUndo = noteKey && undoState?.key === noteKey && undoState.enabled;
@@ -202,7 +205,26 @@ export default function ExamPdfViewer({ url, requestedPage, jumpKey, title = '�
     setPage(value);
   }
 
+  // A stylus dragging over the page writes instead of scrolling it.
+  useEffect(() => {
+    const node = sheet.current;
+    if (!node) return;
+    node.addEventListener('touchstart', holdStylus, { passive: false });
+    return () => node.removeEventListener('touchstart', holdStylus);
+  }, []);
+
   function beginPan(event) {
+    notePen(event);
+    // A stylus put down while the move tool is on switches to the pen and writes at once.
+    if (tool === 'pan' && notesReady && stylusStarts(event)) {
+      const layer = event.currentTarget.querySelector(':scope > .qb-exam-pdf-notes');
+      if (layer) {
+        event.preventDefault();
+        flushSync(() => setTool('pen'));
+        startOn(layer, event.nativeEvent);
+        return;
+      }
+    }
     const view = viewport.current;
     if (!view || tool !== 'pan' || event.pointerType !== 'mouse' || event.button !== 0 ||
         (view.scrollWidth <= view.clientWidth && view.scrollHeight <= view.clientHeight)) return;
@@ -299,7 +321,7 @@ export default function ExamPdfViewer({ url, requestedPage, jumpKey, title = '�
         {(loadError || renderError) && <p className="qb-exam-pdf-message" role="alert">{loadError || renderError}</p>}
         {!pdfDocument && !loadError && !lock && <p className="qb-exam-pdf-message" role="status">PDF를 불러오는 중입니다.</p>}
         <div className="qb-exam-pdf-canvas" hidden={!pdfDocument || Boolean(renderError)}>
-          <div className="qb-exam-pdf-sheet" data-pan={tool === 'pan'} onPointerDown={beginPan} onPointerMove={movePan}
+          <div ref={sheet} className="qb-exam-pdf-sheet" data-pan={tool === 'pan'} onPointerDown={beginPan} onPointerMove={movePan}
             onPointerUp={endPan} onPointerCancel={endPan} onLostPointerCapture={endPan}>
             <div ref={canvasMount} />
             {noteKey && <PdfAnnotationLayer key={noteKey} noteKey={noteKey} history={notesHistory} aspect={rendered.aspect}

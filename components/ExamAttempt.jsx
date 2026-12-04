@@ -7,7 +7,7 @@ import ExamPdfViewer from "./ExamPdfViewer.jsx";
 import {NoteToolbar, PassageToolsContext} from "./ReadingPassage.jsx";
 import {BASE_READING_SIZE, createPassageTools} from "./passageInk.js";
 import {attemptShortcut, isTypingTarget} from "./examShortcuts.js";
-import {AnswerText, ChoiceLegend, CountUp, ExamText, NUMBERS, PdfLinks, QuestionBody, TYPES, choiceLayout, choiceText, examPdfUrl, method, passageInstruction, questionNumber} from "./examPresentation";
+import {AnswerText, ChoiceLegend, KeyText, CountUp, ExamText, NUMBERS, PdfLinks, QuestionBody, TYPES, choiceLayout, choiceText, examPdfUrl, method, passageInstruction, questionNumber} from "./examPresentation";
 import ExamRetry, {PracticeRestartButton, RetryLauncher} from "./ExamRetry.jsx";
 import {AiAssistantProvider, AskAiButton, useAiAssistant} from "./AiAssistant.jsx";
 import {clearNotes, collectNotes, flagsKey, markSynced, restoreWorkspace, workspaceText} from "./attemptWorkspace.js";
@@ -68,7 +68,7 @@ function CheckFeedback({question, answer, grade, headingRef, aiGrading}) {
     {verdict === "reveal" && <p>{question.type === "essay" ? aiGrading ? "서술형은 제출하면 AI가 채점 기준에 맞춰 채점해요." : "서술형은 제출한 뒤 선생님이 채점해요." : "이 문항은 제출한 뒤 선생님이 채점해요."}</p>}
     <dl>
       {verdict !== "correct" && <div><dt>내 답</dt><dd><AnswerText question={question} answer={answer} /></dd></div>}
-      {question.correct?.length > 0 && <div><dt>정답</dt><dd>{question.type === "short" ? <ExamText>{question.correct.join(" 또는 ")}</ExamText> : <AnswerText question={question} answer={question.correct} />}</dd></div>}
+      {question.correct?.length > 0 && <div><dt>정답</dt><dd><KeyText question={question} /></dd></div>}
       {grade?.feedback && <div><dt>채점</dt><dd>{grade.feedback}</dd></div>}
       <ExplanationRow question={question} label={question.type === "essay" ? "모범 답안" : "해설"} />
     </dl>
@@ -254,7 +254,7 @@ function ReviewScreen({exam, attempt, endpoint, onBack}) {
               </QuestionBody>
               <dl>
                 <div><dt>내 답안</dt><dd><AnswerText question={question} answer={attempt.answers?.[question.id]} /></dd></div>
-                {question.correct?.length > 0 && <div><dt>정답</dt><dd>{question.type === "short" ? <ExamText>{question.correct.join(" 또는 ")}</ExamText> : <AnswerText question={question} answer={question.correct} />}</dd></div>}
+                {question.correct?.length > 0 && <div><dt>정답</dt><dd><KeyText question={question} /></dd></div>}
                 {grade?.feedback && <div><dt>{grade.ai ? "AI 피드백" : "피드백"}</dt><dd><ExamText>{grade.feedback}</ExamText></dd></div>}
                 <ExplanationRow question={question} label={question.type === "essay" ? "모범 답안" : "해설"} />
               </dl>

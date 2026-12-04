@@ -227,12 +227,29 @@ function Settings({settings, change, pdf}) {
   </div>;
 }
 
+// 중복 정답: a single-choice question that accepts several answers; picking any one of them scores.
+function SeveralAnswers({checked, onChange}) {
+  return <label className="qb-exam-check"><input type="checkbox" checked={checked} onChange={event => onChange(event.target.checked)} /> 중복 정답 인정 <small className="qb-exam-muted">표시한 정답 중 하나만 골라도 맞아요</small></label>;
+}
+
 function Options({question, update, remember, found}) {
   const multiple = question.type === "multiple";
   const inline = Boolean(question.inlineChoices);
+  // Shown on while the question has several answers, or right after the teacher turns it on.
+  const [severalFor, setSeveralFor] = useState(null);
+  const several = !multiple && (question.correct.length > 1 || severalFor === question.id);
+  const many = multiple || several;
   function toggle(index) {
     const current = [...question.correct];
-    update({correct: multiple ? current.includes(index) ? current.filter(value => value !== index) : [...current, index] : [index]});
+    update({correct: many ? current.includes(index) ? current.filter(value => value !== index) : [...current, index].sort((a, b) => a - b) : [index]});
+  }
+
+  function setSeveral(on) {
+    setSeveralFor(on ? question.id : null);
+    if (!on && question.correct.length > 1) {
+      remember?.(`중복 정답을 끄고 ${NUMBERS[question.correct[0]] ?? question.correct[0] + 1}번만 정답으로 남겼습니다.`);
+      update({correct: question.correct.slice(0, 1)});
+    }
   }
 
   function resize(count) {
@@ -253,7 +270,7 @@ function Options({question, update, remember, found}) {
     <legend>선택지와 정답</legend>
     <label className="qb-exam-check"><input type="checkbox" checked onChange={() => setInline(false)} /> 선지를 문제·지문 안에 넣기</label>
     <p>문제나 지문에서 선지로 쓸 부분을 고르고 <strong>① 선지</strong> 버튼을 누르면 번호와 밑줄이 함께 들어갑니다. 학생은 번호만 고릅니다.</p>
-    <div className="qb-exam-inline-choice-editor" role="group" aria-label={multiple ? "정답 번호 (여러 개)" : "정답 번호"}>
+    <div className="qb-exam-inline-choice-editor" role="group" aria-label={many ? "정답 번호 (여러 개)" : "정답 번호"}>
       {question.choices.map((_, index) => <button type="button" key={index} aria-pressed={question.correct.includes(index)} aria-label={`${index + 1}번을 정답으로 ${question.correct.includes(index) ? "지정됨" : "지정"}`} onClick={() => toggle(index)}>{NUMBERS[index]}</button>)}
     </div>
     <div className="qb-exam-inline-actions">
@@ -264,6 +281,7 @@ function Options({question, update, remember, found}) {
       </label>
       {found >= 2 && found !== question.choices.length && <button type="button" className="qb-exam-button" onClick={() => resize(found)}>본문의 ①~{NUMBERS[found - 1]}에 맞추기</button>}
     </div>
+    {!multiple && <SeveralAnswers checked={several} onChange={setSeveral} />}
   </fieldset>;
 
   function remove(index) {
@@ -277,10 +295,11 @@ function Options({question, update, remember, found}) {
   return <fieldset className="qb-exam-option-editor">
     <legend>선택지와 정답</legend>
     <label className="qb-exam-check"><input type="checkbox" checked={false} onChange={() => setInline(true)} /> 선지를 문제·지문 안에 넣기</label>
-    <p>정답인 선택지의 번호를 표시하세요.</p>
+    {!multiple && <SeveralAnswers checked={several} onChange={setSeveral} />}
+    <p>{several ? "정답으로 인정할 선택지를 모두 표시하세요." : "정답인 선택지의 번호를 표시하세요."}</p>
     {question.choices.map((choice, index) => <div className="qb-exam-input-row" key={index}>
       <label className="qb-exam-choice-mark">
-        <input aria-label={`선택지 ${index + 1}번을 정답으로 지정`} type={multiple ? "checkbox" : "radio"} checked={question.correct.includes(index)} name={multiple ? undefined : `correct-${question.id}`} onChange={() => toggle(index)} />
+        <input aria-label={`선택지 ${index + 1}번을 정답으로 지정`} type={many ? "checkbox" : "radio"} checked={question.correct.includes(index)} name={many ? undefined : `correct-${question.id}`} onChange={() => toggle(index)} />
         {NUMBERS[index] ?? index + 1}
       </label>
       <input aria-label={`선택지 ${index + 1}`} value={choice} onChange={e => update({choices: question.choices.map((value, i) => i === index ? e.target.value : value)})} />

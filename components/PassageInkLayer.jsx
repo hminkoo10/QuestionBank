@@ -3,7 +3,7 @@
 import {memo, useEffect, useRef, useState} from "react";
 import {strokeColorValue} from "./inkColors.js";
 import {INK_UNIT, appendInkPoint, eraseAlong, eraseMarksAlong, inkBudget, inkPath, inkPoint, inkWidths} from "./passageInk.js";
-import {fingerScrolls, noteStylus, scrollBox, scrollBoxBy} from "./touchInk.js";
+import {fingerScrolls, isTap, noteStylus, scrollBox, scrollBoxBy, tapThrough} from "./touchInk.js";
 
 const strokeId = () => globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2);
 
@@ -23,6 +23,8 @@ const Stroke = memo(function Stroke({stroke}) {
 // barrel button erases. While the tool is "select" the layer lets clicks through so text can be
 // selected, answers picked and the page scrolled. While drawing, two fingers scroll the page,
 // since one finger draws; once a stylus has written, one finger scrolls too (see touchInk.js).
+// A tap (not a stroke) with any tool, or with a scrolling finger, presses the answer or button under
+// it, so a student writing with a pencil picks ③ without switching tools.
 // A new pen stroke takes the pen colour `color`, a new highlighter stroke `highlightColor`.
 // The eraser also takes away text marks (선택한 글 표시) it passes over: `marks` are the marks
 // and `markBoxes(bounds)` the rectangles of their text in ink units; `onMarks` shows the marks
@@ -51,8 +53,11 @@ export default function PassageInkLayer({strokes, marks = [], markBoxes, size, t
     return {x: x / touches.current.size, y: y / touches.current.size};
   }
 
-  function release(event) {
+  // `up`: the finger lifted (not cancelled). A one-finger scroll that never moved was a tap.
+  function release(event, up = false) {
+    const tapped = up && pan.current?.fingers === 1 && touches.current.size === 1 && touches.current.has(event.pointerId) && isTap(pan.current.start, event);
     if (touches.current.delete(event.pointerId) && touches.current.size < (pan.current?.fingers ?? 2)) pan.current = null;
+    if (tapped) tapThrough(event.currentTarget, event.clientX, event.clientY);
   }
 
   function startPan(event, fingers) {
@@ -62,7 +67,7 @@ export default function PassageInkLayer({strokes, marks = [], markBoxes, size, t
     } catch {
       // The scroll still follows the other finger.
     }
-    pan.current = {...middle(), fingers, box: scrollBox(event.currentTarget)};
+    pan.current = {...middle(), fingers, box: scrollBox(event.currentTarget), start: {x: event.clientX, y: event.clientY, at: performance.now(), travel: 0}};
   }
 
   function sample(state, point) {
@@ -132,6 +137,7 @@ export default function PassageInkLayer({strokes, marks = [], markBoxes, size, t
     const strokeColor = chosen === "pen" ? color : chosen === "highlight" ? highlightColor : null;
     const state = {
       pointer: event.pointerId, touch: event.pointerType === "touch", tool: chosen, remaining: strokes, budget,
+      start: {x: event.clientX, y: event.clientY, at: performance.now(), travel: 0},
       marks: chosen === "erase" ? marks : [], shownMarks: marks,
       // Where each mark's text lies, measured once: the layout holds still while erasing.
       boxes: new Map(chosen === "erase" && marks.length ? (markBoxes?.(bounds) ?? []).map((rects, index) => [marks[index], rects]) : []),
@@ -149,6 +155,8 @@ export default function PassageInkLayer({strokes, marks = [], markBoxes, size, t
       event.preventDefault();
       touches.current.set(event.pointerId, {x: event.clientX, y: event.clientY});
       const point = middle();
+      const {start} = pan.current;
+      start.travel = Math.max(start.travel, Math.hypot(event.clientX - start.x, event.clientY - start.y));
       scrollBoxBy(pan.current.box, pan.current.x - point.x, pan.current.y - point.y);
       Object.assign(pan.current, point);
       return;
@@ -156,6 +164,7 @@ export default function PassageInkLayer({strokes, marks = [], markBoxes, size, t
     const state = active.current;
     if (!state || state.pointer !== event.pointerId) return;
     event.preventDefault();
+    state.start.travel = Math.max(state.start.travel, Math.hypot(event.clientX - state.start.x, event.clientY - state.start.y));
     const bounds = event.currentTarget.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
     const samples = event.nativeEvent.getCoalescedEvents?.();
@@ -172,6 +181,8 @@ export default function PassageInkLayer({strokes, marks = [], markBoxes, size, t
     setLive(null);
     if (state.tool === "erase" && state.shownMarks !== marks) onMarks?.(null);
     if (!keep) return;
+    // A tap on an answer or a button presses it instead of leaving a dot.
+    if (isTap(state.start, event) && tapThrough(event.currentTarget, event.clientX, event.clientY)) return;
     const bounds = event.currentTarget.getBoundingClientRect();
     if (bounds.width && bounds.height) sample(state, inkPoint(event, bounds, size));
     if (state.tool !== "erase") onChange([...strokes, state.stroke]);
@@ -189,7 +200,7 @@ export default function PassageInkLayer({strokes, marks = [], markBoxes, size, t
     onPointerDown={begin}
     onPointerMove={move}
     onPointerUp={event => {
-      release(event);
+      release(event, true);
       stop(event, true);
     }}
     onPointerCancel={event => {

@@ -1095,3 +1095,69 @@ html[data-motion=reduce] .qb-materials .qb-type-menu {
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
 }
+
+/* MCP 연결: how to start, then prompts to copy. */
+.qb-mcp-guide .qb-hint { margin: 0; }
+.qb-mcp-steps {
+  counter-reset: qb-mcp-step;
+  display: grid;
+  gap: 12px;
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+.qb-mcp-steps > li {
+  counter-increment: qb-mcp-step;
+  display: grid;
+  gap: 2px 12px;
+  grid-template-columns: 28px minmax(0, 1fr);
+  line-height: 1.5;
+}
+.qb-mcp-steps > li::before {
+  align-items: center;
+  background: var(--qb-accent-soft);
+  border-radius: 50%;
+  color: var(--qb-accent);
+  content: counter(qb-mcp-step);
+  display: flex;
+  font-size: 14px;
+  font-weight: 700;
+  grid-row: span 2;
+  height: 28px;
+  justify-content: center;
+  width: 28px;
+}
+.qb-mcp-steps strong { font-size: 15px; }
+.qb-mcp-steps span { color: var(--qb-muted); font-size: 14px; }
+.qb-mcp-steps a { color: var(--qb-accent); font-weight: 600; }
+.qb-mcp-tips {
+  background: var(--qb-canvas);
+  border-radius: 10px;
+  color: var(--qb-muted);
+  display: grid;
+  font-size: 13.5px;
+  gap: 5px;
+  line-height: 1.5;
+  margin: 6px 0 0;
+  padding: 12px 14px 12px 30px;
+}
+.qb-mcp-tips strong { color: var(--qb-ink); }
+.qb-mcp-subtitle { margin-top: 6px; }
+.qb-mcp-subtitle h4 { font-size: 14px; margin: 0; }
+.qb-mcp-prompts { display: grid; gap: 8px; }
+.qb-mcp-prompts + .qb-mcp-prompts { margin-top: 8px; }
+.qb-mcp-prompts h4 { color: var(--qb-muted); font-size: 13px; font-weight: 650; letter-spacing: .02em; margin: 0; }
+.qb-mcp-prompts ul { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); list-style: none; margin: 0; padding: 0; }
+.qb-mcp-prompts li {
+  align-items: start;
+  background: var(--qb-paper, #fff);
+  border: 1px solid var(--qb-line);
+  border-radius: 10px;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: 11px 10px 11px 13px;
+}
+.qb-mcp-prompts li p { font-size: 14px; line-height: 1.55; margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.qb-mcp-prompts li .qb-action { padding: 6px; min-height: 0; }
+#qb-mcp-token, #qb-mcp-settings { scroll-margin-top: 80px; }

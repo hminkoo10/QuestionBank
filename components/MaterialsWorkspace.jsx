@@ -1012,6 +1012,28 @@ function MaterialsView({ classroom, user, api, notify }) {
   )
 }
 
+// What to say to an AI app once it is connected, by task. Each can be copied as it stands.
+const MCP_PROMPTS = [
+  ['시험 만들기', [
+    '수학 클래스에 "이차함수" 단원평가를 초안으로 만들어 줘. 5지선다 10문항, 문항마다 3점, 해설도 달아 줘. 그래프가 필요한 문항은 그래프로 넣고 graph_preview로 그림을 확인해 줘.',
+    '국어 클래스에 아래 지문으로 수능형 독서 문항 4개를 만들어 줘. 공통 지문으로 묶고 <보기> 문항도 하나 넣어 줘.\n(지문 붙여 넣기)',
+    '첨부한 시험지 PDF로 PDF 시험을 만들어 줘. 문제지 PDF를 올리고, 정답은 1번 ③, 2번 ①, 3번 ② 또는 ④(중복 정답)… 배점은 모두 4점이야.',
+  ]],
+  ['채점과 결과', [
+    '"1학기 중간고사" 결과를 표로 보여 주고, 정답률이 낮은 문항 3개와 학생들이 많이 고른 오답을 알려 줘.',
+    '"1학기 중간고사"의 서술형 답안을 채점 기준대로 채점해 줘. 저장하기 전에 학생별 점수와 피드백을 먼저 보여 주고, 내가 좋다고 하면 저장해 줘.',
+    '"독서 감상문" 과제 제출물을 읽고 10점 만점으로 점수와 한 줄 피드백을 정리해 줘. 저장은 내가 확인한 뒤에 해 줘.',
+  ]],
+  ['학습 자료', [
+    '영어 클래스에 수능 필수 영단어 50개로 단어 카드를 만들어 줘. 뜻과 예문을 넣고, 게시는 하지 마.',
+    '지난 시험에서 많이 틀린 문항과 비슷한 연습 문제 5개로 모의시험을 만들어 줘. 제출하면 바로 해설이 보이게 해 줘.',
+  ]],
+  ['클래스 관리', [
+    '수학 클래스 초대 링크를 만들어 줘. 7일 동안 30명까지 쓸 수 있게.',
+    '수학 클래스에 가입 신청한 학생 목록을 보여 주고, 내가 고른 학생만 승인해 줘.',
+  ]],
+]
+
 export function McpWorkspace({ api, notify }) {
   const [tokens, setTokens] = useState([])
   const [label, setLabel] = useState('')
@@ -1029,6 +1051,7 @@ export function McpWorkspace({ api, notify }) {
   }, [api])
 
   const config = JSON.stringify({ mcpServers: { QuestionBank: { url: endpoint, headers: { Authorization: 'Bearer <발급한 토큰>' } } } }, null, 2)
+  const command = `claude mcp add --transport http questionbank ${endpoint} --header "Authorization: Bearer <발급한 토큰>"`
 
   async function createToken(event) {
     event.preventDefault()
@@ -1071,22 +1094,42 @@ export function McpWorkspace({ api, notify }) {
     }
   }
 
+  const settings = <div className="qb-form-panel" id="qb-mcp-settings">
+    <div className="qb-panel-title"><h3>클라이언트 설정</h3><Action onClick={() => copy(config, '설정 예시를 복사했습니다.')}><Copy size={16} /> 설정 복사</Action></div>
+    <p className="qb-hint">MCP 설정 파일(Cursor 등)에 넣는 예시입니다. Streamable HTTP를 고르고, <code>&lt;발급한 토큰&gt;</code> 자리에 위에서 발급한 토큰을 넣으세요. 현재 계정에 허용된 클래스 권한이 적용됩니다.</p>
+    <pre className="qb-mcp-config"><code>{config}</code></pre>
+    <div className="qb-panel-title qb-mcp-subtitle"><h4>Claude Code에서는 명령 한 줄로</h4><Action onClick={() => copy(command, '명령을 복사했습니다.')}><Copy size={16} /> 명령 복사</Action></div>
+    <pre className="qb-mcp-config"><code>{command}</code></pre>
+    <details className="qb-mcp-tools">
+      <summary>지원하는 작업</summary>
+      <dl>
+        <dt>클래스</dt><dd>찾기, 정보 보기·만들기·바꾸기·삭제, 구성원 역할·내보내기, 가입 신청 승인, 초대 링크 만들기·닫기</dd>
+        <dt>시험</dt><dd>조회, 생성, 편집, 게시·게시 내리기, 정답 공개, 복제, 삭제, 시험지·정답지 PDF 받기, PDF 시험 원본 올리기</dd>
+        <dt>채점과 결과</dt><dd>결과와 문항별 통계, 학생 답안 보기, 점수·피드백 저장, 서술형 AI 채점 제안</dd>
+        <dt>학습 자료</dt><dd>조회, 생성, 편집, 게시, 복제, PDF 올리기·받기, 카드 일괄 등록, 단어 카드 학습 현황, 과제 제출물 보기·채점, 삭제</dd>
+        <dt>그래프</dt><dd>그래프를 그림으로 미리 보고 잘못 쓴 줄 찾기</dd>
+      </dl>
+    </details>
+  </div>
+
   return (
     <section className="qb-materials qb-mcp" aria-label="MCP 연결">
-      <div className="qb-form-panel">
-        <div className="qb-panel-title"><h3>클라이언트 설정</h3><Action onClick={() => copy(config, '설정 예시를 복사했습니다.')}><Copy size={16} /> 설정 복사</Action></div>
-        <p className="qb-hint">Streamable HTTP를 선택하고 아래 주소와 발급한 토큰을 입력하세요. 현재 계정에 허용된 클래스 권한이 적용됩니다.</p>
-        <pre className="qb-mcp-config"><code>{config}</code></pre>
-        <details className="qb-mcp-tools">
-          <summary>지원하는 작업</summary>
-          <dl>
-            <dt>클래스</dt><dd>내 클래스 찾기</dd>
-            <dt>시험</dt><dd>조회, 생성, 편집, 게시, 게시 내리기, 복제, 삭제</dd>
-            <dt>학습 자료</dt><dd>조회, 생성, 편집, 게시, 복제, PDF 업로드, 카드 일괄 등록, 삭제</dd>
-          </dl>
-        </details>
+      <div className="qb-form-panel qb-mcp-guide">
+        <div className="qb-panel-title"><h3>이렇게 쓰세요</h3></div>
+        <p className="qb-hint">Claude 같은 AI 앱을 연결하면, 말로 부탁해서 시험을 만들고 채점하고 클래스를 관리할 수 있어요.</p>
+        <ol className="qb-mcp-steps">
+          <li><strong>토큰 발급</strong><span>아래 <a href="#qb-mcp-token">연결 토큰</a>에서 이름을 적고 발급한 뒤 복사하세요. 토큰은 한 번만 보여요.</span></li>
+          <li><strong>AI 앱에 연결</strong><span>MCP를 지원하는 AI 앱(Claude Code, Cursor 등)의 MCP 설정에 <a href="#qb-mcp-settings">클라이언트 설정</a>을 붙여 넣고 토큰 자리만 바꾸세요.</span></li>
+          <li><strong>말로 부탁하기</strong><span>먼저 &ldquo;내 클래스 보여 줘&rdquo;로 연결을 확인하고, 아래 예시처럼 평소 말투로 부탁하세요. 클래스 이름과 시험 제목을 함께 말하면 더 정확해요.</span></li>
+        </ol>
+        <ul className="qb-mcp-tips">
+          <li>AI는 <strong>내 계정의 권한</strong>으로 일해요. 내가 선생님인 클래스만 다룰 수 있어요.</li>
+          <li>AI가 만든 시험과 자료는 <strong>초안</strong>으로 저장돼요. 사이트에서 미리 보고 게시하세요.</li>
+          <li>삭제, 점수 저장, 게시처럼 되돌리기 어려운 일은 &ldquo;하기 전에 먼저 보여 줘&rdquo;라고 덧붙이면 안전해요.</li>
+          <li>토큰은 비밀번호처럼 다루고, 쓰지 않는 토큰은 폐기하세요.</li>
+        </ul>
       </div>
-      <div className="qb-form-panel">
+      <div className="qb-form-panel" id="qb-mcp-token">
         <div className="qb-panel-title"><h3>연결 토큰</h3><KeyRound size={19} /></div>
         <form onSubmit={createToken} className="qb-mcp-form">
           <label>토큰 이름<input className="qb-input" required maxLength={80} autoComplete="off" placeholder="예. 수업 자료 편집" value={label} onChange={(event) => setLabel(event.target.value)} /></label>
@@ -1104,6 +1147,20 @@ export function McpWorkspace({ api, notify }) {
             <tbody>{tokens.map((token) => <tr key={token.id}><th scope="row">{token.label}</th><td>{formatDate(token.createdAt)}</td><td>{formatDate(token.lastUsedAt)}</td><td><Action disabled={working} onClick={() => revoke(token)} className="qb-danger">폐기</Action></td></tr>)}</tbody>
           </table></div>
         )}
+      </div>
+      {settings}
+      <div className="qb-form-panel">
+        <div className="qb-panel-title"><h3>이렇게 부탁해 보세요</h3></div>
+        <p className="qb-hint">그대로 복사해 클래스 이름과 제목만 바꿔 쓰세요.</p>
+        {MCP_PROMPTS.map(([group, prompts]) => <section className="qb-mcp-prompts" key={group} aria-label={group}>
+          <h4>{group}</h4>
+          <ul>
+            {prompts.map((prompt) => <li key={prompt}>
+              <p>{prompt}</p>
+              <button type="button" className="qb-action" aria-label="이 예시 복사" title="복사" onClick={() => copy(prompt, '예시를 복사했습니다.')}><Copy size={15} /></button>
+            </li>)}
+          </ul>
+        </section>)}
       </div>
     </section>
   )
