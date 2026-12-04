@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {answerBlocks, readEvents, splitMarks} from "../components/aiAnswer.js";
-import {chatModels, helperSystem, offTopicStart, parseConversation, parseSettings, questionBrief, signTurn, signedHistory} from "../lib/ai-assistant.js";
+import {ANSWER_LENGTH, CODE_LINES, answerLimit, chatModels, codeAllowance, helperSystem, limitNote, offTopicStart, parseConversation, parseSettings, questionBrief, signTurn, signedHistory} from "../lib/ai-assistant.js";
 import {MAX_HISTORY_MESSAGES} from "../lib/ai-options.js";
 
 const saved = {provider: "anthropic", model: "claude-opus-5-5", base_url: "", api_key: "sk-ant-saved-1234", daily_limit: 30, enabled: true};
@@ -176,4 +176,29 @@ test("the helper's rules keep it on this question: no code for other problems, a
   assert.match(system, /다른 문제·숙제·과제·대회 문제를 대신 풀어 달라거나/);
   assert.ok(system.indexOf("[문항 자료]\n[문제]\n두 수의 합") < system.indexOf("[답하기 전에 확인]"), "the check is read after the question");
   assert.ok(system.trimEnd().endsWith("[[OFF_TOPIC]] 한 줄로만 답합니다."));
+});
+
+test("an answer is cut only when it runs long: code past the question's own length, or very long text", () => {
+  const code = lines => Array.from({length: lines}, (_, line) => `x = ${line}`).join("\n");
+  // A normal answer, short code and code in several blocks within the allowance are untouched.
+  assert.equal(answerLimit("핵심은 ==조건==이에요.\n\n1. 먼저\n2. 다음", CODE_LINES), null);
+  assert.equal(answerLimit("```python\n" + code(20) + "\n```\n설명\n```python\n" + code(10) + "\n```", CODE_LINES), null);
+  // The 31st line of code is where it stops, with the block left open; lines outside code do not count.
+  const long = "고친 코드예요.\n```python\n" + code(40) + "\n```";
+  const cut = answerLimit(long, CODE_LINES);
+  assert.deepEqual({reason: cut.reason, open: cut.open}, {reason: "code", open: true});
+  assert.ok(long.slice(0, cut.at).endsWith("x = 29\n"));
+  assert.equal(long.slice(0, cut.at) + limitNote(cut, long.slice(0, cut.at)), long.slice(0, cut.at) + "```\n\n(코드가 길어서 여기까지만 보여 줘요. AI 도우미는 이 문항을 이해하는 데 필요한 짧은 코드만 써 줄 수 있어요.)");
+  assert.equal(answerLimit("~~~\n" + code(31) + "\n~~~", CODE_LINES).reason, "code");
+  assert.equal(answerLimit("설명\n".repeat(100), CODE_LINES), null);
+  // Text stops at ANSWER_LENGTH letters.
+  assert.equal(answerLimit("가".repeat(ANSWER_LENGTH), CODE_LINES), null);
+  assert.deepEqual(answerLimit("가".repeat(ANSWER_LENGTH + 1), CODE_LINES), {at: ANSWER_LENGTH, reason: "length", open: false});
+  assert.equal(limitNote({reason: "length", open: false}, "가"), "\n\n(답이 길어서 여기까지만 보여 줘요. 더 궁금한 부분을 콕 집어 물어봐 주세요.)");
+
+  // A code question allows 10 lines more than its longest code, so a fixed copy of the student's program fits.
+  assert.equal(codeAllowance({type: "essay", prompt: "설명하세요"}, "답", null), CODE_LINES);
+  assert.equal(codeAllowance({type: "code", prompt: "합을 구하세요"}, code(45), null), 55);
+  assert.equal(codeAllowance({type: "single", prompt: "출력은?\n```c\n" + code(28) + "\n```"}, [1], null), 38);
+  assert.equal(codeAllowance({type: "short", prompt: "출력은?"}, "3", {content: "```java\n" + code(50) + "\n```"}), 60);
 });

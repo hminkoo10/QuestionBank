@@ -5,7 +5,7 @@ import { ChevronDown, ClipboardCheck, Download, History, MessageCircle, PlugZap,
 import './ai-assistant.css';
 
 const kinds = { chat: ['AI 도우미 질문', MessageCircle], grade: ['서술형 채점', ClipboardCheck], test: ['연결 확인', PlugZap] };
-const statuses = { ok: '성공', off_topic: '공부와 무관', refused: '답하지 않음', error: '오류', stopped: '중단' };
+const statuses = { ok: '성공', off_topic: '공부와 무관', limited: '길이 제한', refused: '답하지 않음', error: '오류', stopped: '중단' };
 
 const timeFormat = new Intl.DateTimeFormat('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' });
 const compact = new Intl.NumberFormat('ko-KR', { notation: 'compact', maximumFractionDigits: 1 });

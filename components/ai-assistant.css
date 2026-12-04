@@ -271,6 +271,7 @@ html[data-motion=reduce] .qb-ai-spin { animation: none; }
 .qb-ai-log-status-ok { background: #e6f4ea; color: #1f6b3a; }
 .qb-ai-log-status-off_topic { background: #fdf1d8; color: #8a5a0c; }
 .qb-ai-log-status-error { background: #fbe3e4; color: #9b2f33; }
+.qb-ai-log-status-limited { background: #eee8fa; color: #57369a; }
 .qb-ai-log-chevron { position: absolute; top: 11px; right: 11px; color: var(--muted); transition: transform .16s ease; }
 .qb-ai-log-row[aria-expanded=true] .qb-ai-log-chevron { transform: rotate(180deg); }
 .qb-ai-log-who { min-width: 0; font-size: 13.5px; overflow-wrap: anywhere; }
