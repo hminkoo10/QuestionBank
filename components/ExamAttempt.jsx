@@ -89,11 +89,18 @@ function elapsedText(seconds) {
 }
 
 const Keys = ({keys}) => keys.map((key, index) => <span key={index}>{index > 0 && " + "}<kbd>{key}</kbd></span>);
+const oneByOneEnterKeys = "Enter Control+Enter Meta+Enter";
+const nextControlSelector = "button, a, summary, select, input[type=file], [role=button], [role=link], [role=tab], [role=menuitem], [role=combobox]";
 
 // Keys shown in the attempt's shortcut list, with the note tools every question has.
-function shortcutRows(pdf) {
+function shortcutRows(pdf, oneByOne) {
+  const outsidePdf = pdf ? " (PDF 화면 밖에서)" : "";
   return [
-    [[["←"], ["→"]], pdf ? "이전·다음 문항 (PDF 화면 밖에서)" : "이전·다음 문항"],
+    ...(oneByOne ? [
+      [[["←"]], "이전 문항" + outsidePdf],
+      [[["→"]], "답안 채점·다음 문항" + outsidePdf],
+      [[["Ctrl/⌘", "Enter"]], "답안 입력 중에도 채점·다음 문항"],
+    ] : [[[["←"], ["→"]], "이전·다음 문항" + outsidePdf]]),
     [[["1"], ["9"]], "답 번호 고르기", "–"],
     [[["F"]], "다시 볼 문항 표시"],
     [[["H"]], pdf ? "형광펜" : "선택한 글 형광펜 표시 (선택한 글이 없으면 형광펜 도구)"],
@@ -110,7 +117,7 @@ function ScanSheet({questions, answers, flags, current, navigate, pdf, checked, 
   return <section aria-label="답안표" className="qb-exam-omr">
     <div className="qb-exam-subhead"><h3>OMR 답안표</h3><span>{questions.filter(item => hasAnswer(answers[item.id])).length} / {questions.length}</span></div>
     <p>{[
-      [<><kbd>←</kbd> <kbd>→</kbd></>, "문항 이동"],
+      ...(checked ? [[<kbd>←</kbd>, "이전 문항"], [<kbd>→</kbd>, "채점·다음"]] : [[<><kbd>←</kbd> <kbd>→</kbd></>, "문항 이동"]]),
       [<><kbd>1</kbd>–<kbd>9</kbd></>, "답 고르기"],
       [<kbd>F</kbd>, "다시 볼 문항"],
       [<kbd>H</kbd>, "형광펜"],
@@ -119,7 +126,7 @@ function ScanSheet({questions, answers, flags, current, navigate, pdf, checked, 
     <details className="qb-exam-shortcuts">
       <summary>단축키 모두 보기</summary>
       <dl>
-        {shortcutRows(pdf).map(([combos, label, joiner = " / "]) => <div key={label}>
+        {shortcutRows(pdf, Boolean(checked)).map(([combos, label, joiner = " / "]) => <div key={label}>
           <dt>{combos.map((keys, index) => <span key={index}>{index > 0 && joiner}<Keys keys={keys} /></span>)}</dt>
           <dd>{label}</dd>
         </div>)}
@@ -374,6 +381,7 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   const finalizing = useRef(false);
   const timerEnded = useRef(false);
   const heading = useRef(null);
+  const nextButton = useRef(null);
   const confirmHeading = useRef(null);
   const pdfNotes = useRef(null);
   const [passageTools] = useState(createPassageTools);
@@ -391,6 +399,9 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   const essayAi = oneByOne && question?.type === "essay" && exam.settings?.aiGrading === true && hasAnswer(answers[question.id]);
   const checking = checkQuestionId !== null;
   const checkingEssay = checkQuestionId === question?.id && essayAi;
+  const lastQuestion = current === exam.questions.length - 1;
+  const nextBlocked = checking || submitting || resetting || restarting || confirm || resetConfirm;
+  const nextShortcuts = lastQuestion && isChecked ? oneByOneEnterKeys : oneByOneEnterKeys + " ArrowRight";
   const retryMessage = codeRetry?.id === question?.id ? codeRetry?.message : "";
   const unchecked = oneByOne ? exam.questions.filter(item => !Object.hasOwn(checked, item.id)) : [];
   const rightCount = exam.questions.filter(item => Number.isFinite(checked[item.id]?.score) && checked[item.id].score >= item.points).length;
@@ -629,9 +640,10 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
     }
   }
 
-  // After a checked question: the next one, or the results after the last.
-  function advance() {
-    if (current < exam.questions.length - 1) navigate(current + 1);
+  function nextQuestion() {
+    if (finalizing.current || nextBlocked) return;
+    if (!isChecked) check();
+    else if (!lastQuestion) navigate(current + 1);
     else if (unchecked.length) setConfirm(true);
     else submit();
   }
@@ -785,12 +797,27 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   // Window-wide, so the keys work after clicking passage text (focus on <body>) or a choice.
   const keyboard = useEffectEvent(event => {
     if (!question || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-    // 한 문제씩 풀기: Enter presses 다음, from a choice or the short-answer box too.
-    if (oneByOne && event.key === "Enter" && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !confirm && !resetConfirm && !submitting) {
-      if (event.target.closest?.("button, a, summary, select, textarea, [contenteditable], dialog, [role=dialog], .qb-exam-pdf-view")) return;
+    const {target} = event;
+    const typing = isTypingTarget(target);
+    const withCommand = event.ctrlKey || event.metaKey;
+    const enter = event.key === "Enter" && !(event.ctrlKey && event.metaKey);
+    const nextArrow = event.key === "ArrowRight" && !withCommand;
+    if (oneByOne && !event.altKey && !event.shiftKey && (enter || nextArrow)) {
+      if (confirm || resetConfirm || sheetOpen ||
+          target.closest?.("[role=dialog], [role=alertdialog], dialog, .qb-exam-pdf-view") ||
+          document.querySelector("dialog[open], .qb-ai-panel:not([hidden])")) return;
+      const control = target.closest?.(nextControlSelector);
+      if (control && !(enter && withCommand && control === nextButton.current)) return;
+      const input = target.closest?.("input");
+      const answerInput = target.closest?.(".qb-exam-answer-field input, .qb-exam-answer-field textarea");
+      if (input?.type === "checkbox" && !answerInput) return;
+      // Leave the arrow to text cursors and native controls, and plain Enter to multiline editors.
+      if (nextArrow && input) return;
+      if (typing && !(enter && answerInput && (withCommand || input))) return;
+      // The right arrow can check the last answer, but cannot submit the entire attempt.
+      if (nextArrow && lastQuestion && isChecked) return;
       event.preventDefault();
-      if (isChecked) advance();
-      else check();
+      if (!event.repeat) nextQuestion();
       return;
     }
     const action = attemptShortcut(event);
@@ -801,7 +828,7 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
       return;
     }
     const repeatable = action.type === "undo" || action.type === "redo";
-    if (confirm || resetConfirm || submitting || (event.repeat && !repeatable) || isTypingTarget(event.target) ||
+    if (confirm || resetConfirm || submitting || (event.repeat && !repeatable) || typing ||
         event.target.closest?.("dialog, [role=dialog], [role=alertdialog]") || document.querySelector("dialog[open]")) return;
     let handled = false;
     if (action.type === "move") {
@@ -876,16 +903,21 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
         <div className="qb-exam-attempt-nav">
           <button type="button" className="qb-exam-button" disabled={current === 0 || checkingEssay} onClick={() => navigate(current - 1)}><ChevronLeft size={17} /> 이전 문항</button>
           {oneByOne ? isChecked
-            ? <button type="button" className="qb-exam-button qb-exam-primary" disabled={submitting} onClick={advance}>
-              {current < exam.questions.length - 1 ? "다음 문제" : submitting ? "채점 중…" : unchecked.length ? "끝내기" : "결과 보기"} <ArrowRight size={17} />
+            ? <button ref={nextButton} type="button" className="qb-exam-button qb-exam-primary" disabled={nextBlocked}
+              aria-keyshortcuts={nextShortcuts} title="Ctrl/⌘ + Enter" onClick={nextQuestion}>
+              {!lastQuestion ? "다음 문제" : submitting ? "채점 중…" : unchecked.length ? "끝내기" : "결과 보기"} <ArrowRight size={17} />
             </button>
             : <span className="qb-exam-check-action">
-              <span id="qb-exam-check-hint" className="qb-exam-muted">{retryMessage ? "작성한 답안으로 다시 시도해요" : essayAi ? "AI가 채점 기준에 맞춰 평가해요" : "누르면 바로 채점해요"}</span>
-              <button type="button" className="qb-exam-button qb-exam-primary" disabled={checking || submitting} aria-describedby="qb-exam-check-hint" onClick={check}>
+              <span id="qb-exam-check-hint" className="qb-exam-muted">
+                {retryMessage ? "작성한 답안으로 다시 시도해요" : essayAi ? "AI가 채점 기준에 맞춰 평가해요" : "누르면 바로 채점해요"}
+                {" · "}<kbd className="qb-exam-keyhint">Ctrl/⌘ + Enter</kbd>
+              </span>
+              <button ref={nextButton} type="button" className="qb-exam-button qb-exam-primary" disabled={nextBlocked}
+                aria-describedby="qb-exam-check-hint" aria-keyshortcuts={nextShortcuts} onClick={nextQuestion}>
                 {checking ? "채점 중…" : retryMessage ? "다시 채점" : "다음"} <ChevronRight size={17} />
               </button>
             </span>
-            : current === exam.questions.length - 1 ?
+            : lastQuestion ?
               <button type="button" className="qb-exam-button qb-exam-primary" disabled={submitting} onClick={() => setConfirm(true)}>제출하기 <ArrowRight size={17} /></button> :
               <button type="button" className="qb-exam-button" onClick={() => navigate(current + 1)}>다음 문항 <ChevronRight size={17} /></button>}
         </div>

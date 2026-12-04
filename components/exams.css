@@ -968,6 +968,7 @@ html[data-motion=reduce] .qb-exam-choice-mark { transition: none; }
 /* 한 문제씩 풀기 */
 .qb-exam-check-action { display: inline-flex; align-items: center; gap: 10px; }
 .qb-exam-check-action .qb-exam-muted { font-size: 12.5px; }
+.qb-exam-check-action kbd { font: inherit; font-weight: 650; }
 .qb-exam-check-feedback { margin-top: 14px; font-family: var(--font-sans); }
 .qb-exam-check-feedback h4 { flex-wrap: wrap; }
 .qb-exam-check-feedback dl > div { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 8px; font-size: 14px; }
