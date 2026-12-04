@@ -1,9 +1,10 @@
 "use client";
 
-import {useId, useState} from "react";
+import {useId, useRef, useState} from "react";
 import {ArrowDown, ArrowRight, ArrowUp, ClipboardPaste, Download, FileText, Plus, Trash2, Upload} from "lucide-react";
 import {NUMBERS, TYPES} from "./examPresentation";
 import DecimalInput from "./DecimalInput.jsx";
+import {EssayPartialCreditSwitch, EssayRubricField} from "./EssayGradingFields.jsx";
 import {mergePdfAnswerKey, newPdfQuestion, parsePdfAnswerKey, pdfChoices} from "./pdfAnswerKey";
 import "./exam-document-editor.css";
 
@@ -94,28 +95,32 @@ function ObjectiveKey({question, update, label}) {
   </div>;
 }
 
-function MarkingKey({question, update, label, CodeCases}) {
+function MarkingKey({question, update, label, CodeCases, rubricIssue}) {
   const [expanded, setExpanded] = useState(false);
+  const details = useRef(null);
   const choice = question.type === "single" || question.type === "multiple";
   return <div className="qb-pdf-marking-cell">
     {choice && <ObjectiveKey question={question} label={label} update={update} />}
     {question.type === "short" && <textarea aria-label={label + " 허용 정답"} placeholder="한 줄에 하나씩 입력 · 빈칸은 수동 채점" rows="2" value={question.correct.join("\n")} onChange={event => update({correct: event.target.value.split("\n")})} />}
-    {question.type === "essay" && <span className="qb-exam-muted">수동 채점</span>}
+    {question.type === "essay" && <EssayPartialCreditSwitch question={question} label={label} update={partial => {
+      update(partial);
+      if (partial.partialCredit) details.current.open = true;
+    }} />}
     {question.type === "code" && <span className="qb-exam-muted">{question.testCases?.length ? "테스트 " + question.testCases.length + "개" : "수동 채점"}</span>}
-    <details className="qb-exam-editor-details" onToggle={event => setExpanded(event.currentTarget.open)}>
+    <details ref={details} className="qb-exam-editor-details" onToggle={event => setExpanded(event.currentTarget.open)}>
       <summary>{question.type === "code" ? "코드 테스트와 해설" : question.type === "essay" ? "모범 답안과 채점 기준" : "해설 또는 채점 기준"}</summary>
-      {expanded && <div className="qb-exam-stack">
+      {(expanded || question.type === "essay") && <div className="qb-exam-stack">
         {question.type === "code" && <CodeCases cases={question.testCases ?? []} update={testCases => update({testCases, language: "javascript"})} />}
         {question.type === "essay" ? <>
           <textarea rows="3" aria-label={label + " 모범 답안"} placeholder="모범 답안 (정답 공개 때 학생도 봅니다)" value={question.explanation} onChange={event => update({explanation: event.target.value})} />
-          <textarea rows="3" aria-label={label + " 채점 기준"} placeholder="채점 기준 (AI 채점용 · 학생에게 보이지 않음) 예) 핵심 개념 2점, 근거 2점" value={question.rubric ?? ""} onChange={event => update({rubric: event.target.value})} />
+          <EssayRubricField question={question} update={update} label={label} focusRequest={rubricIssue} />
         </> : <textarea rows="3" aria-label={label + " 해설 또는 채점 기준"} placeholder="해설 또는 채점 기준" value={question.explanation} onChange={event => update({explanation: event.target.value})} />}
       </div>}
     </details>
   </div>;
 }
 
-export function ExamMarkingMap({questions, onChange, onAdd, CodeCases}) {
+export function ExamMarkingMap({questions, onChange, onAdd, CodeCases, rubricIssue}) {
   const [bulkText, setBulkText] = useState("");
   const [feedback, setFeedback] = useState(null);
   const [blankCount, setBlankCount] = useState(10);
@@ -188,11 +193,13 @@ export function ExamMarkingMap({questions, onChange, onAdd, CodeCases}) {
               <td><input aria-label={label + " 번호"} value={question.number ?? ""} maxLength="20" onChange={event => update({number: event.target.value})} /></td>
               <td><select aria-label={label + " 유형"} value={question.type} onChange={event => {
                 const type = event.target.value;
-                update({type, correct: [], choices: ["single", "multiple"].includes(type) ? pdfChoices(question.choices?.length || 5) : [], language: type === "code" ? "javascript" : null, testCases: []});
+                update({type, partialCredit: type === "essay" ? false : undefined, correct: [],
+                  choices: ["single", "multiple"].includes(type) ? pdfChoices(question.choices?.length || 5) : [], language: type === "code" ? "javascript" : null, testCases: []});
               }}>{Object.entries(TYPES).map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></td>
               <td><input aria-label={label + " PDF 쪽"} type="number" min="1" max="10000" placeholder="—" value={question.page ?? ""} onChange={event => update({page: event.target.value ? Number(event.target.value) : null})} /></td>
               <td><DecimalInput aria-label={label + " 배점"} min={0.01} max={100} value={question.points} onValue={points => update({points})} /></td>
-              <td><MarkingKey question={question} label={label} update={update} CodeCases={CodeCases} /></td>
+              <td><MarkingKey question={question} label={label} update={update} CodeCases={CodeCases}
+                rubricIssue={rubricIssue?.id === question.id ? rubricIssue : null} /></td>
               <td><div className="qb-pdf-row-actions">
                 <MoveButton icon={ArrowUp} label={label + " 위로 이동"} disabled={index === 0} onClick={() => move(index, -1)} />
                 <MoveButton icon={ArrowDown} label={label + " 아래로 이동"} disabled={index === questions.length - 1} onClick={() => move(index, 1)} />

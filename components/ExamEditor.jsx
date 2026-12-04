@@ -7,6 +7,7 @@ import {ChoiceList, NUMBERS, QuestionBody, RELEASES, SUBJECTS, TYPES, method, pl
 import {countChoiceMarks} from "../lib/exam-markup.js";
 import {CODE_LANGUAGES} from "../lib/code-highlight.js";
 import {ExamDocuments, ExamMarkingMap, nextPdfNumber} from "./ExamDocumentEditor";
+import {EssayPartialCreditSwitch, EssayRubricField} from "./EssayGradingFields.jsx";
 import {newPdfQuestion} from "./pdfAnswerKey";
 import DecimalInput from "./DecimalInput.jsx";
 import GraphDialog, {NEW_GRAPH} from "./GraphDialog.jsx";
@@ -27,6 +28,7 @@ const newQuestion = () => ({
 });
 const draftDate = date => date ? new Date(new Date(date).getTime() + 9 * 3600 * 1000).toISOString().slice(0, 16) : "";
 const dateValue = input => input ? new Date(`${input}+09:00`).toISOString() : null;
+const needsRubric = question => question.type === "essay" && question.partialCredit === true && !question.rubric?.trim();
 
 function Field({label, details, children, className = ""}) {
   const id = useId();
@@ -341,12 +343,16 @@ function TableEditor({rows, update}) {
   </div>;
 }
 
-function QuestionEditor({question, passages, update, showError, remember}) {
+function QuestionEditor({question, passages, update, showError, remember, rubricIssue}) {
   const [preview, setPreview] = useState(false);
   const choiceType = ["single", "multiple"].includes(question.type);
   const [imageError, setImageError] = useState("");
+  useEffect(() => {
+    if (rubricIssue) setPreview(false);
+  }, [rubricIssue]);
   function changeType(type) {
-    update({type, correct: [], choices: ["single", "multiple"].includes(type) && question.choices.length < 2 ? ["", "", "", "", ""] : question.choices});
+    update({type, partialCredit: type === "essay" ? false : undefined, correct: [],
+      choices: ["single", "multiple"].includes(type) && question.choices.length < 2 ? ["", "", "", "", ""] : question.choices});
   }
 
   function upload(file) {
@@ -404,9 +410,10 @@ function QuestionEditor({question, passages, update, showError, remember}) {
       <Field label={question.type === "essay" ? "모범 답안" : "정답 해설"} details={question.type === "essay" ? "정답이 공개되면 학생도 봅니다." : undefined}>
         <MarkupArea rows="3" placeholder={question.type === "essay" ? "모범 답안이나 풀이를 입력하세요" : "정답 근거 또는 풀이를 입력하세요"} value={question.explanation} onChange={explanation => update({explanation})} />
       </Field>
-      {question.type === "essay" && <Field label="채점 기준" details="AI 채점과 선생님 채점에 씁니다. 학생에게는 보이지 않아요. 항목별 배점을 적으면 AI가 그대로 따릅니다.">
-        <textarea rows="4" placeholder={"예)\n- 피타고라스 정리를 식으로 쓰면 2점\n- 직각삼각형에서만 성립함을 밝히면 2점\n- 예시를 들면 1점"} value={question.rubric ?? ""} onChange={e => update({rubric: e.target.value})} />
-      </Field>}
+      {question.type === "essay" && <>
+        <EssayPartialCreditSwitch question={question} update={update} />
+        <EssayRubricField question={question} update={update} focusRequest={rubricIssue} />
+      </>}
     </>}
   </div>;
 }
@@ -430,11 +437,16 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
   const [dirty, setDirty] = useState(false);
   const [pending, setPending] = useState("");
   const [error, setError] = useState("");
+  const [rubricIssue, setRubricIssue] = useState(null);
   const [status, setStatus] = useState("");
   const [undo, setUndo] = useState(null);
   const pdf = draft.format === "pdf";
   const questionIndex = draft.questions.findIndex(question => question.id === selected);
   const question = draft.questions[questionIndex];
+  const rubricIndex = rubricIssue ? draft.questions.findIndex(item => item.id === rubricIssue.id && needsRubric(item)) : -1;
+  const activeRubricIssue = rubricIndex < 0 ? null : rubricIssue;
+  const rubricNumber = pdf ? draft.questions[rubricIndex]?.number?.trim() || rubricIndex + 1 : rubricIndex + 1;
+  const displayError = error || (activeRubricIssue && `${rubricNumber}번 문항의 부분점수를 허용하려면 채점 기준을 입력하세요.`);
 
   const questionPanel = useRef(null);
   const editorBar = useRef(null);
@@ -559,6 +571,7 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
     if (operationLock.current) return;
     operationLock.current = true;
     setError("");
+    setRubricIssue(null);
     setStatus("");
     setPending(label);
     try {
@@ -592,6 +605,16 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
       if (publish && !draft.documents?.question) {
         setTab("documents");
         setError("게시하기 전에 시험지 PDF를 올려 주세요.");
+        return;
+      }
+    }
+    if (publish) {
+      const incomplete = draft.questions.find(needsRubric);
+      if (incomplete) {
+        setError("");
+        setRubricIssue({id: incomplete.id});
+        setTab("questions");
+        if (!pdf) setSelected(incomplete.id);
         return;
       }
     }
@@ -659,7 +682,7 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
         <button type="button" className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} onClick={() => save(true)}>{pending || (exam?.publishedAt ? "변경사항 게시" : "게시하기")}</button>
       </div>
     </header>
-    {error && <p role="alert" className="qb-exam-error">{error}</p>}
+    {displayError && <p role="alert" className="qb-exam-error">{displayError}</p>}
     {status && <p role="status" className="qb-pdf-editor-status">{status}</p>}
     {undo && <div className="qb-exam-undo qb-reveal" role="status">
       <span>{undo.message}</span>
@@ -699,7 +722,7 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
       </section>}
       {pdf && tab === "documents" && <ExamDocuments draft={draft} endpoint={`${base}/${draft.id}`} pending={pending} onUpload={uploadDocument} onDelete={deleteDocument} onMarking={() => setTab("questions")} />}
       {pdf && <div ref={questionPanel} hidden={tab !== "questions"}>
-        <ExamMarkingMap questions={draft.questions} onChange={questions => change({questions})} onAdd={newItem} CodeCases={CodeCases} />
+        <ExamMarkingMap questions={draft.questions} onChange={questions => change({questions})} onAdd={newItem} CodeCases={CodeCases} rubricIssue={activeRubricIssue} />
       </div>}
       {!pdf && tab === "passages" && <section className="qb-exam-panel">
         <PassageEditor passages={draft.passages} update={passages => change({passages})} remove={id => {
@@ -728,7 +751,8 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
                 <IconButton label="문항 삭제" icon={Trash2} onClick={deleteItem} />
               </div>
             </div>
-            <QuestionEditor key={selected} question={question} passages={draft.passages} update={updateQuestion} showError={setError} remember={remember} />
+            <QuestionEditor key={selected} question={question} passages={draft.passages} update={updateQuestion} showError={setError} remember={remember}
+              rubricIssue={activeRubricIssue?.id === selected ? activeRubricIssue : null} />
           </> : <div className="qb-exam-empty"><h3>아직 문항이 없습니다</h3><p>문항을 추가해 시험지를 구성하세요.</p><button type="button" className="qb-exam-button" onClick={newItem}><Plus size={16} /> 첫 문항 추가</button></div>}
         </section>
       </div>}

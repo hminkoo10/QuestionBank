@@ -52,3 +52,16 @@ test("PDF key reads 객관식 with two circled answers as one 중복 정답 ques
   assert.deepEqual(errors, []);
   assert.deepEqual(rows.map(({type, correct}) => [type, correct]), [["single", [1, 3]], ["multiple", [1, 3]]]);
 });
+
+test("PDF key preserves existing essay grading policies and starts new essays with partial credit off", () => {
+  const rubric = "핵심 개념 2점, 근거 1점";
+  const existing = [
+    {...newPdfQuestion(1), type: "essay", partialCredit: true, rubric},
+    {...newPdfQuestion(2), type: "essay"},
+    newPdfQuestion(3),
+  ];
+  const {rows} = parsePdfAnswerKey("1. 서술 3점\n2. 서술 3점\n3. 서술 3점\n4. 서술 3점");
+  const essays = mergePdfAnswerKey(existing, rows);
+  assert.deepEqual(essays.map(essay => essay.partialCredit), [true, undefined, false, false]);
+  assert.equal(essays[0].rubric, rubric);
+});

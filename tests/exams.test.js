@@ -690,7 +690,7 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       await assert.rejects(() => call(student, practicePath + "/attempts", "POST"), {status:409, message:/모두 사용/});
     });
 
-    await t.test("the MCP exam schema exposes and accepts the practice mode", async () => {
+    await t.test("the MCP exam schema exposes and accepts practice mode and essay partial credit", async () => {
       const { routes: mcpRoutes } = await import("../lib/mcp.js");
       const post = async (path, {cookie, token, input}) => {
         const headers = {"content-type":"application/json", ...(cookie ? {cookie} : {}), ...(token ? {authorization:"Bearer " + token} : {})};
@@ -701,15 +701,23 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       const rpc = (method, params) => post("mcp", {token, input:{jsonrpc:"2.0", id:1, method, params}});
       const { result: { tools } } = await rpc("tools/list");
       for (const name of ["exams_create", "exams_update"]) {
-        const mode = tools.find((item) => item.name === name).inputSchema.properties.exam.properties.settings.properties.mode;
+        const schema = tools.find((item) => item.name === name).inputSchema.properties.exam.properties;
+        const mode = schema.settings.properties.mode;
         assert.deepEqual(mode.enum, ["exam", "practice"]);
         assert.match(mode.description, /모의시험/);
+        assert.equal(schema.questions.items.properties.partialCredit.type, "boolean");
+        assert.equal(schema.questions.items.properties.rubric.type, "string");
       }
       const made = await rpc("tools/call", {name:"exams_create", arguments:{classId, exam:{
-        title:"MCP 모의시험", subject:"수학", settings:{mode:"practice"}, questions:[{type:"short", prompt:"답은?", correct:["1"]}],
+        title:"MCP 모의시험", subject:"수학", settings:{mode:"practice"}, questions:[
+          {type:"short", prompt:"답은?", correct:["1"]},
+          {type:"essay", prompt:"풀이를 설명하세요.", points:5, partialCredit:true, rubric:"식 2점, 설명 3점"},
+        ],
       }}});
       assert.equal(made.result.isError, undefined);
-      assert.deepEqual([made.result.structuredContent.exam.settings.mode, made.result.structuredContent.exam.settings.release], ["practice", "immediate"]);
+      const created = made.result.structuredContent.exam;
+      assert.deepEqual([created.settings.mode, created.settings.release], ["practice", "immediate"]);
+      assert.deepEqual([created.questions[1].partialCredit, created.questions[1].rubric], [true, "식 2점, 설명 3점"]);
     });
 
     await t.test("MCP tools tell drafts from published exams, and a published exam's saved edits from what students take", async () => {
@@ -1407,6 +1415,62 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
             hold.release.resolve();
             await Promise.allSettled([check]);
           }
+        });
+
+        await aiCases.test("essay AI grading follows each question's partial-credit policy", async () => {
+          const draftInput = {
+            ...input, title:"서술형 부분점수", questions:[
+              {id:"partial", type:"essay", prompt:"조건과 식을 적으세요.", points:5, partialCredit:true},
+              {id:"binary", type:"essay", prompt:"정리의 모든 필수 조건을 설명하세요.", points:5, partialCredit:false, rubric},
+              {id:"legacy", type:"essay", prompt:"기존 서술형 질문입니다.", points:5},
+            ],
+          };
+          const draft = (await call(teacher, "", "POST", draftInput)).exam;
+          const examPath = "/" + draft.id;
+          assert.equal(draft.questions[0].partialCredit, true);
+          await assert.rejects(() => call(teacher, examPath + "/publish", "POST"), {status:400, message:/채점 기준/});
+          await call(teacher, examPath, "PUT", {...draftInput, questions:[{...draftInput.questions[0], rubric}, ...draftInput.questions.slice(1)]});
+          const published = (await call(teacher, examPath + "/publish", "POST")).exam;
+          assert.deepEqual(published.questions.map(question => question.partialCredit), [true, false, undefined]);
+
+          const answers = {partial:"식만 적었습니다.", binary:"조건 하나가 빠졌습니다.", legacy:"기존 질문에 풀이를 적었습니다."};
+          const path = await beginOneByOne(student, examPath);
+          const promptsStart = asked.length;
+          const partial = await call(student, path + "/check", "POST", {questionId:"partial", answers});
+          assert.equal(partial.attempt.checked.partial.score, 3.5);
+          assert.deepEqual(partial.exam.questions.map(question => [question.partialCredit, question.rubric]), [
+            [true, undefined], [false, undefined], [undefined, undefined],
+          ]);
+          const binary = await call(student, path + "/check", "POST", {questionId:"binary", answers});
+          assert.equal(binary.attempt.checked.binary.score, 0);
+          assert.match(binary.attempt.checked.binary.feedback, /필수 조건/);
+          assert.match(asked[promptsStart][0].content, /부분점수를 허용/);
+          assert.match(asked[promptsStart][1].content, new RegExp(rubric));
+          assert.match(asked[promptsStart + 1][0].content, /0점 또는 문항 배점 전체/);
+
+          const submit = async (path) => {
+            let result = await call(student, path + "/submit", "POST", {answers});
+            for (let tries = 0; result.attempt.aiGrading && tries < 100; tries++) {
+              await new Promise(resolve => setTimeout(resolve, 50));
+              result = await call(student, path);
+            }
+            assert.equal(result.attempt.status, "graded");
+            assert.deepEqual(Object.fromEntries(Object.entries(result.attempt.grades).map(([id, grade]) => [id, grade.score])), {
+              partial:3.5, binary:0, legacy:3.5,
+            });
+            assert.equal(result.exam.questions.some(question => "rubric" in question), false);
+            return result.attempt;
+          };
+          const afterCheck = await submit(path);
+          assert.deepEqual(afterCheck.grades.binary, binary.attempt.checked.binary);
+          assert.equal(asked.length, promptsStart + 3, "checks are reused and only the remaining essay is graded on submit");
+          assert.match(asked.at(-1)[0].content, /0\.5점 단위/);
+
+          const whole = await call(student, examPath + "/attempts", "POST");
+          const wholePath = examPath + "/attempts/" + whole.attempt.id;
+          await submit(wholePath);
+          const suggested = await call(teacher, wholePath + "/ai-grade", "POST", {questionId:"binary"});
+          assert.equal(suggested.suggestions.binary.score, 0, "teacher-requested AI suggestions use the same policy");
         });
       } finally {
         await query("DELETE FROM ai_settings");

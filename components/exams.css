@@ -245,6 +245,11 @@
 .qb-exam-wide { grid-column: 1 / -1; }
 .qb-exam-check { display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
 .qb-exam input[type="checkbox"], .qb-exam input[type="radio"] { accent-color: var(--exam-accent); width: 15px; height: 15px; }
+.qb-exam-essay-mode { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--exam-border); border-radius: 8px; background: var(--exam-canvas); }
+.qb-exam-essay-mode .qb-exam-check { width: fit-content; min-height: 22px; }
+.qb-exam-essay-mode input[type="checkbox"] { flex: none; min-height: 0; margin: 0; }
+.qb-exam-essay-mode small { color: var(--exam-muted); font-size: 12px; line-height: 1.5; }
+.qb-exam-field textarea[aria-invalid="true"] { border-color: var(--exam-red); }
 .qb-exam-two-column { display: grid; grid-template-columns: minmax(155px, 205px) minmax(0, 1fr); align-items: start; gap: 12px; }
 .qb-exam-question-list { display: grid; gap: 6px; padding: 9px; }
 .qb-exam-question-list > .qb-exam-button { width: 100%; margin-bottom: 4px; }

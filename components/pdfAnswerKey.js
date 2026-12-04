@@ -121,6 +121,7 @@ export function mergePdfAnswerKey(previous, parsed) {
     const count = Math.max(old.choices?.length || 5, ...row.correct.filter(answer => typeof answer === "number").map(answer => answer + 1));
     return {
       ...old, ...row, points: row.points ?? old.points, page: row.page ?? old.page,
+      ...(row.type !== old.type ? {partialCredit: row.type === "essay" ? false : undefined} : {}),
       choices: isChoiceType(row.type) ? pdfChoices(count) : [],
       language: row.type === "code" ? "javascript" : null,
       testCases: row.type === "code" ? old.testCases ?? [] : [],
