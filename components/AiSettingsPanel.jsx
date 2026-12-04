@@ -1,8 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useId, useState } from 'react';
-import { CircleCheck, CircleX, RefreshCw, Sparkles, TriangleAlert } from 'lucide-react';
-import { AI_PROVIDERS, DEFAULT_DAILY_LIMIT, MAX_DAILY_LIMIT } from '../lib/ai-options.js';
+import { CircleCheck, CircleX, RefreshCw, RotateCcw, Sparkles, TriangleAlert } from 'lucide-react';
+import { AI_PROVIDERS, ANSWER_LIMITS, DEFAULT_DAILY_LIMIT, MAX_DAILY_LIMIT } from '../lib/ai-options.js';
 import './ai-assistant.css';
 
 // Where an administrator gets a key for each AI.
@@ -21,7 +21,16 @@ const modelNotes = {
 const formFrom = settings => ({
   enabled: settings.enabled, provider: settings.provider, model: settings.model, baseUrl: settings.baseUrl,
   dailyLimit: String(settings.dailyLimit ?? DEFAULT_DAILY_LIMIT), apiKey: '', clearKey: false,
+  ...Object.fromEntries(Object.entries(ANSWER_LIMITS).map(([key, limit]) => [key, String(settings[key] ?? limit.default)])),
 });
+const limitKeys = Object.keys(ANSWER_LIMITS);
+// What each answer limit does, under its field.
+const limitHints = {
+  answerLength: '넘으면 답을 거기서 끊어요. 모든 AI에 적용돼요.',
+  codeLines: '문항·학생 답안에 이보다 긴 코드가 있으면 그 코드보다 10줄 더 허용해요.',
+  answerTokens: 'Claude에만 적용돼요(다른 AI는 글자 수로만 끊어요). 모델이 낼 수 있는 최대치보다 크면 답을 받지 못해요.',
+};
+const units = { answerLength: '자', codeLines: '줄', answerTokens: '토큰' };
 
 export default function AiSettingsPanel({ api, notify }) {
   const id = useId();
@@ -87,6 +96,7 @@ export default function AiSettingsPanel({ api, notify }) {
         body: {
           enabled: form.enabled, provider: form.provider, model: form.model.trim(), baseUrl: form.baseUrl.trim(),
           dailyLimit: Number(form.dailyLimit), clearKey: form.clearKey, ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
+          ...Object.fromEntries(limitKeys.map(key => [key, Number(form[key])])),
         },
       });
       setSaved(result.settings);
@@ -112,6 +122,9 @@ export default function AiSettingsPanel({ api, notify }) {
   }
 
   const keyPage = keyPages[form.provider];
+  const defaults = limitKeys.every(key => Number(form[key]) === ANSWER_LIMITS[key].default);
+  // Claude writes Korean at roughly one token a letter, so fewer tokens than letters cuts it first.
+  const tokensShort = form.provider === 'anthropic' && Number(form.answerTokens) < Number(form.answerLength);
   return (
     <section className="qb-panel qb-people-panel qb-ai-settings" aria-labelledby={`${id}-title`}>
       <header>
@@ -176,6 +189,23 @@ export default function AiSettingsPanel({ api, notify }) {
           <span><input type="number" inputMode="numeric" min={1} max={MAX_DAILY_LIMIT} step={1} required value={form.dailyLimit} onChange={event => change('dailyLimit', event.target.value)} />번</span>
           <span className="qb-hint">API 요금이 너무 많이 나오지 않게 막아 줘요. 날짜는 한국 시간 자정에 바뀌어요.</span>
         </label>
+        <fieldset className="qb-ai-limits">
+          <legend>한 답변의 길이 제한</legend>
+          <p className="qb-hint">학생이 긴 코드나 글을 통째로 받아 가지 못하게 답 하나의 길이를 제한해요. 보통 풀이는 몇백 자라 기본값이면 충분해요. 끊긴 답은 AI 사용 기록에 <b>길이 제한</b>으로 남아요.</p>
+          <div className="qb-ai-limits-grid">
+            {limitKeys.map(key => {
+              const limit = ANSWER_LIMITS[key];
+              return <label key={key} className="qb-ai-limit">{limit.label}
+                <span><input type="number" inputMode="numeric" min={limit.min} max={limit.max} step={1} required value={form[key]} onChange={event => change(key, event.target.value)} />{units[key]}</span>
+                <span className="qb-hint">{limitHints[key]} 기본 {limit.default.toLocaleString('ko-KR')} · 범위 {limit.min.toLocaleString('ko-KR')}~{limit.max.toLocaleString('ko-KR')}</span>
+              </label>;
+            })}
+          </div>
+          {tokensShort && <p className="qb-ai-limit-note" role="note"><TriangleAlert size={15} aria-hidden="true" />출력 토큰이 글자 수보다 적어요. 한국어는 1글자가 대략 1토큰이라, Claude 답이 글자 수 제한보다 먼저 끊길 수 있어요.</p>}
+          {!defaults && <button type="button" className="qb-button small qb-ai-limits-reset" onClick={() => limitKeys.forEach(key => change(key, String(ANSWER_LIMITS[key].default)))}>
+            <RotateCcw size={14} aria-hidden="true" /> 기본값으로
+          </button>}
+        </fieldset>
         <div className="qb-actions">
           <button className="qb-button primary" disabled={busy || !dirty}>저장</button>
           <button type="button" className="qb-button" onClick={check} disabled={busy || dirty || !(saved.model && (saved.hasKey || saved.provider === 'compatible'))}

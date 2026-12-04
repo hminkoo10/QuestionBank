@@ -306,7 +306,7 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
   const fails = (fn, status) => assert.rejects(fn, {status});
 
   try {
-    for (const name of ["001-accounts", "002-exams", "003-materials", "004-credential-epoch", "008-exam-documents", "013-ai-assistant", "014-one-by-one", "015-ai-warnings", "016-attempt-notes", "017-ai-log", "018-ai-log-limited", "019-ai-log-materials", "020-class-themes", "021-material-news"]) {
+    for (const name of ["001-accounts", "002-exams", "003-materials", "004-credential-epoch", "008-exam-documents", "013-ai-assistant", "014-one-by-one", "015-ai-warnings", "016-attempt-notes", "017-ai-log", "018-ai-log-limited", "019-ai-log-materials", "020-class-themes", "021-material-news", "022-ai-answer-limits"]) {
       await query(await readFile(new URL("../db/" + name + ".sql", import.meta.url), "utf8"));
     }
     await query("INSERT INTO classes(id,name,visibility) VALUES ($1,'모의고사 클래스','private')", [classId]);
@@ -964,6 +964,26 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
         }
         assert.equal(limited.length, 2);
         assert.match((await readEntry(limited[1].id)).reply, /코드가 길어서/);
+
+        // The administrator can change both limits on the AI settings screen.
+        const { routes: aiRoutes } = await import("../lib/ai-assistant.js");
+        const aiSettings = async (body) => (await (await aiRoutes({request:new Request("https://test.example/api/admin/ai", body
+          ? {method:"PUT", headers:{cookie:admin.cookie, "content-type":"application/json"}, body:JSON.stringify(body)}
+          : {headers:{cookie:admin.cookie}})}, ["admin", "ai"])).json()).settings;
+        const before = await aiSettings();
+        assert.deepEqual([before.answerLength, before.codeLines, before.answerTokens], [5000, 30, 6000]);
+        const limits = (answerLength, codeLines) => aiSettings({enabled:true, provider:before.provider, model:before.model, baseUrl:before.baseUrl, dailyLimit:before.dailyLimit, answerLength, codeLines, answerTokens:9000});
+        const after = await limits(8000, 100);
+        assert.deepEqual([after.answerLength, after.codeLines, after.answerTokens], [8000, 100, 9000]);
+        helperReply = ["설명이에요.\n```python\n", ...program.map((line) => line + "\n"), "```\n끝"];
+        assert.ok((await answer()).text.endsWith("```\n끝"), "80 lines of code fit under 100");
+        helperReply = ["가".repeat(3000), "나".repeat(3000)];
+        assert.equal((await answer()).text, "가".repeat(3000) + "나".repeat(3000));
+        await limits(1000, 30);
+        assert.ok((await answer()).text.startsWith("가".repeat(1000) + "\n\n(답이 길어서 여기까지만"));
+        await aiRoutes({request:new Request("https://test.example/api/admin/ai", {method:"PUT", headers:{cookie:teacher.cookie}, body:"{}"})}, ["admin", "ai"])
+          .then(() => assert.fail("only administrators change the limits"), (error) => assert.equal(error.status, 403));
+        await limits(5000, 30);
 
         // Study materials: the AI reads the cards, an assignment with the asker's own submission,
         // and is told it cannot read a PDF (this AI is not Claude). Drafts stay hidden from students.

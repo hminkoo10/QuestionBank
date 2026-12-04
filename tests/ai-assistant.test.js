@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {answerBlocks, readEvents, splitMarks} from "../components/aiAnswer.js";
-import {ANSWER_LENGTH, CODE_LINES, answerLimit, chatModels, codeAllowance, helperSystem, limitNote, offTopicStart, parseConversation, parseSettings, questionBrief, signTurn, signedHistory} from "../lib/ai-assistant.js";
-import {MAX_HISTORY_MESSAGES} from "../lib/ai-options.js";
+import {answerLimit, chatModels, codeAllowance, helperSystem, limitNote, offTopicStart, parseConversation, parseSettings, questionBrief, signTurn, signedHistory} from "../lib/ai-assistant.js";
+import {ANSWER_LIMITS, MAX_HISTORY_MESSAGES} from "../lib/ai-options.js";
 
+const ANSWER_LENGTH = ANSWER_LIMITS.answerLength.default;
+const CODE_LINES = ANSWER_LIMITS.codeLines.default;
 const saved = {provider: "anthropic", model: "claude-opus-5-5", base_url: "", api_key: "sk-ant-saved-1234", daily_limit: 30, enabled: true};
 const status = fn => {
   try {
@@ -89,6 +91,21 @@ test("AI settings keep the key on the server and ask for what each AI needs", ()
   assert.equal(status(() => parseSettings({provider: "anthropic", dailyLimit: 0}, saved))[0], 400);
   assert.equal(status(() => parseSettings({provider: "anthropic", dailyLimit: 1.5}, saved))[0], 400);
   assert.equal(status(() => parseSettings({provider: "llama", dailyLimit: 5}, saved))[0], 400);
+});
+
+test("the administrator sets how long one answer may run; left out, a limit stays as saved", () => {
+  const defaults = parseSettings({provider: "anthropic", dailyLimit: 30}, saved);
+  assert.deepEqual([defaults.answer_length, defaults.code_lines, defaults.answer_tokens], [5000, 30, 6000], "the old fixed limits are the defaults");
+  const chosen = parseSettings({provider: "anthropic", dailyLimit: 30, answerLength: 12000, codeLines: 80, answerTokens: 16000}, saved);
+  assert.deepEqual([chosen.answer_length, chosen.code_lines, chosen.answer_tokens], [12000, 80, 16000]);
+  const kept = parseSettings({provider: "openai", model: "gpt-5-mini", dailyLimit: 30}, {...saved, answer_length: 9000, code_lines: 45, answer_tokens: 9000});
+  assert.deepEqual([kept.answer_length, kept.code_lines, kept.answer_tokens], [9000, 45, 9000]);
+  assert.deepEqual(status(() => parseSettings({provider: "anthropic", dailyLimit: 30, answerLength: 100}, saved)),
+    [400, "한 답변의 글자 수는 500~50,000 사이로 정해 주세요."]);
+  assert.deepEqual(status(() => parseSettings({provider: "anthropic", dailyLimit: 30, answerTokens: 100000}, saved)),
+    [400, "한 답변의 출력 토큰은 500~64,000 사이로 정해 주세요."]);
+  assert.equal(status(() => parseSettings({provider: "anthropic", dailyLimit: 30, codeLines: 12.5}, saved))[0], 400);
+  assert.equal(status(() => parseSettings({provider: "anthropic", dailyLimit: 30, codeLines: "40"}, saved))[0], 400);
 });
 
 test("a conversation ends with the student's question and keeps only recent messages", () => {
@@ -202,6 +219,10 @@ test("an answer is cut only when it runs long: code past the question's own leng
   // Text stops at ANSWER_LENGTH letters.
   assert.equal(answerLimit("가".repeat(ANSWER_LENGTH), CODE_LINES), null);
   assert.deepEqual(answerLimit("가".repeat(ANSWER_LENGTH + 1), CODE_LINES), {at: ANSWER_LENGTH, reason: "length", open: false});
+  // The administrator's limits replace the defaults.
+  assert.equal(answerLimit("가".repeat(ANSWER_LENGTH + 1), CODE_LINES, 8000), null);
+  assert.equal(answerLimit("가".repeat(801), CODE_LINES, 800).at, 800);
+  assert.equal(answerLimit("```python\n" + code(40) + "\n```", 50, 8000), null);
   assert.equal(limitNote({reason: "length", open: false}, "가"), "\n\n(답이 길어서 여기까지만 보여 줘요. 더 궁금한 부분을 콕 집어 물어봐 주세요.)");
 
   // A code question allows 10 lines more than its longest code, so a fixed copy of the student's program fits.
@@ -209,4 +230,6 @@ test("an answer is cut only when it runs long: code past the question's own leng
   assert.equal(codeAllowance({type: "code", prompt: "합을 구하세요"}, code(45), null), 55);
   assert.equal(codeAllowance({type: "single", prompt: "출력은?\n```c\n" + code(28) + "\n```"}, [1], null), 38);
   assert.equal(codeAllowance({type: "short", prompt: "출력은?"}, "3", {content: "```java\n" + code(50) + "\n```"}), 60);
+  assert.equal(codeAllowance({type: "essay", prompt: "설명하세요"}, "답", null, 100), 100, "the administrator's limit, when higher");
+  assert.equal(codeAllowance({type: "code", prompt: "합을 구하세요"}, code(45), null, 10), 55);
 });
