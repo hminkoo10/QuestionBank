@@ -245,6 +245,17 @@ function ClassCard({ classroom, onOpen, onJoin, index = 0 }) {
   );
 }
 
+// The last place in 내 클래스: a card that leads to 클래스 찾기, to join another class.
+function AddClassCard({ onFind, index = 0 }) {
+  return (
+    <button type="button" className="qb-class-card qb-class-add" style={{ '--i': Math.min(index, 12) }} onClick={onFind}>
+      <span className="qb-class-add-icon" aria-hidden="true"><Plus size={24} /></span>
+      <strong>클래스 추가하기</strong>
+      <span>클래스 찾기에서 공개 클래스에 참여하거나 가입을 신청해요</span>
+    </button>
+  );
+}
+
 function InviteSection({ invite, invitePreview, invitations, accept, dismiss }) {
   if (!invite && !invitations.length) return null;
   return (
@@ -841,8 +852,11 @@ export default function Workspace({ initialUser, initialRoute = homeRoute, initi
                   <button className="qb-button" type="submit">검색</button>
                   {searchInput && <button className="qb-link" type="button" onClick={() => { setSearch(''); setSearchInput(''); searchField.current?.focus(); }}>초기화</button>}
                 </form>
-                {loading ? <MotionSkeleton label="클래스를 불러오는 중입니다." /> : listed.length ? (
-                  <div className="qb-class-grid">{listed.map((item, index) => <ClassCard key={item.id} index={index} classroom={item} onOpen={item => navigate('classes', item)} onJoin={join} />)}</div>
+                {loading ? <MotionSkeleton label="클래스를 불러오는 중입니다." /> : listed.length || (page === 'classes' && !search) ? (
+                  <div className="qb-class-grid">
+                    {listed.map((item, index) => <ClassCard key={item.id} index={index} classroom={item} onOpen={item => navigate('classes', item)} onJoin={join} />)}
+                    {page === 'classes' && !search && <AddClassCard index={listed.length} onFind={() => navigate('discover')} />}
+                  </div>
                 ) : (
                   <div className="qb-empty"><BookOpen size={25} /><h2>{search ? '검색 결과가 없습니다' : page === 'discover' ? '공개 클래스가 없습니다' : '참여 중인 클래스가 없습니다'}</h2>
                     {page === 'classes' && !search && <button className="qb-link" onClick={() => navigate('discover')}>공개 클래스 찾기 <ArrowRight size={15} /></button>}

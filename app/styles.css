@@ -175,6 +175,18 @@ fieldset { min-width: 0; }
 .qb-theme-swatch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 3px; }
 .qb-theme-colors .qb-theme-swatch-auto { margin-right: 4px; padding-right: 12px; border-right: 1px solid var(--line); }
 .qb-class-caption { display: inline-flex; gap: 5px; align-items: center; color: var(--muted); font-size: 11px; }
+/* 클래스 추가하기: the empty place at the end of 내 클래스. */
+.qb-class-card.qb-class-add {
+  align-items: center; justify-content: center; gap: 6px; text-align: center; font: inherit; cursor: pointer;
+  border: 1.5px dashed #c3ccd9; background: transparent; box-shadow: none; color: var(--muted);
+  transition: border-color .16s ease, background .16s ease, color .16s ease;
+}
+.qb-class-card.qb-class-add:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-strong); }
+.qb-class-card.qb-class-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.qb-class-add-icon { display: grid; place-items: center; width: 46px; height: 46px; margin-bottom: 4px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); transition: transform .2s ease; }
+.qb-class-add:hover .qb-class-add-icon { transform: scale(1.06); background: #fff; }
+.qb-class-add strong { color: var(--ink); font-size: 16px; font-weight: 720; letter-spacing: -.03em; }
+.qb-class-add > span:last-child { max-width: 240px; font-size: 12.5px; line-height: 1.5; word-break: keep-all; }
 .qb-class-card h3 { margin-top: 13px; font-weight: 740; font-size: 18px; line-height: 1.45; letter-spacing: -.04em; overflow-wrap: anywhere; }
 .qb-class-card p { margin-top: 3px; margin-bottom: 7px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .qb-class-bottom { margin-top: auto; padding-top: 13px; color: var(--muted); font-size: 12px; }
@@ -347,6 +359,6 @@ html[data-qb-focus] .qb-tab-panel { animation: none; }
 .qb-motion-setting[data-compact] .qb-motion-options label { justify-content: center; align-items: center; gap: 6px; padding: 8px 6px; text-align: center; }
 .qb-motion-setting[data-compact] .qb-motion-options input { position: absolute; opacity: 0; pointer-events: none; }
 .qb-motion-setting[data-compact] .qb-motion-options label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
-.qb-motion-setting[data-compact] .qb-motion-options b { font-size: 12.5px; }
+.qb-motion-setting[data-compact] .qb-motion-options b { font-size: 12.5px; word-break: keep-all; }
 .qb-keyboard-note { margin: 14px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
 .qb-keyboard-motion { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }

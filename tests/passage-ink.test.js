@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  BASE_READING_SIZE, READING_SIZES, appendInkPoint, createPassageTools, eraseAlong, inkBudget, inkHits, inkLimits, inkPath, inkPoint, inkStorageKey,
+  BASE_READING_SIZE, READING_SIZES, appendInkPoint, createPassageTools, eraseAlong, eraseMarksAlong, inkBudget, inkHits, inkLimits, inkPath, inkPoint, inkStorageKey,
   inkWidthChanged, readPassageInk, writePassageInk,
 } from "../components/passageInk.js";
 import {attemptShortcut, isTypingTarget} from "../components/examShortcuts.js";
-import {DEFAULT_PEN_COLOR, PEN_COLORS, penColorValue, readSavedPenColor, savePenColor} from "../components/inkColors.js";
+import {
+  DEFAULT_HIGHLIGHT_COLOR, DEFAULT_PEN_COLOR, HIGHLIGHT_COLORS, PEN_COLORS, highlightColorValue, penColorValue, readSavedHighlightColor, readSavedPenColor,
+  saveHighlightColor, savePenColor, strokeColorValue,
+} from "../components/inkColors.js";
 
 const memoryStorage = () => {
   const data = new Map();
@@ -65,6 +68,45 @@ test("a pen stroke keeps a known colour, and older or tampered strokes fall back
   assert.equal(penColorValue(strokes[0].color), "#d1342b");
   assert.equal(penColorValue(strokes[1].color), penColorValue(DEFAULT_PEN_COLOR));
   assert.equal(penColorValue("url(#x)"), penColorValue(DEFAULT_PEN_COLOR));
+});
+
+test("a highlighter stroke keeps a highlighter colour; the colour is shared and remembered", () => {
+  const storage = memoryStorage();
+  const key = inkStorageKey("qb:exam-passage:attempt:sheet:q2");
+  storage.setItem(key, JSON.stringify({v: 1, strokes: [
+    {id: "pink", tool: "highlight", w: 3800, points: [1, 2], color: "pink"},
+    {id: "old", tool: "highlight", w: 3800, points: [1, 2]},
+    {id: "pen-only", tool: "highlight", w: 3800, points: [1, 2], color: "navy"},
+  ]}));
+  const strokes = readPassageInk(storage, key);
+  assert.deepEqual(strokes.map(stroke => stroke.color), ["pink", undefined, undefined]);
+  assert.equal(strokeColorValue(strokes[0]), "#ff7eb6");
+  assert.equal(strokeColorValue(strokes[1]), highlightColorValue(DEFAULT_HIGHLIGHT_COLOR));
+  assert.equal(strokeColorValue({tool: "pen", color: "red"}), "#d1342b");
+  assert.equal(HIGHLIGHT_COLORS.length, 5);
+
+  const tools = createPassageTools();
+  assert.equal(tools.highlightColor(), DEFAULT_HIGHLIGHT_COLOR);
+  assert.equal(tools.setHighlightColor("green"), true);
+  assert.equal(tools.setHighlightColor("navy"), false, "a pen colour is not a highlighter colour");
+  assert.equal(tools.highlightColor(), "green");
+
+  const saved = memoryStorage();
+  assert.equal(readSavedHighlightColor(saved), DEFAULT_HIGHLIGHT_COLOR);
+  saveHighlightColor("blue", saved);
+  assert.equal(readSavedHighlightColor(saved), "blue");
+  saveHighlightColor(DEFAULT_HIGHLIGHT_COLOR, saved);
+  assert.equal(saved.data.size, 0, "the default is not stored");
+});
+
+test("the eraser takes away the text marks it passes over", () => {
+  const marks = [{start: 0, end: 5}, {start: 10, end: 20, color: "pink"}, {start: 30, end: 40}];
+  // Each mark's text, in ink units: the first on one line, the second over two lines.
+  const boxes = [[[0, 0, 500, 150]], [[600, 0, 1200, 150], [0, 200, 300, 350]], [[0, 400, 900, 550]]];
+  assert.equal(eraseMarksAlong(marks, boxes, [2000, 2000], [2100, 2000]), marks, "nothing touched keeps the same list");
+  assert.deepEqual(eraseMarksAlong(marks, boxes, [100, 260], [150, 270]), [marks[0], marks[2]], "the second line of a mark is part of it");
+  // A fast swipe across all three lines takes every mark.
+  assert.deepEqual(eraseMarksAlong(marks, boxes, [100, 0], [100, 600]), []);
 });
 
 test("the pen colour is shared like the tool and remembered by the browser", () => {

@@ -1,7 +1,7 @@
 "use client";
 
 import {memo, useEffect, useImperativeHandle, useRef, useState} from "react";
-import {penColorValue} from "./inkColors.js";
+import {strokeColorValue} from "./inkColors.js";
 import {appendNotePoint, intersectsNote, notePath, noteTools, pointerPoint, readPageNotes, viewWidth, writePageNotes} from "./pdfAnnotations";
 import {fingerScrolls, noteStylus, scrollBox, scrollBoxBy} from "./touchInk.js";
 
@@ -12,16 +12,16 @@ const Note = memo(function Note({stroke, height}) {
     data-note-type={stroke.tool}
     d={notePath(stroke.points, height)}
     fill="none"
-    stroke={stroke.tool === "pen" ? penColorValue(stroke.color) : undefined}
+    stroke={strokeColorValue(stroke)}
     strokeWidth={noteTools[stroke.tool]}
     strokeLinecap="round"
     strokeLinejoin="round"
   />;
 });
 
-// A new pen stroke takes the pen colour `color`. Two fingers scroll the PDF while a tool is on;
-// once a stylus has written, one finger scrolls too (see touchInk.js).
-export default function PdfAnnotationLayer({noteKey, history, aspect, tool, color, loading, undoRef, onUndo, onStored}) {
+// A new pen stroke takes the pen colour `color`, a highlighter stroke `highlightColor`. Two fingers
+// scroll the PDF while a tool is on; once a stylus has written, one finger scrolls too (see touchInk.js).
+export default function PdfAnnotationLayer({noteKey, history, aspect, tool, color, highlightColor, loading, undoRef, onUndo, onStored}) {
   const [{strokes, past, future}, setSheet] = useState(() => {
     const saved = history.current.get(noteKey);
     if (saved) return saved;
@@ -139,7 +139,8 @@ export default function PdfAnnotationLayer({noteKey, history, aspect, tool, colo
     const selected = barrelEraser ? "erase" : tool;
     const state = {
       pointer: event.pointerId, touch: event.pointerType === "touch", tool: selected, remaining: strokes,
-      stroke: selected === "erase" ? null : {id: crypto.randomUUID(), tool: selected, points: [], ...selected === "pen" && color && {color}},
+      stroke: selected === "erase" ? null : {id: crypto.randomUUID(), tool: selected, points: [],
+        ...selected === "pen" && color && {color}, ...selected === "highlight" && highlightColor && {color: highlightColor}},
     };
     event.currentTarget.setPointerCapture(event.pointerId);
     active.current = state;

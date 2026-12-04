@@ -303,6 +303,9 @@ function readSplit() {
   }
 }
 
+const AUTOSAVE_KEY = "qb:exam-autosave";
+const NOTES_SYNC_MS = 5000;
+
 export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, onBack, onReset}) {
   // 한 문제씩 풀기 (a practice attempt): each question is graded, with its key and explanation,
   // when the student presses 다음, and its answer is final from then on.
@@ -323,6 +326,9 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   const [flags, setFlags] = useState(opened.flags);
   const [savingNow, setSavingNow] = useState(false);
   const [savedNote, setSavedNote] = useState(null);
+  // 자동저장: on, answers go up as they change and the notes every few seconds; off (this device's
+  // choice), only 임시저장, the hand-in and the last seconds before the time runs out save them.
+  const [autosave, setAutosave] = useState(true);
   const [resetConfirm, setResetConfirm] = useState(false);
   const [resetting, setResetting] = useState(false);
   // 새로 응시하기 (풀이 초기화): this attempt is handed in and a new one starts, while attempts are left.
@@ -456,12 +462,13 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
     return () => window.clearTimeout(handle);
   }, [savedNote]);
 
-  // The notes also go up on their own now and then, so little is lost if the tab closes.
+  // The notes also go up on their own every few seconds (only when they changed), so little is
+  // lost if the tab closes.
   useEffect(() => {
-    if (review) return undefined;
-    const handle = window.setInterval(syncNotes, 15000);
+    if (review || !autosave) return undefined;
+    const handle = window.setInterval(syncNotes, NOTES_SYNC_MS);
     return () => window.clearInterval(handle);
-  }, [review, syncNotes]);
+  }, [review, syncNotes, autosave]);
 
   // 초기화: answers, notes and flags go and the attempt starts over; the time limit keeps running.
   async function reset() {
@@ -578,10 +585,29 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   }
 
   useEffect(() => {
-    if (savedRevision.current === revision.current || review) return;
+    if (savedRevision.current === revision.current || review || (!autosave && !nearDeadline)) return;
     const handle = window.setTimeout(persist, nearDeadline ? 0 : 650);
     return () => window.clearTimeout(handle);
-  }, [answers, persist, review, nearDeadline]);
+  }, [answers, persist, review, nearDeadline, autosave]);
+
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(AUTOSAVE_KEY) === "off") setAutosave(false);
+    } catch {}
+  }, []);
+
+  function chooseAutosave(on) {
+    setAutosave(on);
+    try {
+      if (on) localStorage.removeItem(AUTOSAVE_KEY);
+      else localStorage.setItem(AUTOSAVE_KEY, "off");
+    } catch {}
+    // Turned back on: what waited goes up now.
+    if (on) {
+      persist();
+      syncNotes();
+    }
+  }
 
   useEffect(() => {
     heading.current?.focus();
@@ -640,7 +666,7 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   }, [attempt.expiresAt, attempt.serverNow, review, submit]);
 
   useEffect(() => {
-    if (review) return;
+    if (review || !autosave) return;
     function onVisibility() {
       if (document.visibilityState === "hidden") {
         persist();
@@ -651,7 +677,7 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [persist, syncNotes, review]);
+  }, [persist, syncNotes, review, autosave]);
 
   useEffect(() => {
     if (resetConfirm) resetHeading.current?.focus();
@@ -811,7 +837,13 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
         <button type="button" ref={drawerClose} className="qb-exam-icon-only qb-exam-omr-close" aria-label="답안표 닫기" onClick={() => setSheetOpen(false)}><X size={18} /></button>
         <ScanSheet questions={exam.questions} answers={answers} flags={flags} current={current} navigate={navigate} pdf={pdf} checked={oneByOne ? checked : undefined} />
         {!pdf && <div className="qb-exam-omr-pdf"><PdfLinks endpoint={endpoint} attemptId={attempt.id} /></div>}
-        <div className="qb-exam-save-line"><span role="status">{status}</span>{status === "저장 실패" && <button type="button" className="qb-exam-back" onClick={persist}>다시 저장</button>}</div>
+        <div className="qb-exam-save-line">
+          <span role="status">{!autosave && status === "저장 대기" ? "저장 안 됨 · 임시저장(Ctrl+S)" : status}</span>
+          {status === "저장 실패" && <button type="button" className="qb-exam-back" onClick={persist}>다시 저장</button>}
+          <label className="qb-exam-autosave" title={autosave ? "답안은 바로, 필기는 5초마다 계정에 저장해요" : "임시저장을 누르거나 제출할 때만 저장해요"}>
+            <input type="checkbox" role="switch" checked={autosave} onChange={event => chooseAutosave(event.target.checked)} /> 자동저장
+          </label>
+        </div>
       </aside>
   </>;
 
@@ -831,7 +863,9 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
           onClick={() => { setConfirm(false); setSheetOpen(false); setResetConfirm(open => !open); }}
           title="답안을 지우고 다시 풀거나, 이 응시를 제출하고 새로 응시해요" aria-label="풀이 초기화"><ListRestart size={16} aria-hidden="true" /><span className="qb-exam-save-label">풀이 초기화</span></button>
         <button type="button" className="qb-exam-button qb-exam-save-button" disabled={submitting || savingNow || resetting || restarting} onClick={saveNow}
-          aria-keyshortcuts="Control+S" title="지금까지 푼 답안과 필기를 계정에 저장해요 (Ctrl+S)" aria-label={savingNow ? "임시저장 중" : "임시저장"}><Save size={16} /><span className="qb-exam-save-label">{savingNow ? "저장 중…" : "임시저장"}</span></button>
+          data-pending={!autosave && status === "저장 대기" ? "" : undefined}
+          aria-keyshortcuts="Control+S" title={autosave ? "지금까지 푼 답안과 필기를 계정에 저장해요 (Ctrl+S)" : "자동저장이 꺼져 있어요. 눌러야 답안과 필기를 계정에 저장해요 (Ctrl+S)"}
+          aria-label={savingNow ? "임시저장 중" : !autosave && status === "저장 대기" ? "임시저장, 저장 안 한 답안 있음" : "임시저장"}><Save size={16} /><span className="qb-exam-save-label">{savingNow ? "저장 중…" : "임시저장"}</span></button>
         <button type="button" className="qb-exam-button qb-exam-omr-toggle" aria-expanded={sheetOpen} aria-controls="qb-exam-omr-drawer"
           aria-label={`답안표 열기, ${exam.questions.length - unanswered}/${exam.questions.length} 답함`} onClick={() => setSheetOpen(open => !open)}>
           <ClipboardList size={17} aria-hidden="true" /><span>답안표</span><small>{exam.questions.length - unanswered}/{exam.questions.length}</small></button>

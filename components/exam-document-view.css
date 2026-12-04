@@ -46,4 +46,4 @@
 .qb-exam-pdf-notes[data-tool="pan"] { pointer-events: none; }
 .qb-exam-pdf-notes:not([data-tool="pan"]) { cursor: crosshair; touch-action: none; }
 /* Pen notes carry their own colour (inkColors.js). */
-.qb-exam-pdf-notes [data-note-type="highlight"] { stroke: #ffd336; stroke-opacity: .5; }
+.qb-exam-pdf-notes [data-note-type="highlight"] { stroke-opacity: .5; }

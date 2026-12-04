@@ -5,21 +5,26 @@ import { Eraser, Highlighter, Minus, MousePointer2, NotebookPen, PenLine, Plus, 
 import PassageInkLayer from './PassageInkLayer.jsx';
 import PenColorPicker from './PenColorPicker.jsx';
 import FingerInkToggle from './FingerInkToggle.jsx';
-import { readSavedPenColor, savePenColor } from './inkColors.js';
-import { READING_SIZES, createPassageTools, inkBoxWidth, inkStorageKey, inkWidthChanged, readPassageInk, writePassageInk } from './passageInk.js';
+import { DEFAULT_HIGHLIGHT_COLOR, HIGHLIGHT_COLORS, isHighlightColor, readSavedHighlightColor, readSavedPenColor, saveHighlightColor, savePenColor } from './inkColors.js';
+import { INK_UNIT, READING_SIZES, createPassageTools, inkBoxWidth, inkStorageKey, inkWidthChanged, readPassageInk, writePassageInk } from './passageInk.js';
 import './reading-passage.css';
 
 // The attempt screen provides one controller so every note surface on it shares the tool, the
 // text size and Ctrl+Z.
 export const PassageToolsContext = createContext(null);
 
-const highlightName = 'qb-exam-reading';
-// Every surface on screen (a shared passage, a question with its choices) shares one CSS highlight.
+// Every surface on screen (a shared passage, a question with its choices) shares one CSS highlight
+// for each highlighter colour, named qb-exam-reading-<colour> (see reading-passage.css).
 const highlightRangesBySurface = new Map();
 function paintHighlights() {
-  if (highlightRangesBySurface.size) CSS.highlights.set(highlightName, new Highlight(...[...highlightRangesBySurface.values()].flat()));
-  else CSS.highlights.delete(highlightName);
+  const all = [...highlightRangesBySurface.values()].flat();
+  for (const [color] of HIGHLIGHT_COLORS) {
+    const ranges = all.filter(item => item.color === color).map(item => item.range);
+    if (ranges.length) CSS.highlights.set('qb-exam-reading-' + color, new Highlight(...ranges));
+    else CSS.highlights.delete('qb-exam-reading-' + color);
+  }
 }
+const markColor = mark => isHighlightColor(mark.color) ? mark.color : DEFAULT_HIGHLIGHT_COLOR;
 const markLimit = 120;
 const memoLimit = 6000;
 const sizeKey = 'qb:exam-reading-size';
@@ -30,7 +35,7 @@ export const passageToolOptions = [
   ['select', '선택', MousePointer2, 'V Escape', '선택·스크롤 (V 또는 Esc): 글을 고르고 답을 누르고 화면을 움직입니다'],
   ['pen', '펜', PenLine, 'P', '펜 (P): 터치 화면에서는 두 손가락으로 화면을 움직입니다. 펜슬로 쓰면 한 손가락으로도 움직입니다'],
   ['highlight', '형광펜', Highlighter, 'H', '형광펜 (H): 글을 선택한 채 H를 누르면 그 글에 바로 표시합니다'],
-  ['erase', '지우개', Eraser, 'E', '지우개 (E): 닿은 획을 통째로 지웁니다'],
+  ['erase', '지우개', Eraser, 'E', '지우개 (E): 닿은 획과 글 표시를 통째로 지웁니다'],
 ];
 
 function useTools() {
@@ -109,7 +114,7 @@ function readSaved(key) {
     const state = JSON.parse(localStorage.getItem(key));
     const marks = Array.isArray(state?.marks) ? state.marks.filter(mark =>
       Number.isSafeInteger(mark?.start) && Number.isSafeInteger(mark?.end) && mark.start >= 0 && mark.end > mark.start
-    ).slice(0, markLimit) : [];
+    ).slice(0, markLimit).map(({ start, end, color }) => isHighlightColor(color) ? { start, end, color } : { start, end }) : [];
     return { note: typeof state?.note === 'string' ? state.note.slice(0, memoLimit) : '', marks };
   } catch {
     return { note: '', marks: [] };
@@ -129,14 +134,23 @@ export function NoteToolbar({ memoKey }) {
   const tool = tools.tool();
 
   useEffect(() => {
-    if (shared) tools.setPenColor(readSavedPenColor());
+    if (!shared) return;
+    tools.setPenColor(readSavedPenColor());
+    tools.setHighlightColor(readSavedHighlightColor());
   }, [tools, shared]);
 
-  // Picking a colour also picks the pen, ready to write with it.
+  // Picking a colour also picks its tool, ready to write with it.
   function pickPenColor(color) {
     tools.setPenColor(color);
     savePenColor(color);
     tools.setTool('pen');
+  }
+
+  // The highlighter's colour is also the colour of 선택한 글 표시.
+  function pickHighlightColor(color) {
+    tools.setHighlightColor(color);
+    saveHighlightColor(color);
+    tools.setTool('highlight');
   }
 
   useEffect(() => {
@@ -174,12 +188,13 @@ export function NoteToolbar({ memoKey }) {
               aria-keyshortcuts={keys} title={hint} onClick={() => tools.setTool(value)}
             ><Icon size={15} aria-hidden="true" /><span>{label}</span></button>
             {value === 'pen' && <PenColorPicker color={tools.penColor()} onPick={pickPenColor} />}
+            {value === 'highlight' && <PenColorPicker kind="highlight" colors={HIGHLIGHT_COLORS} label="형광펜 색" color={tools.highlightColor()} onPick={pickHighlightColor} />}
           </Fragment>)}
         </div>
         <div className="qb-exam-inline-actions">
           <FingerInkToggle />
           {supportsHighlight && <button type="button" className="qb-exam-button qb-reading-mark" disabled={!hasSelection}
-            aria-keyshortcuts="H" title="선택한 글 표시 (H)" onPointerDown={event => event.preventDefault()} onClick={() => tools.markSelection(true)}><TextSelect size={15} aria-hidden="true" /><span>선택한 글 표시</span></button>}
+            aria-keyshortcuts="H" title="선택한 글 표시 (H): 형광펜 색으로 표시하고, 지우개로 지웁니다" onPointerDown={event => event.preventDefault()} onClick={() => tools.markSelection(true)}><TextSelect size={15} aria-hidden="true" /><span>선택한 글 표시</span></button>}
           <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="되돌리기" title="되돌리기 (Ctrl/⌘+Z)"
             aria-keyshortcuts="Control+Z Meta+Z" disabled={!tools.canUndo()} onClick={() => tools.undo()}><Undo2 size={15} /></button>
           <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="다시 실행" title="다시 실행 (Ctrl/⌘+Shift+Z, Ctrl+Y)"
@@ -210,6 +225,8 @@ export function InkSurface({ storageKey, className, label = '지문', children }
   const sheetRef = useRef(emptySheet);
   const noteRef = useRef('');
   const [sheet, setSheet] = useState(emptySheet);
+  // The marks left while the eraser is still moving, before the change is kept.
+  const [erasingMarks, setErasingMarks] = useState(null);
   const [supportsHighlight, setSupportsHighlight] = useState(false);
   const [inkStored, setInkStored] = useState(true);
   const [inkFull, setInkFull] = useState(false);
@@ -245,9 +262,11 @@ export function InkSurface({ storageKey, className, label = '지문', children }
 
   function markSelection(useRemembered) {
     if (!supportsHighlights()) return false;
-    const mark = selectedOffsets(content.current) || (useRemembered ? rememberedSelection.current : null);
+    const offsets = selectedOffsets(content.current) || (useRemembered ? rememberedSelection.current : null);
     const current = sheetRef.current;
-    if (!mark || current.marks.length >= markLimit) return false;
+    if (!offsets || current.marks.length >= markLimit) return false;
+    const color = tools.highlightColor();
+    const mark = color === DEFAULT_HIGHLIGHT_COLOR ? offsets : { ...offsets, color };
     commit({ ...current, marks: [...current.marks, mark] });
     window.getSelection()?.removeAllRanges();
     rememberedSelection.current = null;
@@ -274,16 +293,26 @@ export function InkSurface({ storageKey, className, label = '지문', children }
     return () => document.removeEventListener('selectionchange', track);
   }, [supportsHighlight]);
 
+  const shownMarks = erasingMarks ?? sheet.marks;
   useEffect(() => {
     if (!content.current || !supportsHighlight) return;
     const owner = content.current;
-    highlightRangesBySurface.set(owner, highlightRanges(owner, sheet.marks));
+    highlightRangesBySurface.set(owner, shownMarks.flatMap(mark => highlightRanges(owner, [mark]).map(range => ({ color: markColor(mark), range }))));
     paintHighlights();
     return () => {
       highlightRangesBySurface.delete(owner);
       paintHighlights();
     };
-  }, [supportsHighlight, sheet.marks]);
+  }, [supportsHighlight, shownMarks]);
+
+  // Where each mark's text lies inside the ink layer's box `bounds`, in ink units.
+  function markBoxes(bounds) {
+    const owner = content.current;
+    if (!owner || !supportsHighlight) return [];
+    const scale = INK_UNIT / size;
+    return sheetRef.current.marks.map(mark => highlightRanges(owner, [mark]).flatMap(range => [...range.getClientRects()])
+      .map(rect => [(rect.left - bounds.left) * scale, (rect.top - bounds.top) * scale, (rect.right - bounds.left) * scale, (rect.bottom - bounds.top) * scale]));
+  }
 
   // The box's width, to warn when strokes were drawn at another width.
   useEffect(() => {
@@ -302,8 +331,14 @@ export function InkSurface({ storageKey, className, label = '지문', children }
     {notice && <p className="qb-reading-notice" role="status">{notice}</p>}
     <div ref={content} className={'qb-ink-surface' + (className ? ' ' + className : '')} data-drawing={tool !== 'select' || undefined}>
       {children}
-      <PassageInkLayer strokes={sheet.strokes} size={size} tool={tool} color={tools.penColor()}
-        onChange={strokes => commit({ ...sheetRef.current, strokes })} onFull={() => setInkFull(true)} />
+      <PassageInkLayer strokes={sheet.strokes} marks={sheet.marks} markBoxes={markBoxes} size={size} tool={tool}
+        color={tools.penColor()} highlightColor={tools.highlightColor()}
+        onChange={strokes => commit({ ...sheetRef.current, strokes })}
+        onErase={(strokes, marks) => {
+          setErasingMarks(null);
+          commit({ ...sheetRef.current, strokes, marks });
+        }}
+        onMarks={setErasingMarks} onFull={() => setInkFull(true)} />
     </div>
   </>;
 }

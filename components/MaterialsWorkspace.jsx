@@ -6,6 +6,7 @@ import {
   FileText, GripVertical, KeyRound, Layers3, Link2, Megaphone, Pencil, Plus, Radio, Search, Target, Trash2, Undo2, Upload, X,
 } from 'lucide-react'
 import { cardRecords, parseCardText } from '../lib/card-text.js'
+import { DATE_RANGE_MESSAGE, dateInputLimits, inDateRange } from '../lib/date-input.js'
 import { useUnsavedWarning } from './workspaceNavigation.js'
 import { readRoute, useHistoryNavigation, useStartingRoute, writeRoute } from './urlState.js'
 import FlashcardStudy, { CardImage } from './FlashcardStudy'
@@ -277,6 +278,12 @@ function MaterialEditor({ material, type, route, api, notify, onSave, onClose })
       content: draft.content,
       url: draft.url.trim(),
     }
+    const badDate = [isAssignment && ['제출 마감', draft.dueAt], isCards && draft.goalAmount && ['목표 날짜', draft.goalDueAt]]
+      .find((entry) => entry && entry[1] && !inDateRange(entry[1]))
+    if (badDate) {
+      notify(`${badDate[0]} ${DATE_RANGE_MESSAGE}`, 'error')
+      return
+    }
     if (isCards) {
       if (paste.trim() && pasteError) {
         notify(pasteError, 'error')
@@ -358,7 +365,7 @@ function MaterialEditor({ material, type, route, api, notify, onSave, onClose })
             <label>{type === 'assignment' ? '과제 안내' : '본문'}<textarea className="qb-input" rows={8} value={draft.content} onChange={(event) => field('content', event.target.value)} placeholder={type === 'passage' ? '지문을 입력하세요' : '내용을 입력하세요'} /></label>
           )}
           {isAssignment && <div className="qb-field-row">
-            <label>제출 마감<input className="qb-input" type="datetime-local" value={draft.dueAt} onChange={(event) => field('dueAt', event.target.value)} /></label>
+            <label>제출 마감<input className="qb-input" type="datetime-local" {...dateInputLimits} value={draft.dueAt} onChange={(event) => field('dueAt', event.target.value)} /></label>
             <label>배점<input className="qb-input" type="number" inputMode="decimal" min="0.01" max="10000" step="0.01" required value={draft.points} onChange={(event) => field('points', event.target.value)} /></label>
             <label className="qb-check"><input type="checkbox" checked={draft.allowLate} onChange={(event) => field('allowLate', event.target.checked)} /> 지각 제출 허용</label>
           </div>}
@@ -454,7 +461,7 @@ function MaterialEditor({ material, type, route, api, notify, onSave, onClose })
             <div className="qb-panel-title"><h3><Target size={17} /> 학습 목표</h3></div>
             <div className="qb-field-row">
               <label>숙달할 카드 수<input className="qb-input" type="number" min={1} max={cardLimit} value={draft.goalAmount} onChange={(event) => field('goalAmount', event.target.value)} placeholder="선택 사항" /></label>
-              <label>목표 날짜<input className="qb-input" type="datetime-local" disabled={!draft.goalAmount} value={draft.goalDueAt} onChange={(event) => field('goalDueAt', event.target.value)} /></label>
+              <label>목표 날짜<input className="qb-input" type="datetime-local" {...dateInputLimits} disabled={!draft.goalAmount} value={draft.goalDueAt} onChange={(event) => field('goalDueAt', event.target.value)} /></label>
             </div>
             {Number(draft.goalAmount) > draft.cards.length + parsed.rows.length && !importFile && <p className="qb-hint">현재 카드 수보다 목표가 높습니다. 게시하기 전에 카드를 더 추가할 수 있어요.</p>}
           </div>

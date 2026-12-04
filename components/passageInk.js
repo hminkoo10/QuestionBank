@@ -4,7 +4,7 @@
 // Coordinates are hundredths of an em measured from the top-left of the passage's text box.
 // The text box is sized in em too, so a stroke stays on its words when the text size changes.
 
-import {DEFAULT_PEN_COLOR, isPenColor, strokeColor} from "./inkColors.js";
+import {DEFAULT_HIGHLIGHT_COLOR, DEFAULT_PEN_COLOR, isHighlightColor, isPenColor, strokeColor} from "./inkColors.js";
 import {pointToSegment, strokePath} from "./pdfAnnotations.js";
 
 export const INK_UNIT = 100;
@@ -138,6 +138,25 @@ export function eraseAlong(strokes, from, to) {
   return remaining.length === strokes.length ? strokes : remaining;
 }
 
+// The text marks left after the eraser moves from one point to the next. `boxes` holds, for each
+// mark, the rectangles its text covers ([left, top, right, bottom] in ink units, like the points).
+export function eraseMarksAlong(marks, boxes, from, to) {
+  const distance = Math.hypot(to[0] - from[0], to[1] - from[1]);
+  const steps = Math.min(200, Math.max(1, Math.ceil(distance / (eraserRadius * INK_UNIT))));
+  const radius = eraserRadius * INK_UNIT;
+  const touched = (rects, point) => rects.some(([left, top, right, bottom]) =>
+    point[0] >= left - radius && point[0] <= right + radius && point[1] >= top - radius && point[1] <= bottom + radius);
+  const hit = new Set();
+  for (let step = 0; step <= steps; step++) {
+    const ratio = step / steps;
+    const sample = [from[0] + (to[0] - from[0]) * ratio, from[1] + (to[1] - from[1]) * ratio];
+    marks.forEach((mark, index) => {
+      if (!hit.has(index) && touched(boxes[index] ?? [], sample)) hit.add(index);
+    });
+  }
+  return hit.size ? marks.filter((_, index) => !hit.has(index)) : marks;
+}
+
 // True when a stroke was drawn while the text box had a noticeably different width in em,
 // which happens on narrow screens where the box cannot reach its full width.
 export function inkWidthChanged(strokes, width) {
@@ -153,11 +172,13 @@ const historyLimit = 50;
 // Shared by every note surface on the attempt screen (a passage, a question with its choices).
 // Each surface keeps its own undo and redo stacks; a global clock lets Ctrl+Z pick the most
 // recent action among the surfaces on screen. The stacks outlive a surface's component, since
-// moving between questions remounts it. The text size and the pen colour are shared too.
+// moving between questions remounts it. The text size and the pen and highlighter colours are
+// shared too.
 export function createPassageTools() {
   let tool = "select";
   let size = BASE_READING_SIZE;
   let penColor = DEFAULT_PEN_COLOR;
+  let highlightColor = DEFAULT_HIGHLIGHT_COLOR;
   let clock = 0;
   let version = 0;
   const listeners = new Set();
@@ -221,6 +242,13 @@ export function createPassageTools() {
     setPenColor(next) {
       if (!isPenColor(next) || next === penColor) return false;
       penColor = next;
+      changed();
+      return true;
+    },
+    highlightColor: () => highlightColor,
+    setHighlightColor(next) {
+      if (!isHighlightColor(next) || next === highlightColor) return false;
+      highlightColor = next;
       changed();
       return true;
     },

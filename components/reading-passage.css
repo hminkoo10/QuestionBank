@@ -30,7 +30,7 @@
   container: qb-tools / inline-size;
 }
 .qb-reading-toolbar .qb-exam-inline-actions { gap: 2px; }
-.qb-reading-toolbar .qb-exam-button { min-height: 32px; padding: 4px 7px; border-color: transparent; background: transparent; color: var(--muted); font-size: 12.5px; }
+.qb-reading-toolbar .qb-exam-button { min-height: 32px; padding: 4px 5px; border-color: transparent; background: transparent; color: var(--muted); font-size: 12.5px; }
 .qb-reading-toolbar .qb-exam-icon-button { width: 32px; padding: 4px; }
 .qb-reading-toolbar .qb-exam-button:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--paper); border-color: var(--line); color: var(--ink); }
 /* The text size and memo sit at the right end of the line; if they ever wrap, the new line starts
@@ -65,11 +65,11 @@
 .qb-ink-surface[data-drawing] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 /* Answer boxes stay above the ink and keep taking typing while a drawing tool is on. */
 .qb-ink-surface :is(input:not([type=radio], [type=checkbox]), textarea) { position: relative; z-index: 1; -webkit-user-select: text; user-select: text; }
-.qb-reading-marks { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
-.qb-reading-marks > .qb-exam-inline-actions + .qb-exam-inline-actions { padding-inline-start: 8px; border-inline-start: 1px solid var(--line); }
+.qb-reading-marks { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
+.qb-reading-marks > .qb-exam-inline-actions + .qb-exam-inline-actions { padding-inline-start: 6px; border-inline-start: 1px solid var(--line); }
 /* When the names would push the text size and memo onto a second line, the tools show their icons;
    the names stay in their tooltips and for screen readers. Touch buttons are bigger, so they switch sooner. */
-@container qb-tools (max-width: 650px) {
+@container qb-tools (max-width: 660px) {
   .qb-reading-toolbar :is(.qb-reading-tool, .qb-reading-mark, .qb-finger-ink, .qb-reading-memo) { width: 34px; padding: 4px; justify-content: center; }
   :is(.qb-reading-tool, .qb-reading-mark, .qb-finger-ink, .qb-reading-memo) > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
@@ -84,7 +84,12 @@
 .qb-note-toolbar { position: sticky; top: calc(var(--qb-attempt-bar, 0px) + 6px); z-index: 5; margin-bottom: 0; box-shadow: 0 4px 12px -10px rgb(20 24 31 / .35); }
 .qb-note-memo { font-family: var(--exam-sans, inherit); }
 .qb-reading-notice { margin: -8px 0 14px; color: var(--muted); font-size: 12.5px; }
-::highlight(qb-exam-reading) { background: #ffeeb0; color: #1e232c; }
+/* 선택한 글 표시, in the highlighter's colours (inkColors.js keeps the same list). */
+::highlight(qb-exam-reading-yellow) { background: #ffeeb0; color: #1e232c; }
+::highlight(qb-exam-reading-green) { background: #d6f5c6; color: #1e232c; }
+::highlight(qb-exam-reading-pink) { background: #ffd9ea; color: #1e232c; }
+::highlight(qb-exam-reading-blue) { background: #cdeeff; color: #1e232c; }
+::highlight(qb-exam-reading-orange) { background: #ffe2c0; color: #1e232c; }
 
 .qb-reading-ink {
   position: absolute;
@@ -99,7 +104,8 @@
 .qb-reading-ink:not([data-tool="select"]) { pointer-events: auto; touch-action: none; cursor: crosshair; }
 .qb-reading-ink[data-tool="erase"] { cursor: cell; }
 /* Pen strokes carry their own colour (inkColors.js). */
-.qb-reading-ink [data-ink="highlight"] { stroke: #ffd336; stroke-opacity: .5; }
+/* The stroke colour is the path's own attribute (the highlighter colour). */
+.qb-reading-ink [data-ink="highlight"] { stroke-opacity: .5; }
 
 /* Phones: tool buttons show only their icons; their names stay for screen readers. */
 @media (max-width: 520px) {
