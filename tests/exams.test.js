@@ -200,6 +200,17 @@ test("exam papers print underlines, <보기> boxes, page counts and a running he
   assert.equal(paper.match(/<\/style>/g).length, 1);
 });
 
+test("papers with formulas carry their own math font, so Greek letters print on a server with only Korean fonts", async () => {
+  const paper = examHtml({...exam, questions:[{...exam.questions[0], prompt:"두 근 $\\alpha$, $\\beta$에 대하여 $x=\\sqrt{2}+1$일 때"}]}, "question");
+  assert.match(paper, /@font-face \{ font-family: "QB Math"; font-style: normal; src: url\(data:font\/woff2;base64,/);
+  assert.match(paper, /math \{ font-family: "QB Math", math,/);
+  const plain = examHtml({...exam, passages:[], questions:[{...exam.questions[0], prompt:"수식 없는 문항", passageId:undefined}]}, "question");
+  assert.doesNotMatch(plain, /font-family: "QB Math"; font-style/, "papers without formulas stay small");
+  if (!process.env.QB_CHROMIUM_PATH) return;
+  const pdf = await examPdf({...exam, title:"수학 글꼴 시험지", questions:[{...exam.questions[0], prompt:"$\\alpha+\\beta$의 값은?"}]}, "question");
+  assert.match(pdf.toString("latin1"), /STIXTwoMath/);
+});
+
 function uploadedPdf(label) {
   const pdf = ["%PDF-1.4\n", "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n", "2 0 obj\n<< /Type /Pages /Count 0 /Kids [] >>\nendobj\n"];
   const offset = pdf.join("").length;
@@ -632,6 +643,40 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       }}});
       assert.equal(made.result.isError, undefined);
       assert.deepEqual([made.result.structuredContent.exam.settings.mode, made.result.structuredContent.exam.settings.release], ["practice", "immediate"]);
+    });
+
+    await t.test("MCP tools tell drafts from published exams, and a published exam's saved edits from what students take", async () => {
+      const { routes: mcpRoutes } = await import("../lib/mcp.js");
+      const post = async (path, {cookie, token, input}) => {
+        const headers = {"content-type":"application/json", ...(cookie ? {cookie} : {}), ...(token ? {authorization:"Bearer " + token} : {})};
+        const response = await mcpRoutes({request:new Request("https://test.example/api/" + path, {method:"POST", headers, body:JSON.stringify(input)})}, path.split("/"));
+        return response.json();
+      };
+      const { token } = await post("mcp/tokens", {cookie:teacher.cookie, input:{label:"상태 테스트"}});
+      const use = async (name, args) => (await post("mcp", {token, input:{jsonrpc:"2.0", id:1, method:"tools/call", params:{name, arguments:args}}})).result.structuredContent;
+      const input = {title:"MCP 상태 시험", subject:"수학", questions:[{id:"one", type:"short", prompt:"1+1은?", correct:["2"], points:2}]};
+      const made = (await use("exams_create", {classId, exam:input})).exam;
+      assert.deepEqual([made.status, made.unpublishedChanges], ["draft", undefined]);
+      const drafts = await use("exams_list", {classId, status:"draft"});
+      assert.ok(drafts.exams.some((exam) => exam.id === made.id));
+      assert.ok(drafts.exams.every((exam) => exam.status === "draft"));
+      assert.equal(drafts.counts.draft, drafts.exams.length);
+
+      const published = (await use("exams_publish", {classId, id:made.id})).exam;
+      assert.deepEqual([published.status, published.unpublishedChanges], ["published", false]);
+      assert.equal((await use("exams_get", {classId, id:made.id})).exam.unpublishedChanges, false, "a published exam read back has nothing waiting");
+      assert.ok((await use("exams_list", {classId, status:"published"})).exams.some((exam) => exam.id === made.id && exam.unpublishedChanges === false));
+      assert.ok(!(await use("exams_list", {classId, status:"draft"})).exams.some((exam) => exam.id === made.id));
+
+      const edited = (await use("exams_update", {classId, id:made.id, exam:{...input, title:"MCP 상태 시험 (수정)"}})).exam;
+      assert.deepEqual([edited.status, edited.unpublishedChanges], ["published", true], "the edit is saved but not what students take");
+      assert.equal((await use("exams_get", {classId, id:made.id})).exam.unpublishedChanges, true);
+      assert.equal((await call(student, "/" + made.id, "GET")).exam.title, "MCP 상태 시험", "students still see the published version");
+      assert.equal((await use("exams_publish", {classId, id:made.id})).exam.unpublishedChanges, false);
+      // Saving the same content again is not a change.
+      await use("exams_update", {classId, id:made.id, exam:{...input, title:"MCP 상태 시험 (수정)"}});
+      assert.equal((await use("exams_get", {classId, id:made.id})).exam.unpublishedChanges, false);
+      assert.equal((await use("exams_unpublish", {classId, id:made.id})).exam.status, "draft");
     });
 
     await t.test("MCP tools read results, grade attempts, release answers, manage the class and preview graphs", async () => {
