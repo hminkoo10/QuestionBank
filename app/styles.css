@@ -120,7 +120,7 @@ fieldset { min-width: 0; }
 .qb-class-heading h1 { font-size: clamp(24px, 2.3vw, 32px); line-height: 1.3; letter-spacing: -.05em; }
 .qb-class-heading p { margin-top: 2px; }
 .qb-class-heading > div:last-child { min-width: 0; }
-.qb-heading-icon { flex: 0 0 46px; height: 46px; display: grid; place-items: center; border-radius: 12px; background: var(--accent-soft); color: var(--accent); }
+.qb-heading-icon { flex: 0 0 46px; height: 46px; display: grid; place-items: center; border-radius: 12px; background: var(--class-soft, var(--accent-soft)); color: var(--class-ink, var(--accent)); }
 .qb-tabs { display: flex; gap: 20px; overflow-x: auto; margin-block: 0 24px; border-bottom: 1px solid var(--line); }
 .qb-tabs button { display: inline-flex; flex-shrink: 0; align-items: center; gap: 7px; padding: 9px 6px 12px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font-weight: 640; white-space: nowrap; transition: color .16s ease, border-color .16s ease; }
 .qb-tabs button:hover, .qb-tabs [aria-selected=true] { color: var(--accent); }
@@ -151,19 +151,51 @@ fieldset { min-width: 0; }
 .qb-class-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 15px; }
 .qb-class-card { position: relative; display: flex; flex-direction: column; min-height: 180px; min-width: 0; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
 .qb-class-card:hover { border-color: #c9d4e4; }
+/* The class's own color: a band along the top of its card (ClassTheme.jsx). */
+.qb-class-card { box-shadow: inset 0 3px 0 var(--class-ink, var(--accent)); }
 /* The card's main action covers the whole card, so any click on it opens the class. */
 .qb-class-card-action::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
 .qb-class-card:has(.qb-class-card-action) { cursor: pointer; }
 .qb-class-card .qb-class-card-action:focus-visible { outline: none; }
 .qb-class-card:has(.qb-class-card-action:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .qb-class-top, .qb-class-bottom { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
-.qb-class-icon { display: grid; place-items: center; width: 41px; height: 41px; color: var(--accent); background: var(--accent-soft); border-radius: 8px; }
+.qb-class-icon { display: grid; place-items: center; width: 41px; height: 41px; color: var(--class-ink, var(--accent)); background: var(--class-soft, var(--accent-soft)); border-radius: 8px; }
+/* 과목과 색 in the class forms */
+.qb-theme-fields { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.qb-theme-fields legend { margin-bottom: 6px; padding: 0; font-weight: 650; font-size: 14px; }
+.qb-theme-row { display: flex; align-items: flex-end; gap: 12px; }
+.qb-theme-preview { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 10px; background: var(--class-soft); color: var(--class-ink); transition: background .18s ease, color .18s ease; }
+.qb-theme-subject { flex: 1; min-width: 0; }
+.qb-theme-colors { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.qb-theme-colors .qb-theme-swatch { position: relative; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); }
+.qb-theme-swatch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.qb-theme-swatch span { display: block; width: 26px; height: 26px; border-radius: 50%; background: var(--swatch); box-shadow: inset 0 0 0 2px #ffffff, 0 0 0 1px #d6dbe3; transition: box-shadow .15s ease, transform .15s ease; }
+.qb-theme-swatch:hover span { transform: scale(1.08); }
+.qb-theme-swatch input:checked + span { box-shadow: inset 0 0 0 3px #ffffff, 0 0 0 2px var(--swatch); }
+.qb-theme-swatch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 3px; }
+.qb-theme-colors .qb-theme-swatch-auto { margin-right: 4px; padding-right: 12px; border-right: 1px solid var(--line); }
 .qb-class-caption { display: inline-flex; gap: 5px; align-items: center; color: var(--muted); font-size: 11px; }
 .qb-class-card h3 { margin-top: 13px; font-weight: 740; font-size: 18px; line-height: 1.45; letter-spacing: -.04em; overflow-wrap: anywhere; }
 .qb-class-card p { margin-top: 3px; margin-bottom: 7px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .qb-class-bottom { margin-top: auto; padding-top: 13px; color: var(--muted); font-size: 12px; }
 .qb-class-todos { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0 0; padding: 0; list-style: none; }
 .qb-class-todos li { padding: 3px 8px; border-radius: 999px; background: #fcf3e3; color: #7a4a0c; font-size: 11.5px; font-weight: 680; }
+.qb-class-todos li.qb-todo-news { background: #e3eefb; color: #1f62b8; }
+.qb-tab-badge { display: inline-grid; min-width: 18px; height: 18px; padding: 0 5px; place-items: center; border-radius: 999px; background: #1f62b8; color: #fff; font-size: 11px; font-weight: 720; line-height: 1; }
+.qb-news { display: flex; align-items: flex-start; gap: 12px; margin: -6px 0 18px; padding: 12px 14px; border: 1px solid #c9dcf3; border-radius: 10px; background: #f1f6fd; animation: qb-news-in .28s ease both; }
+.qb-news-icon { display: grid; flex: none; width: 34px; height: 34px; place-items: center; border-radius: 50%; background: #e3eefb; color: #1f62b8; }
+.qb-news-body { display: grid; flex: 1; min-width: 0; gap: 4px; }
+.qb-news-body strong { color: #183f74; font-size: 14.5px; }
+.qb-news-body ul { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 0; padding: 0; list-style: none; font-size: 13.5px; }
+.qb-news-body li { min-width: 0; max-width: 100%; }
+.qb-news-body .qb-link { overflow: hidden; max-width: 100%; color: #1f62b8; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.qb-news-more { color: var(--muted); }
+.qb-news-actions { display: flex; flex: none; align-items: center; gap: 6px; }
+@keyframes qb-news-in { from { opacity: 0; transform: translateY(-4px); } }
+@media (max-width: 640px) {
+  .qb-news { flex-wrap: wrap; }
+  .qb-news-actions { width: 100%; justify-content: space-between; }
+}
 .qb-empty { display: grid; gap: 9px; justify-items: center; padding: 39px 14px; border: 1px dashed #d2d6dd; border-radius: 9px; color: var(--muted); text-align: center; }
 .qb-empty svg { color: var(--accent); }
 .qb-empty h2 { font-size: 15px; color: var(--ink); font-weight: 660; }
@@ -286,7 +318,7 @@ fieldset { min-width: 0; }
   .qb-tabs button svg { display: none; }
 }
 html[data-motion=reduce] [data-enter] .qb-entry-story { animation-name: qb-fade-in; }
-html[data-motion=reduce] :is(.qb-keyboard-dialog[open], .qb-auth-error) { animation-name: qb-fade-in; }
+html[data-motion=reduce] :is(.qb-keyboard-dialog[open], .qb-auth-error, .qb-news) { animation-name: qb-fade-in; }
 
 /* Focus mode (ExamAttempt sets data-qb-focus on <html> while answering): the app chrome
    steps aside so the exam owns the screen. Leaving the attempt removes the attribute. */

@@ -3,6 +3,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Copy, Link2, Plus, Share2, Trash2, UserRoundCheck } from 'lucide-react';
 import { VisibilityField } from './classVisibility.jsx';
+import { ClassThemeFields } from './ClassTheme.jsx';
 
 const roles = { admin: '관리자', user: '일반', owner: '소유자', teacher: '선생님', student: '학생' };
 const statuses = { active: '승인됨', pending: '승인 대기', rejected: '반려됨', disabled: '사용 중지' };
@@ -400,6 +401,7 @@ function DeleteClass({ classroom, api, notify, onDelete }) {
 
 export function ClassSettings({ classroom, api, notify, onSave, onDelete }) {
   const [busy, setBusy] = useState(false);
+  const [name, setName] = useState(classroom.name);
   async function submit(event) {
     event.preventDefault();
     setBusy(true);
@@ -418,8 +420,9 @@ export function ClassSettings({ classroom, api, notify, onSave, onDelete }) {
   return <div className="qb-people-stack">
     <Panel title="클래스 정보">
       <form className="qb-form qb-settings-form" onSubmit={submit}>
-        <label>클래스 이름<input name="name" required defaultValue={classroom.name} maxLength={100} /></label>
+        <label>클래스 이름<input name="name" required defaultValue={classroom.name} maxLength={100} onChange={event => setName(event.target.value)} /></label>
         <label>설명<textarea name="description" defaultValue={classroom.description} rows={3} maxLength={1000} /></label>
+        <ClassThemeFields name={name} subject={classroom.subject} color={classroom.color} />
         <VisibilityField defaultValue={classroom.visibility} />
         <div><button className="qb-button primary" disabled={busy}>설정 저장</button></div>
       </form>

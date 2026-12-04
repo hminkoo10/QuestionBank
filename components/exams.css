@@ -878,6 +878,15 @@ html[data-motion=reduce] .qb-exam-choice-mark { transition: none; }
 .qb-exam-saved-fail { border: 1px solid #ead1cb; background: #fbefec; color: var(--exam-red); }
 .qb-exam-attempt-side .qb-exam-reset-button { margin: 10px 0 0; font-size: 12.5px; }
 .qb-exam-attempt-side .qb-exam-reset-button:hover:not(:disabled) { color: var(--exam-red); }
+/* 처음부터 다시: hand this attempt in and start a new one, or clear this one. */
+.qb-exam-confirm.qb-exam-restart { display: grid; justify-content: stretch; align-items: stretch; gap: 12px; }
+.qb-exam-confirm.qb-exam-restart > .qb-exam-restart-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.qb-exam-restart-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 10px; }
+.qb-exam-restart-option { display: grid; grid-template-rows: auto 1fr auto; gap: 8px; padding: 13px 14px; border: 1px solid #e9e1c6; border-radius: 10px; background: #fffdf7; }
+.qb-exam-restart-option h4 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 14.5px; }
+.qb-exam-confirm .qb-exam-restart-option p { margin: 0; line-height: 1.6; }
+.qb-exam-restart-option .qb-exam-button { justify-self: start; }
+.qb-exam-confirm .qb-exam-restart-note { color: #8a5a00; font-weight: 650; }
 @media (max-width: 760px) {
   html[data-qb-focus] .qb-exam-save-button { width: 38px; padding-inline: 0; justify-content: center; }
   html[data-qb-focus] .qb-exam-save-button .qb-exam-save-label { display: none; }
