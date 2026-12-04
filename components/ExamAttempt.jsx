@@ -172,6 +172,28 @@ function GradeMark({correct}) {
   </svg>;
 }
 
+export function GradedQuestionNumber({number, score, points}) {
+  const value = typeof score === "string" && score.trim() ? Number(score) : score;
+  const graded = Number.isFinite(value) && value >= 0 && value <= points;
+  const correct = value === points;
+  return <span className="qb-exam-review-number">{number}{graded && <GradeMark key={correct ? "correct" : "wrong"} correct={correct} />}</span>;
+}
+
+export function ReviewedQuestion({question, answer, answerLabel = "내 답안", grade, number, passage, instruction, pdf}) {
+  return <div className="qb-exam-sheet-body">
+    <QuestionBody question={question} passage={passage} number={number} instruction={instruction}>
+      {["single", "multiple"].includes(question.type) && question.choices?.length > 0 &&
+        <ChoiceInput question={question} answer={answer} setAnswer={() => {}} pdf={pdf} checked />}
+    </QuestionBody>
+    <dl>
+      <div><dt>{answerLabel}</dt><dd><AnswerText question={question} answer={answer} /></dd></div>
+      {question.correct?.length > 0 && <div><dt>정답</dt><dd><KeyText question={question} /></dd></div>}
+      {grade?.feedback && <div><dt>{grade.ai ? "AI 피드백" : "피드백"}</dt><dd><ExamText>{grade.feedback}</ExamText></dd></div>}
+      <ExplanationRow question={question} label={question.type === "essay" ? "모범 답안" : "해설"} />
+    </dl>
+  </div>;
+}
+
 // onBack("restart") asks the exam workspace to start a fresh attempt of a practice exam.
 export function AttemptReview(props) {
   const [fresh, setFresh] = useState(null);
@@ -242,23 +264,12 @@ function ReviewScreen({exam, attempt, endpoint, onBack}) {
           // As on the paper, a shared passage is printed once, over the first of its questions in a row.
           const passage = shown[position - 1]?.question.passageId === question.passageId ? null : exam.passages.find(item => item.id === question.passageId);
           return <article className="qb-exam-panel qb-exam-review qb-exam-sheet" key={question.id} data-question-id={question.id}>
-            <div className="qb-exam-subhead"><h3>문항 <span className="qb-exam-review-number">{questionNumber(question, index)}{completed && <GradeMark correct={grade.score >= question.points} />}</span></h3><span className="qb-exam-review-tags">
+            <div className="qb-exam-subhead"><h3>문항 <GradedQuestionNumber number={questionNumber(question, index)} score={grade?.score} points={question.points} /></h3><span className="qb-exam-review-tags">
               {grade?.ai && <span className="qb-exam-tag qb-exam-ai-tag" title="AI가 채점 기준에 맞춰 매긴 점수예요. 선생님이 바꿀 수 있어요.">AI 채점</span>}
               <span className={isMissed(question) ? "qb-exam-tag qb-exam-tag-danger" : "qb-exam-tag"}>{completed ? `${grade.score} / ${question.points}점` : attempt.aiGrading && question.type === "essay" ? "AI 채점 중" : "채점 대기"}</span>
             </span></div>
-            <div className="qb-exam-sheet-body">
-              <QuestionBody question={question} passage={passage} number={questionNumber(question, index)} instruction={passage && passageInstruction(exam.questions, question.passageId)}>
-                {/* The choices as on the paper, with the key and a wrong pick marked. */}
-                {["single", "multiple"].includes(question.type) && question.choices?.length > 0 &&
-                  <ChoiceInput question={question} answer={attempt.answers?.[question.id]} setAnswer={() => {}} pdf={exam.format === "pdf"} checked />}
-              </QuestionBody>
-              <dl>
-                <div><dt>내 답안</dt><dd><AnswerText question={question} answer={attempt.answers?.[question.id]} /></dd></div>
-                {question.correct?.length > 0 && <div><dt>정답</dt><dd><KeyText question={question} /></dd></div>}
-                {grade?.feedback && <div><dt>{grade.ai ? "AI 피드백" : "피드백"}</dt><dd><ExamText>{grade.feedback}</ExamText></dd></div>}
-                <ExplanationRow question={question} label={question.type === "essay" ? "모범 답안" : "해설"} />
-              </dl>
-            </div>
+            <ReviewedQuestion question={question} answer={attempt.answers?.[question.id]} grade={grade} number={questionNumber(question, index)}
+              passage={passage} instruction={passage && passageInstruction(exam.questions, question.passageId)} pdf={exam.format === "pdf"} />
           </article>;
         })}
       </section>

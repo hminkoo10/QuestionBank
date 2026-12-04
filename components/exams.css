@@ -571,7 +571,6 @@
 .qb-exam-meter > span { display: block; width: calc(var(--qb-rate, 0) * 100%); height: 100%; border-radius: inherit; background: var(--exam-accent); }
 .qb-exam-meter[data-level='mid'] > span { background: #c58a1d; }
 .qb-exam-meter[data-level='low'] > span { background: #c4524d; }
-.qb-exam-grade-answer { display: grid; gap: 6px; background: var(--exam-canvas); border: 1px solid var(--exam-border); border-radius: 8px; padding: 10px; font-size: 14px; overflow-wrap: anywhere; white-space: pre-wrap; }
 
 @media (min-width: 761px) {
   .qb-exam-attempt-side { position: sticky; top: 14px; }

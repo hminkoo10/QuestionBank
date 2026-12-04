@@ -2,11 +2,11 @@
 
 import {useCallback, useEffect, useRef, useState} from "react";
 import {ArrowLeft, ArrowRight, CalendarDays, CircleAlert, ClipboardList, Clock3, Copy, Download, FileText, ListChecks, NotebookPen, Plus, RefreshCw, RotateCcw, Search, Sparkles, Trash2} from "lucide-react";
-import ExamAttempt, {AttemptReview} from "./ExamAttempt";
+import ExamAttempt, {AttemptReview, GradedQuestionNumber, ReviewedQuestion} from "./ExamAttempt";
 import ExamEditor from "./ExamEditor";
 import ExamPdfViewer from "./ExamPdfViewer.jsx";
 import MotionSkeleton from "./MotionSkeleton.jsx";
-import {ExamText, PdfLinks, QuestionBody, RELEASES, SUBJECTS, TYPES, answerText, dateText, examPdfUrl, plainPreview, shortDateText, method, questionNumber} from "./examPresentation";
+import {ExamText, PdfLinks, RELEASES, SUBJECTS, TYPES, dateText, examPdfUrl, method, passageInstruction, plainPreview, questionNumber, shortDateText} from "./examPresentation";
 import {readRoute, useHistoryNavigation, useStartingRoute, writeRoute} from "./urlState.js";
 import {allowsOneByOne, attemptLimit, isPractice} from "../lib/exam-modes.js";
 import {gradingStatus, hasReportedScore, hasPendingGrading, useGradePolling} from "./examGrading.js";
@@ -189,6 +189,7 @@ function ManualGrade({exam, attempt: initialAttempt, api, endpoint, onSaved, onB
   return <form className="qb-exam-stack" onSubmit={save}>
     <div className="qb-exam-subhead qb-exam-editor-bar"><div><button type="button" className="qb-exam-back" onClick={onBack}><ArrowLeft size={16} /> 응시 결과</button><h3>{attempt.studentName || attempt.userName || attempt.name || attempt.username || "응시자"} 답안 채점</h3></div>
       <div className="qb-exam-inline-actions">
+        {exam.format === "pdf" && exam.documents && <PdfLinks exam={exam} teacher endpoint={endpoint} attemptId={attempt.id} />}
         {gradable.length > 0 && <button type="button" className="qb-exam-button qb-exam-ai-grade-all" disabled={aiBusy !== null || saving} onClick={() => suggest()}>
           <Sparkles size={16} aria-hidden="true" />{aiBusy === "all" ? "AI 채점 중…" : `서술형 ${gradable.length}문항 AI 채점`}
         </button>}
@@ -199,11 +200,12 @@ function ManualGrade({exam, attempt: initialAttempt, api, endpoint, onSaved, onB
     {attempt.codeGrading && <p className="qb-exam-panel qb-exam-code-grading-note" role="status"><Clock3 size={17} aria-hidden="true" /> 코드 답안을 자동 채점하고 있어요. 채점이 끝나면 점수가 여기에 표시돼요.</p>}
     {gradable.length > 0 && <p className="qb-exam-muted qb-exam-ai-grade-hint">AI 채점은 제안이에요. 점수와 피드백을 확인하고 고친 뒤 <strong>채점 저장</strong>을 눌러야 학생에게 반영돼요.</p>}
     {!manual.length && <p className="qb-exam-muted">모든 문항이 자동 채점되었습니다.</p>}
-    {exam.questions.map((question, index) => <section className="qb-exam-panel qb-exam-stack" key={question.id}>
-      <div className="qb-exam-subhead"><h4>문항 {questionNumber(question, index)}</h4><span className="qb-exam-tag">{TYPES[question.type]} · {question.points}점</span></div>
-      <QuestionBody question={question} passage={exam.passages.find(item => item.id === question.passageId)} />
+    {exam.questions.map((question, index) => <section className="qb-exam-panel qb-exam-review qb-exam-sheet" key={question.id}>
+      <div className="qb-exam-subhead"><h4>문항 <GradedQuestionNumber number={questionNumber(question, index)} score={grades[question.id]?.score} points={question.points} /></h4><span className="qb-exam-tag">{TYPES[question.type]} · {question.points}점</span></div>
+      <ReviewedQuestion question={question} answer={attempt.answers?.[question.id]} answerLabel="학생 답안" number={questionNumber(question, index)} pdf={exam.format === "pdf"}
+        passage={exam.questions[index - 1]?.passageId === question.passageId ? null : exam.passages.find(item => item.id === question.passageId)}
+        instruction={question.passageId && passageInstruction(exam.questions, question.passageId)} />
       {question.rubric && <div className="qb-exam-rubric"><strong>채점 기준</strong><ExamText>{question.rubric}</ExamText></div>}
-      <div className="qb-exam-grade-answer"><strong>학생 답안</strong><div className={question.type === "code" ? "qb-exam-code-input" : ""}>{question.type === "code" ? answerText(question, attempt.answers?.[question.id]) : <ExamText>{answerText(question, attempt.answers?.[question.id])}</ExamText>}</div></div>
       {manual.includes(question) ? <>
         {aiGradable(question, attempt.answers) && <div className="qb-exam-ai-grade-row">
           <button type="button" className="qb-exam-button" disabled={aiBusy !== null || saving} onClick={() => suggest(question.id)}>
