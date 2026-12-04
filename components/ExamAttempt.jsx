@@ -849,11 +849,11 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
 
   const screen = <PassageToolsContext value={passageTools}><div className="qb-exam-workspace">
     <header className="qb-exam-page-heading qb-exam-attempt-bar" ref={bar}>
-      <div><button type="button" className="qb-exam-back" onClick={back} disabled={submitting}><ArrowLeft size={16} /> 나가기</button><h2>{exam.title}</h2><p>{exam.subjectLabel || exam.subject} · {oneByOne
+      <div className="qb-exam-attempt-title"><button type="button" className="qb-exam-back" onClick={back} disabled={submitting}><ArrowLeft size={16} /> 나가기</button><h2 title={exam.title}>{exam.title}</h2><p>{exam.subjectLabel || exam.subject} · {oneByOne
         ? `한 문제씩 풀기 · ${exam.questions.length - unchecked.length}/${exam.questions.length} 채점 · ${rightCount}문항 맞힘`
         : `${exam.questions.length}문항 · ${exam.questions.length - unanswered}/${exam.questions.length} 답함`}</p></div>
       <div className="qb-exam-attempt-header-actions">
-        <span className={`qb-exam-timer${seconds !== null && seconds <= 60 ? " qb-exam-timer-low" : seconds !== null && seconds <= 300 ? " qb-exam-timer-warn" : ""}`} key={seconds !== null && seconds <= 60 ? "low" : seconds !== null && seconds <= 300 ? "warn" : "normal"}><Clock3 size={17} /> {seconds === null ? attempt.expiresAt ? "남은 시간 확인 중" : "제한 없음" : elapsedText(seconds)}</span>
+        <span className={`qb-exam-timer${seconds !== null && seconds <= 60 ? " qb-exam-timer-low" : seconds !== null && seconds <= 300 ? " qb-exam-timer-warn" : ""}`} key={seconds !== null && seconds <= 60 ? "low" : seconds !== null && seconds <= 300 ? "warn" : "normal"}><Clock3 size={17} aria-hidden="true" /><span>{seconds === null ? attempt.expiresAt ? "남은 시간 확인 중" : "제한 없음" : elapsedText(seconds)}</span></span>
         <span className="qb-visually-hidden" aria-live="assertive">{timeNotice}</span>
         {!pdf && <PdfLinks endpoint={endpoint} attemptId={attempt.id} />}
         {touch && fullscreen.supported && <button type="button" className="qb-exam-button qb-exam-icon-button qb-exam-fullscreen" aria-pressed={fullscreen.active}
