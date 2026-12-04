@@ -225,7 +225,9 @@ html[data-motion=reduce] .qb-ai-spin { animation: none; }
 .qb-ai-warnings-empty { margin: 0; padding: 12px 14px; border: 1px dashed var(--line); border-radius: 10px; color: var(--muted); font-size: 14px; }
 .qb-ai-warnings-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .qb-ai-warnings-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
-.qb-ai-warnings-list li > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+.qb-ai-warnings-list li > div { display: flex; flex: 1; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+/* The long last question would otherwise squeeze the button until its label breaks mid-word. */
+.qb-ai-warnings-list li > .qb-button { flex: none; }
 .qb-ai-warnings-list small { flex-basis: 100%; color: var(--muted); font-size: 12.5px; }
 .qb-ai-warnings-list q { flex-basis: 100%; overflow: hidden; color: #4b5563; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .qb-ai-warn-badge { padding: 2px 8px; border-radius: 999px; background: #fdf1d8; color: #8a5a0c; font-size: 12px; font-weight: 700; }

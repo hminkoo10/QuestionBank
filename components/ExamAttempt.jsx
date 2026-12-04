@@ -1,6 +1,6 @@
 "use client";
 
-import {useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore} from "react";
+import {useCallback, useEffect, useEffectEvent, useId, useRef, useState, useSyncExternalStore} from "react";
 import {ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, CircleCheck, CircleX, ClipboardList, Clock3, Columns2, Eye, Flag, ListChecks, ListRestart, Maximize, Minimize, RotateCcw, Rows2, Save, Sparkles, X} from "lucide-react";
 import {useUnsavedWarning} from "./workspaceNavigation.js";
 import ExamPdfViewer from "./ExamPdfViewer.jsx";
@@ -145,6 +145,32 @@ function ExplanationRow({question, label = "해설"}) {
   </dd></div>;
 }
 
+// A teacher's red-pencil mark over a graded question's number: a circle when it got full marks,
+// a cross otherwise (the same questions the mistakes tab lists).
+function GradeMark({correct}) {
+  const id = useId().replace(/[^\w-]/g, "");
+  return <svg className={`qb-exam-grade-mark ${correct ? "qb-exam-grade-correct" : "qb-exam-grade-wrong"}`} viewBox="0 0 64 64" role="img" aria-label={correct ? "맞음" : "틀림"}>
+    <defs>
+      {/* A pencil line is a little uneven and grainy, not a clean vector stroke. */}
+      <filter id={`${id}-pencil`} x="-15%" y="-15%" width="130%" height="130%">
+        <feTurbulence type="fractalNoise" baseFrequency="0.7" numOctaves="2" seed="4" result="wobble" />
+        <feDisplacementMap in="SourceGraphic" in2="wobble" scale="1.3" xChannelSelector="R" yChannelSelector="G" result="line" />
+        <feTurbulence type="fractalNoise" baseFrequency="2.4" numOctaves="1" seed="9" result="grain" />
+        <feColorMatrix in="grain" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -1.3 0 0 0 1.5" result="paper" />
+        <feComposite in="line" in2="paper" operator="in" />
+      </filter>
+    </defs>
+    <g filter={`url(#${id}-pencil)`}>
+      {correct ?
+        <path pathLength="1" d="M41 10.5C27 7 10.5 14.5 9.5 31C8.5 47.5 21 55.5 33 55C46.5 54.5 55.5 44 55 30.5C54.5 17.5 44.5 9 29 9.5" /> :
+        <>
+          <path pathLength="1" d="M15 13C26 24 38 37.5 51 52" />
+          <path pathLength="1" d="M50 12.5C38.5 25.5 27 39 13.5 52.5" />
+        </>}
+    </g>
+  </svg>;
+}
+
 // onBack("restart") asks the exam workspace to start a fresh attempt of a practice exam.
 export function AttemptReview(props) {
   const attempt = useAiGradedAttempt(props.attempt, props.endpoint);
@@ -238,7 +264,7 @@ function ReviewScreen({exam, attempt, endpoint, onBack}) {
           // As on the paper, a shared passage is printed once, over the first of its questions in a row.
           const passage = shown[position - 1]?.question.passageId === question.passageId ? null : exam.passages.find(item => item.id === question.passageId);
           return <article className="qb-exam-panel qb-exam-review qb-exam-sheet" key={question.id}>
-            <div className="qb-exam-subhead"><h3>문항 {questionNumber(question, index)}</h3><span className="qb-exam-review-tags">
+            <div className="qb-exam-subhead"><h3>문항 <span className="qb-exam-review-number">{questionNumber(question, index)}{completed && <GradeMark correct={grade.score >= question.points} />}</span></h3><span className="qb-exam-review-tags">
               {grade?.ai && <span className="qb-exam-tag qb-exam-ai-tag" title="AI가 채점 기준에 맞춰 매긴 점수예요. 선생님이 바꿀 수 있어요.">AI 채점</span>}
               <span className={isMissed(question) ? "qb-exam-tag qb-exam-tag-danger" : "qb-exam-tag"}>{completed ? `${grade.score} / ${question.points}점` : attempt.aiGrading && question.type === "essay" ? "AI 채점 중" : "채점 대기"}</span>
             </span></div>
