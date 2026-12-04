@@ -119,8 +119,17 @@ test("a graph is drawn as one SVG, sized in em, with nothing from the text left 
   assert.ok(svg.endsWith("</svg>"));
   assert.ok(!svg.includes("<b>"), "the label's markup is escaped");
   assert.ok(svg.includes("<tspan>&lt;</tspan>") && svg.includes("<tspan>&gt;&amp;</tspan>"), "the label's text is kept");
-  // Axes with arrows, x, y and O; the shading; the point with its dashed guides.
-  assert.match(svg, /<tspan font-style="italic">O<\/tspan>/);
+  // Axes with arrows, x and y in italic; the origin O and point names upright, as printed papers set them.
+  assert.match(svg, /<tspan font-style="italic">x<\/tspan><\/text>/);
+  assert.match(svg, /text-anchor="end" font-size="13">O<\/text>/);
+  assert.match(svg, /font-size="13">A<\/text>/);
+  assert.ok(!/<tspan font-style="italic">(O|A)<\/tspan>/.test(svg), "neither O nor the point's name is italic");
+  // A name is set as written on paper: x^2 raised and smaller, log_2 lowered, the rest back on the line.
+  const named = graphSvg("y = x^2 - 2x, 이름 y=x^2-2x\ny = log_2 x, 이름 y=log_2 x\nx: 0.5 ~ 4");
+  assert.match(named, /<tspan font-style="italic">x<\/tspan><tspan dy="-5.2" font-size="9.1"><tspan>2<\/tspan><\/tspan><tspan dy="5.2"><tspan>−2<\/tspan>/);
+  assert.match(named, /<tspan>log<\/tspan><tspan dy="3.25" font-size="9.1"><tspan>2<\/tspan><\/tspan><tspan dy="-3.25">/);
+  assert.ok(!named.includes("^") && !named.includes("log_"), "no caret or underscore is printed");
+  // The shading; the point with its dashed guides.
   assert.match(svg, /fill-opacity="\.16"/);
   assert.match(svg, /stroke-dasharray="3 3"/);
   assert.equal((svg.match(/<circle /g) ?? []).length, 1);

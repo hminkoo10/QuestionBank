@@ -289,6 +289,19 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
       arguments: { classId, material: { type: 'notice', title: 'MCP 공지' } },
     });
     assert.equal(created.result.structuredContent.material.title, 'MCP 공지');
+    // Each material says plainly whether students see it, and the list can be narrowed to either.
+    const use = async (name, args) => (await rpc('tools/call', { name, arguments: args })).result.structuredContent;
+    const notice = created.result.structuredContent.material;
+    assert.equal(notice.status, 'draft');
+    const drafts = await use('materials_list', { classId, status: 'draft' });
+    assert.ok(drafts.materials.some((item) => item.id === notice.id));
+    assert.ok(drafts.materials.every((item) => item.status === 'draft' && item.published === false));
+    assert.equal(drafts.counts.draft, drafts.materials.length);
+    assert.equal((await use('materials_publish', { classId, id: notice.id, published: true })).material.status, 'published');
+    const shown = await use('materials_list', { classId, status: 'published' });
+    assert.ok(shown.materials.some((item) => item.id === notice.id));
+    assert.ok(!(await use('materials_list', { classId, status: 'draft' })).materials.some((item) => item.id === notice.id));
+    assert.equal((await rpc('tools/call', { name: 'materials_list', arguments: { classId, status: 'hidden' } })).result.isError, true);
     const exam = await rpc('tools/call', {
       name: 'exams_create',
       arguments: { classId, exam: { title: 'MCP 시험', subject: '국어', questions: [
