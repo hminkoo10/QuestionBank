@@ -1110,6 +1110,40 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
         await new Promise((resolve) => ai.close(resolve));
       }
     });
+
+    await t.test("AI log pages five filtered results and CSV exports the complete filtered list", async () => {
+      const { routes: logRoutes } = await import("../lib/ai-log.js");
+      const admin = await fixture("admin");
+      const search = "로그 페이지 나누기";
+      const { rows: seeded } = await query(`
+        INSERT INTO ai_log (kind, status, prompt)
+        SELECT 'test', 'ok', $1 || ' ' || n
+        FROM generate_series(1, 12) AS n ORDER BY n
+        RETURNING id, prompt
+      `, [search]);
+      await query("INSERT INTO ai_log (kind, status, prompt) VALUES ('test','error',$1),('chat','ok',$1),('test','ok','다른 기록')", [search]);
+      const expected = seeded.sort((left, right) => Number(right.id) - Number(left.id));
+      const filters = { kind: "test", status: "ok", q: search };
+      const request = (name, params) => logRoutes({
+        request: new Request(`https://test.example/api/admin/ai/${name}?${new URLSearchParams(params)}`, { headers: { cookie: admin.cookie } }),
+      }, ["admin", "ai", name]);
+      const list = async (params) => (await request("log", params)).json();
+
+      const first = await list(filters);
+      const second = await list({ ...filters, before: first.next });
+      const third = await list({ ...filters, before: second.next });
+      const pages = [first, second, third];
+      assert.deepEqual(pages.map((page) => page.entries.length), [5, 5, 2]);
+      assert.deepEqual(pages.flatMap((page) => page.entries.map((entry) => entry.id)), expected.map((entry) => entry.id));
+      assert.deepEqual(pages.map((page) => page.next), [expected[4].id, expected[9].id, null]);
+      assert.deepEqual(pages.map((page) => Object.hasOwn(page, "summary")), [true, false, false]);
+
+      const csv = (await (await request("log.csv", filters)).text()).split("\r\n");
+      assert.equal(csv.length, 13);
+      for (const [index, entry] of expected.entries()) {
+        assert.ok(csv[index + 1].includes(`"${entry.prompt}"`));
+      }
+    });
   } finally {
     await getPool().end();
     await setup.query("DROP SCHEMA " + schema + " CASCADE");

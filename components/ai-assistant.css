@@ -325,7 +325,10 @@ html[data-motion=reduce] .qb-ai-spin { animation: none; }
 .qb-ai-log-detail p { margin: 0; font-size: 13.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .qb-ai-log-detail > .qb-hint, .qb-ai-log-detail .qb-hint { margin: 10px 0 0; color: var(--muted); }
 p.qb-ai-log-error { margin: 10px 0 0; padding: 8px 10px; border-radius: 8px; background: #fdf3f3; color: #9b2f33; font-size: 13px; overflow-wrap: anywhere; }
-.qb-ai-log-more { margin: 10px auto 0; display: flex; }
+.qb-ai-log-results { scroll-margin-top: 16px; }
+.qb-ai-log-pages { display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: 14px; }
+.qb-ai-log-pages .qb-button { gap: 4px; white-space: nowrap; }
+.qb-ai-log-pages > span { min-width: 70px; color: var(--muted); font-size: 13px; text-align: center; }
 @media (max-width: 525px) {
   .qb-ai-log-tiles { grid-template-columns: 1fr 1fr; }
   .qb-ai-log-tiles dd { font-size: 19px; }

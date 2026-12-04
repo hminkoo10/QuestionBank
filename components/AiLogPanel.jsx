@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { ChevronDown, ClipboardCheck, Download, History, MessageCircle, PlugZap, Search } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck, Download, History, MessageCircle, PlugZap, Search } from 'lucide-react';
 import './ai-assistant.css';
 
 const kinds = { chat: ['AI 도우미 질문', MessageCircle], grade: ['서술형 채점', ClipboardCheck], test: ['연결 확인', PlugZap] };
@@ -28,35 +28,56 @@ export default function AiLogPanel({ api }) {
   const [filters, setFilters] = useState({ kind: '', status: '', q: '' });
   const [state, setState] = useState(null);
   const [summary, setSummary] = useState(null);
-  const [more, setMore] = useState(false);
+  const [loadingPage, setLoadingPage] = useState(false);
   const asked = useRef(0);
+  const results = useRef(null);
+  const scrollToPage = useRef(false);
 
-  const load = useCallback(async (before = null) => {
+  const load = useCallback(async (cursors = [null], navigating = false) => {
     const ask = ++asked.current;
-    if (before) setMore(true);
+    if (navigating) setLoadingPage(true);
     try {
-      const result = await api(`/api/admin/ai/log${query(filters, before)}`);
+      const result = await api(`/api/admin/ai/log${query(filters, cursors.at(-1))}`);
       if (ask !== asked.current) return;
       if (result.summary) setSummary(result.summary);
-      setState(current => ({
-        entries: before ? [...(current?.entries ?? []), ...result.entries] : result.entries,
-        next: result.next,
-      }));
+      scrollToPage.current = navigating;
+      setState({ entries: result.entries, next: result.next, cursors });
     } catch (error) {
-      if (ask === asked.current) setState(current => before ? { ...current, moreError: error.message } : { error: error.message || 'AI 사용 기록을 불러오지 못했습니다.' });
+      if (ask === asked.current) {
+        const message = error.message || 'AI 사용 기록을 불러오지 못했습니다.';
+        setState(current => navigating ? { ...current, pageError: message } : { error: message });
+      }
     } finally {
-      if (ask === asked.current) setMore(false);
+      if (ask === asked.current) setLoadingPage(false);
     }
   }, [api, filters]);
 
-  // A search waits for a pause in typing; the menus apply at once.
+  // A search waits for a pause in typing. Ignore timers left over from a previous filter.
   useEffect(() => {
-    const timer = setTimeout(() => load(), filters.q ? 300 : 0);
+    const current = asked.current;
+    const timer = setTimeout(() => {
+      if (current === asked.current) load();
+    }, filters.q ? 300 : 0);
     return () => clearTimeout(timer);
   }, [load, filters.q]);
 
-  const set = key => event => setFilters(current => ({ ...current, [key]: event.target.value }));
+  useEffect(() => {
+    if (!scrollToPage.current) return;
+    scrollToPage.current = false;
+    const page = results.current;
+    if (page?.getBoundingClientRect().top < 0) page.scrollIntoView({ block: 'start' });
+  }, [state]);
+
+  const set = key => event => {
+    const value = event.target.value;
+    asked.current += 1;
+    scrollToPage.current = false;
+    setLoadingPage(false);
+    setState(null);
+    setFilters(current => ({ ...current, [key]: value }));
+  };
   const filtered = Boolean(filters.kind || filters.status || filters.q.trim());
+  const pageNumber = state?.cursors?.length ?? 1;
 
   return <section className="qb-panel qb-people-panel qb-ai-log-panel" aria-labelledby={`${id}-title`}>
     <header>
@@ -90,14 +111,21 @@ export default function AiLogPanel({ api }) {
 
     {!state ? <p className="qb-hint" role="status">불러오는 중…</p>
       : state.error ? <div className="qb-load-error" role="alert"><p>{state.error}</p><button className="qb-button small" onClick={() => load()}>다시 시도</button></div>
-        : !state.entries.length ? <p className="qb-ai-warnings-empty">{filtered ? '조건에 맞는 기록이 없어요.' : '아직 기록이 없어요. AI 도우미에게 질문하거나 AI가 채점하면 여기에 쌓여요.'}</p>
-          : <>
-            <ul className="qb-ai-log-list">
-              {state.entries.map(entry => <LogEntry key={entry.id} entry={entry} api={api} />)}
-            </ul>
-            {state.moreError && <p className="qb-ai-log-error" role="alert">{state.moreError}</p>}
-            {state.next && <button type="button" className="qb-button qb-ai-log-more" disabled={more} onClick={() => load(state.next)}>{more ? '불러오는 중…' : '더 보기'}</button>}
-          </>}
+        : <div className="qb-ai-log-results" ref={results}>
+          {state.entries.length ? <ul className="qb-ai-log-list" aria-busy={loadingPage}>
+            {state.entries.map(entry => <LogEntry key={entry.id} entry={entry} api={api} />)}
+          </ul> : <p className="qb-ai-warnings-empty">{pageNumber > 1 ? '이 페이지에는 기록이 없어요.' : filtered ? '조건에 맞는 기록이 없어요.' : '아직 기록이 없어요. AI 도우미에게 질문하거나 AI가 채점하면 여기에 쌓여요.'}</p>}
+          {state.pageError && <p className="qb-ai-log-error" role="alert">{state.pageError}</p>}
+          {(pageNumber > 1 || state.next) && <nav className="qb-ai-log-pages" aria-label="AI 사용 기록 페이지">
+            <button type="button" className="qb-button small" aria-label="이전 페이지" disabled={loadingPage || pageNumber === 1} onClick={() => load(state.cursors.slice(0, -1), true)}>
+              <ChevronLeft size={15} aria-hidden="true" /> 이전
+            </button>
+            <span role="status">{loadingPage ? '불러오는 중…' : `${pageNumber}페이지`}</span>
+            <button type="button" className="qb-button small" aria-label="다음 페이지" disabled={loadingPage || !state.next} onClick={() => load([...state.cursors, state.next], true)}>
+              다음 <ChevronRight size={15} aria-hidden="true" />
+            </button>
+          </nav>}
+        </div>}
   </section>;
 }
 
