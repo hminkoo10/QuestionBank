@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useState } from 'react';
 import { Brain, CircleCheck, CircleX, RefreshCw, RotateCcw, Sparkles, TriangleAlert } from 'lucide-react';
-import { AI_EFFORTS, AI_PROVIDERS, AI_USES, ANSWER_LIMITS, DEFAULT_DAILY_LIMIT, MAX_DAILY_LIMIT } from '../lib/ai-options.js';
+import { AI_EFFORTS, AI_PROVIDERS, AI_USES, ANSWER_LIMITS, DEFAULT_DAILY_LIMIT, MAX_DAILY_LIMIT, QUESTION_HARD_LENGTH, QUESTION_LENGTH } from '../lib/ai-options.js';
 import './ai-assistant.css';
 
 // Where an administrator gets a key for each AI.
@@ -22,6 +22,8 @@ const formFrom = settings => ({
   enabled: settings.enabled, provider: settings.provider, model: settings.model, baseUrl: settings.baseUrl,
   dailyLimit: String(settings.dailyLimit ?? DEFAULT_DAILY_LIMIT), apiKey: '', clearKey: false,
   ...Object.fromEntries(Object.entries(ANSWER_LIMITS).map(([key, limit]) => [key, String(settings[key] ?? limit.default)])),
+  // 0 means no limit; the field then keeps the default, ready for when the limit is switched back on.
+  questionLength: String(settings.questionLength || QUESTION_LENGTH.default), questionFree: settings.questionLength === 0,
   uses: Object.fromEntries(Object.entries(AI_USES).map(([use, item]) => [use, {
     model: settings.uses?.[use]?.model ?? '', effort: settings.uses?.[use]?.effort ?? item.effort,
   }])),
@@ -103,6 +105,7 @@ export default function AiSettingsPanel({ api, notify }) {
           enabled: form.enabled, provider: form.provider, model: form.model.trim(), baseUrl: form.baseUrl.trim(),
           dailyLimit: Number(form.dailyLimit), clearKey: form.clearKey, ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
           ...Object.fromEntries(limitKeys.map(key => [key, Number(form[key])])),
+          questionLength: form.questionFree ? 0 : Number(form.questionLength),
           uses: Object.fromEntries(useKeys.map(use => [use, { model: form.uses[use].model.trim(), effort: form.uses[use].effort }])),
         },
       });
@@ -198,6 +201,22 @@ export default function AiSettingsPanel({ api, notify }) {
           <span><input type="number" inputMode="numeric" min={1} max={MAX_DAILY_LIMIT} step={1} required value={form.dailyLimit} onChange={event => change('dailyLimit', event.target.value)} />번</span>
           <span className="qb-hint">API 요금이 너무 많이 나오지 않게 막아 줘요. 날짜는 한국 시간 자정에 바뀌어요.</span>
         </label>
+        <div className="qb-ai-limit qb-ai-question">
+          <label htmlFor={`${id}-question`}>학생이 한 번에 보낼 수 있는 질문 글자 수</label>
+          <div className="qb-ai-question-row">
+            <span><input id={`${id}-question`} type="number" inputMode="numeric" min={QUESTION_LENGTH.min} max={QUESTION_LENGTH.max} step={1}
+              required={!form.questionFree} disabled={form.questionFree} value={form.questionLength} onChange={event => change('questionLength', event.target.value)} />자</span>
+            <label className="qb-ai-switch qb-ai-switch-small">
+              <input type="checkbox" checked={form.questionFree} onChange={event => change('questionFree', event.target.checked)} />
+              <span>제한 없음</span>
+            </label>
+          </div>
+          <span className="qb-hint">
+            {form.questionFree
+              ? `글자 수를 막지 않아요. 다만 한 번에 ${QUESTION_HARD_LENGTH.toLocaleString('ko-KR')}자가 넘는 질문은 서버가 받지 않아요. 긴 질문일수록 API 요금이 많이 나와요.`
+              : `넘으면 입력 칸에 글자 수가 빨갛게 보이고, 줄여야 보낼 수 있어요. 기본 ${QUESTION_LENGTH.default.toLocaleString('ko-KR')} · 범위 ${QUESTION_LENGTH.min.toLocaleString('ko-KR')}~${QUESTION_LENGTH.max.toLocaleString('ko-KR')}`}
+          </span>
+        </div>
         <fieldset className="qb-ai-limits">
           <legend>한 답변의 길이 제한</legend>
           <p className="qb-hint">학생이 긴 코드나 글을 통째로 받아 가지 못하게 답 하나의 길이를 제한해요. 보통 풀이는 몇백 자라 기본값이면 충분해요. 끊긴 답은 AI 사용 기록에 <b>길이 제한</b>으로 남아요.</p>

@@ -11,6 +11,22 @@ export const PEN_COLORS = [
 ];
 export const DEFAULT_PEN_COLOR = "navy";
 const penColorKey = "qb:exam-pen-color";
+
+// Highlighter colours: the stroke's colour (drawn half see-through) and the softer background of
+// text marked with 선택한 글 표시. A mark or stroke saved before colours existed is yellow.
+export const HIGHLIGHT_COLORS = [
+  ["yellow", "노랑", "#ffd336", "#ffeeb0"],
+  ["green", "연두", "#7ed957", "#d6f5c6"],
+  ["pink", "분홍", "#ff7eb6", "#ffd9ea"],
+  ["blue", "하늘", "#5cc8ff", "#cdeeff"],
+  ["orange", "주황", "#ffa53d", "#ffe2c0"],
+];
+export const DEFAULT_HIGHLIGHT_COLOR = "yellow";
+const highlightColorKey = "qb:exam-highlight-color";
+const highlights = new Map(HIGHLIGHT_COLORS.map(([key, name, value, mark]) => [key, {name, value, mark}]));
+export const isHighlightColor = key => highlights.has(key);
+export const highlightColorValue = key => (highlights.get(key) ?? highlights.get(DEFAULT_HIGHLIGHT_COLOR)).value;
+export const highlightColorName = key => (highlights.get(key) ?? highlights.get(DEFAULT_HIGHLIGHT_COLOR)).name;
 const values = new Map(PEN_COLORS.map(([key, , value]) => [key, value]));
 const names = new Map(PEN_COLORS.map(([key, name]) => [key, name]));
 
@@ -27,24 +43,33 @@ const browserStorage = () => {
   }
 };
 
-// The colour this browser picked last.
-export function readSavedPenColor(storage = browserStorage()) {
+function readSaved(storage, storageKey, known, fallback) {
   try {
-    const saved = storage?.getItem(penColorKey);
-    return isPenColor(saved) ? saved : DEFAULT_PEN_COLOR;
+    const saved = storage?.getItem(storageKey);
+    return known(saved) ? saved : fallback;
   } catch {
-    return DEFAULT_PEN_COLOR;
+    return fallback;
   }
 }
 
-export function savePenColor(key, storage = browserStorage()) {
+function save(storage, storageKey, key, fallback) {
   try {
-    if (key === DEFAULT_PEN_COLOR) storage?.removeItem(penColorKey);
-    else storage?.setItem(penColorKey, key);
+    if (key === fallback) storage?.removeItem(storageKey);
+    else storage?.setItem(storageKey, key);
   } catch {
     // The colour still applies on this screen.
   }
 }
 
-// The stroke's colour key worth keeping: only pen strokes have one, and only a known one.
-export const strokeColor = stroke => stroke.tool === "pen" && isPenColor(stroke.color) ? stroke.color : undefined;
+// The colours this browser picked last.
+export const readSavedPenColor = (storage = browserStorage()) => readSaved(storage, penColorKey, isPenColor, DEFAULT_PEN_COLOR);
+export const savePenColor = (key, storage = browserStorage()) => save(storage, penColorKey, key, DEFAULT_PEN_COLOR);
+export const readSavedHighlightColor = (storage = browserStorage()) => readSaved(storage, highlightColorKey, isHighlightColor, DEFAULT_HIGHLIGHT_COLOR);
+export const saveHighlightColor = (key, storage = browserStorage()) => save(storage, highlightColorKey, key, DEFAULT_HIGHLIGHT_COLOR);
+
+// The stroke's colour key worth keeping: a known pen colour on a pen stroke, a known highlighter
+// colour on a highlighter stroke.
+export const strokeColor = stroke => stroke.tool === "pen" && isPenColor(stroke.color) ? stroke.color
+  : stroke.tool === "highlight" && isHighlightColor(stroke.color) ? stroke.color : undefined;
+// The colour a stroke is drawn in.
+export const strokeColorValue = stroke => stroke.tool === "pen" ? penColorValue(stroke.color) : highlightColorValue(stroke.color);

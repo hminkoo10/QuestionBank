@@ -138,6 +138,19 @@
 }
 .qb-exam-search input { width: clamp(120px, 19vw, 230px); }
 .qb-exam-filter select { width: 105px; }
+/* 과목 chips under the search: one tap, and only the subjects that have exams. */
+.qb-exam-subjects { display: flex; gap: 6px; flex-basis: 100%; overflow-x: auto; scrollbar-width: none; padding: 2px 1px; }
+.qb-exam-subjects::-webkit-scrollbar { display: none; }
+.qb-exam-subjects button {
+  display: inline-flex; align-items: center; gap: 6px; flex: none; min-height: 32px; padding: 0 12px;
+  border: 1px solid var(--exam-border); border-radius: 999px; background: var(--exam-paper); color: var(--exam-ink);
+  font: 600 13px/1 var(--font-sans, inherit); cursor: pointer; transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+.qb-exam-subjects button:hover { border-color: var(--exam-accent); }
+.qb-exam-subjects button small { color: var(--exam-muted); font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.qb-exam-subjects button[aria-pressed="true"] { border-color: var(--exam-accent); background: var(--exam-accent); color: #fff; }
+.qb-exam-subjects button[aria-pressed="true"] small { color: #ffffffc4; }
+.qb-exam-subjects button:focus-visible { outline: 2px solid var(--exam-accent); outline-offset: 2px; }
 .qb-exam-card-list { display: grid; gap: 8px; }
 .qb-exam-card {
   display: grid;
@@ -459,6 +472,26 @@
 .qb-exam-written-indicator { display: flex; align-items: center; gap: 4px; color: var(--exam-muted); }
 .qb-exam-save-line { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; padding-top: 10px; border-top: 1px solid var(--exam-border); margin-top: 9px; }
 .qb-exam-save-line .qb-exam-back { margin: 0; }
+/* 자동저장 on/off, a small switch at the end of the save line. */
+.qb-exam-save-line { align-items: center; flex-wrap: wrap; }
+.qb-exam-autosave { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; color: var(--exam-ink); font-weight: 600; cursor: pointer; user-select: none; }
+.qb-exam-autosave input[type="checkbox"] {
+  appearance: none; position: relative; flex: none; width: 30px; height: 18px; margin: 0; border-radius: 999px;
+  background: #c9c3b9; cursor: pointer; transition: background .16s ease;
+}
+.qb-exam-autosave input[type="checkbox"]::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 2px #0003; transition: transform .16s ease;
+}
+.qb-exam-autosave input[type="checkbox"]:checked { background: var(--exam-accent); }
+.qb-exam-autosave input[type="checkbox"]:checked::after { transform: translateX(12px); }
+.qb-exam-autosave input[type="checkbox"]:focus-visible { outline: 2px solid var(--exam-accent); outline-offset: 2px; }
+/* With 자동저장 off, a dot on 임시저장 says there is something to save. */
+.qb-exam-save-button { position: relative; }
+.qb-exam-save-button[data-pending]::after {
+  content: ""; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%;
+  background: #d9822b; box-shadow: 0 0 0 2px var(--exam-paper, #fff);
+}
 .qb-exam-score { display: flex; align-items: baseline; gap: 6px; font-variant-numeric: tabular-nums; font-size: 14px; }
 .qb-exam-score strong { color: var(--exam-accent); font-size: 32px; }
 .qb-exam-review-list { display: grid; gap: 10px; }

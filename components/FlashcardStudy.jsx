@@ -1,13 +1,14 @@
 'use client'
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, CircleHelp, Clock3, CornerUpLeft, Flame, Headphones, History, Keyboard, Layers3, ListChecks, RotateCcw, Settings2, Shuffle, SpellCheck, Star, Target, Timer, Trophy, Volume2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Clock3, CornerUpLeft, Flame, Headphones, History, Keyboard, Layers3, ListChecks, RotateCcw, Settings2, Shuffle, SpellCheck, Star, Target, Timer, Trophy, Volume2, X } from 'lucide-react'
 import './flashcard-study.css'
 import { reducedMotion } from './motion.js'
 import MotionSetting from './MotionSetting.jsx'
 import { MaterialAiAssistant } from './AiAssistant.jsx'
 import { answerKey, answerMatches, exampleParts, firstAnswer } from '../lib/card-answers.js'
 import { cardAnswerKeys, chooseCardDistractors, rankSimilarCards } from '../lib/card-similarity.js'
+import { SPEECH_LANGUAGES, browserVoices, canSpeak, rankVoices, saveVoiceName, savedVoiceName, speakText, voiceLabel } from './speech.js'
 
 // Study modes. Three of them feed the per-family completion rates shown on the deck:
 // memorize (flip cards), recall (pick from choices) and spell (type the answer).
@@ -292,16 +293,9 @@ function recallOptions(card, plan) {
 
 const stageOf = (item) => !item ? 'new' : item.streak >= 3 ? 'mastered' : 'learning'
 
+// Reads a card aloud with the most natural voice the browser has (or the one chosen in 학습 설정).
 export function speakCard(card, notify) {
-  if (!('speechSynthesis' in window)) {
-    notify('이 브라우저에서는 발음 듣기를 지원하지 않습니다.')
-    return
-  }
-  const utterance = new SpeechSynthesisUtterance(card.pronunciation || card.front)
-  utterance.lang = /[가-힣]/.test(utterance.text) ? 'ko-KR' : 'en-US'
-  utterance.rate = 0.88
-  window.speechSynthesis.cancel()
-  window.speechSynthesis.speak(utterance)
+  if (!speakText(card.pronunciation || card.front)) notify('이 브라우저에서는 발음 듣기를 지원하지 않습니다.')
 }
 
 function speakFace(card, side, notify) {
@@ -342,10 +336,48 @@ function PracticeSettings({value, onChange}) {
         <label><input type="checkbox" checked={value.retry} onChange={(event) => onChange({retry: event.target.checked})} /> 틀린 카드는 끝에서 다시 풀기</label>
         <label><input type="checkbox" checked={value.autoplay} onChange={(event) => onChange({autoplay: event.target.checked})} /> 암기·복습에서 보이는 면 발음 자동 재생</label>
       </div>
+      <VoicePicker />
       <p className="qb-fs-setting-note"><Check size={15} /> 직접 입력하는 답은 띄어쓰기·대소문자·문장부호를 따지지 않고, 쉼표로 나눈 뜻은 하나만 맞혀도 정답이에요.</p>
       <MotionSetting compact className="qb-fs-motion" />
     </div>
   </details>
+}
+
+// 발음 목소리: per language, 자동 picks the most natural voice this browser has; the list shows
+// the natural ones first. Browsers load voices late, so the list follows `voiceschanged`.
+function VoicePicker() {
+  const [voices, setVoices] = useState([])
+  const [chosen, setChosen] = useState({})
+  useEffect(() => {
+    if (!canSpeak()) return undefined
+    const load = () => setVoices(browserVoices())
+    load()
+    setChosen(Object.fromEntries(SPEECH_LANGUAGES.map(([key, , lang]) => [key, savedVoiceName(lang)])))
+    window.speechSynthesis.addEventListener('voiceschanged', load)
+    return () => window.speechSynthesis.removeEventListener('voiceschanged', load)
+  }, [])
+  const languages = SPEECH_LANGUAGES.map(([key, label, lang, sample]) => ({key, label, lang, sample, voices: rankVoices(voices, lang)})).filter(item => item.voices.length)
+  if (!languages.length) return null
+  function choose(item, name) {
+    saveVoiceName(item.lang, name)
+    setChosen(current => ({...current, [item.key]: name}))
+    speakText(item.sample, {lang: item.lang, voiceName: name})
+  }
+  return <div className="qb-fs-setting qb-fs-voices">
+    <span className="qb-fs-setting-label">발음 목소리</span>
+    {languages.map(item => {
+      const name = item.voices.some(voice => voice.name === chosen[item.key]) ? chosen[item.key] : ''
+      return <div className="qb-fs-voice" key={item.key}>
+        <label className="qb-fs-voice-label" htmlFor={`qb-fs-voice-${item.key}`}>{item.label}</label>
+        <select id={`qb-fs-voice-${item.key}`} value={name} onChange={(event) => choose(item, event.target.value)}>
+          <option value="">자동 · {voiceLabel(item.voices[0])}</option>
+          {item.voices.map(voice => <option key={voice.voiceURI || voice.name} value={voice.name}>{voiceLabel(voice)}{voice.lang ? ` (${voice.lang})` : ''}</option>)}
+        </select>
+        <button type="button" className="qb-icon-button" aria-label={`${item.label} 목소리 들어보기`} title="들어보기" onClick={() => speakText(item.sample, {lang: item.lang, voiceName: name})}><Volume2 size={15} /></button>
+      </div>
+    })}
+    <small>자동은 이 기기에서 가장 자연스러운 목소리를 골라요. 기기·브라우저마다 목소리가 달라요.</small>
+  </div>
 }
 
 // 학습 방법, as one row of buttons on the deck page.
@@ -361,36 +393,119 @@ function PresentPicker({value, exampleCount, total, onChange}) {
   </div>
 }
 
-// 구간: how many cards a section holds, picked with one tap or typed in.
+// 구간: how many cards a section holds, one menu; 직접 입력 turns it into a number field.
 function SectionSizePicker({value, total, onChange}) {
   const [draft, setDraft] = useState(null)
-  const presets = sectionPresets.filter(size => size < total)
-  const custom = !presets.includes(value)
+  const options = [...new Set([...sectionPresets.filter(size => size < total), value])].sort((a, b) => a - b)
   function commit() {
     if (draft == null) return
     const size = Math.round(Number(draft))
     setDraft(null)
-    if (Number.isFinite(size)) onChange(Math.min(SECTION_MAX, Math.max(SECTION_MIN, size)))
+    if (draft !== '' && Number.isFinite(size)) onChange(Math.min(SECTION_MAX, Math.max(SECTION_MIN, size)))
   }
-  return <div className="qb-fs-segment qb-fs-section-size" role="group" aria-label="구간 크기">
-    {presets.map(size => <button type="button" key={size} aria-pressed={value === size} onClick={() => onChange(size)}>{size}개씩</button>)}
-    <label className="qb-fs-section-custom" data-active={custom || undefined}>
-      <span>직접</span>
-      <input type="number" inputMode="numeric" min={SECTION_MIN} max={SECTION_MAX} aria-label="구간 크기 직접 입력"
-        value={draft ?? (custom ? value : '')} placeholder="개수" onChange={(event) => setDraft(event.target.value)}
-        onBlur={commit} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); commit() } }} />
-      <span>개씩</span>
-    </label>
-  </div>
+  if (draft != null) return <label className="qb-fs-size-field">
+    <input type="number" inputMode="numeric" min={SECTION_MIN} max={SECTION_MAX} aria-label="구간 크기 직접 입력" autoFocus
+      value={draft} onChange={(event) => setDraft(event.target.value)} onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') { event.preventDefault(); commit() }
+        if (event.key === 'Escape') { event.preventDefault(); setDraft(null) }
+      }} />
+    <span>개씩</span>
+  </label>
+  return <select className="qb-fs-size-select" aria-label="구간 크기" value={value}
+    onChange={(event) => event.target.value === 'custom' ? setDraft(String(value)) : onChange(Number(event.target.value))}>
+    {options.map(size => <option key={size} value={size}>{size}개씩</option>)}
+    <option value="custom">직접 입력…</option>
+  </select>
 }
 
-function Ring({ value }) {
-  const radius = 17
-  const circumference = 2 * Math.PI * radius
-  return <svg className="qb-fs-ring" viewBox="0 0 40 40" aria-hidden="true" style={{'--qb-ring-c': circumference, '--qb-ring-offset': circumference * (1 - value)}}>
-    <circle cx="20" cy="20" r={radius} className="qb-fs-ring-track" />
-    <circle cx="20" cy="20" r={radius} className="qb-fs-ring-value" />
-  </svg>
+const FAMILY_NAMES = {memorize: '암기', recall: '리콜', spell: '스펠'}
+
+// 구간 목록: one row per section with its 암기·리콜·스펠 progress. Opening a row studies that
+// section (the mode bar below says so) and shows its cards; closing it goes back to every card.
+function SectionList({groups, size, total, active, onSelect, onSize, familyByCard, progressByCard, favorites, canStar, starSaving, onStar, notify, preview, loading}) {
+  const bodyId = useId()
+  return <section className="qb-fs-panel qb-fs-units" aria-labelledby="qb-fs-units-title">
+    <div className="qb-fs-units-head">
+      <h3 id="qb-fs-units-title">구간</h3>
+      <span className="qb-fs-units-count">{total}장 · {groups.length}구간</span>
+      <SectionSizePicker value={size} total={total} onChange={onSize} />
+    </div>
+    <ol className="qb-fs-unit-list">
+      {groups.map((group, place) => {
+        const open = active === place
+        const first = place * size + 1
+        const last = place * size + group.length
+        const shares = FAMILIES.map(([family]) => [family, group.filter(card => familyByCard.get(card.id)?.[family]).length / group.length])
+        const done = !preview && !loading && shares.every(([, share]) => share >= 1)
+        const progressText = shares.map(([family, share]) => `${FAMILY_NAMES[family]} ${Math.round(100 * share)}%`).join(', ')
+        return <li key={place} className="qb-fs-unit" data-open={open || undefined} data-done={done || undefined}>
+          <button type="button" className="qb-fs-unit-head" aria-expanded={open} aria-controls={open ? bodyId : undefined}
+            aria-label={`${place + 1}구간, ${first}–${last}번${preview || loading ? '' : ', ' + progressText}`} onClick={() => onSelect(open ? null : place)}>
+            <span className="qb-fs-unit-number" aria-hidden="true">{done ? <Check size={15} strokeWidth={2.6} /> : place + 1}</span>
+            <span className="qb-fs-unit-title"><strong>{place + 1}구간</strong><small>{first}–{last}번</small></span>
+            {!preview && <span className="qb-fs-unit-progress" aria-hidden="true">
+              {shares.map(([family, share]) => <span key={family} className="qb-fs-unit-pill" data-family={family} data-done={(!loading && share >= 1) || undefined}>
+                <i>{FAMILY_NAMES[family]}</i>
+                <b>{loading ? '–' : share >= 1 ? <Check size={12} strokeWidth={2.8} /> : `${Math.round(100 * share)}%`}</b>
+              </span>)}
+            </span>}
+            <ChevronDown className="qb-fs-unit-chevron" size={18} aria-hidden="true" />
+          </button>
+          {open && <div className="qb-fs-unit-body" id={bodyId}>
+            <ul className="qb-fs-words">
+              {group.map(card => {
+                const stage = stageOf(progressByCard.get(card.id))
+                const starred = favorites.includes(card.id)
+                return <li key={card.id} className="qb-fs-word">
+                  {!preview && <span className="qb-fs-stage-dot" data-stage={stage} title={STAGES.find(([key]) => key === stage)[1]} />}
+                  <span className="qb-fs-word-text"><strong>{card.front}</strong><span>{card.back}</span></span>
+                  <span className="qb-fs-word-actions">
+                    <button type="button" className="qb-icon-button" aria-label={card.front + ' 발음 듣기'} onClick={() => speakCard(card, notify)}><Volume2 size={15} /></button>
+                    {canStar && <button type="button" className={'qb-icon-button qb-fs-star' + (starred ? ' qb-fs-starred' : '')} aria-label={card.front + ' 즐겨찾기'} aria-pressed={starred} disabled={starSaving} onClick={() => onStar(card)}><Star size={15} /></button>}
+                  </span>
+                </li>
+              })}
+            </ul>
+          </div>}
+        </li>
+      })}
+    </ol>
+    <p className="qb-fs-units-hint">{groups.length > 1 ? '구간을 펼치면 그 구간만 학습해요. 접으면 전체 카드를 학습해요.' : `카드 ${total}장이 한 구간에 다 들어가요. 구간 크기를 줄이면 나눠서 학습할 수 있어요.`}</p>
+  </section>
+}
+
+const BAR_LABELS = {match: '매칭', listen: '듣기', spell: '철자'}
+
+// 학습 바: every mode in one row, kept in view at the bottom while the section list scrolls.
+// It always says which cards a mode will use.
+function ModeBar({label, count, percentOf, meta, disabled, reason, onLaunch, onClear}) {
+  const groups = [['flip', 'multiple', 'write', 'spell', 'listen'], ['match', 'review', 'test']]
+  return <section className="qb-fs-modebar" aria-label="학습 모드">
+    <div className="qb-fs-modebar-scope" aria-live="polite">
+      <span>학습할 카드</span>
+      <strong>{label}</strong>
+      <small>{count}장</small>
+      {onClear && <button type="button" className="qb-fs-modebar-clear" onClick={onClear} aria-label="전체 카드로 학습"><X size={13} /></button>}
+    </div>
+    <div className="qb-fs-modebar-modes">
+      {groups.map((keys, group) => <div key={group} className="qb-fs-modebar-group">
+        {keys.map(key => {
+          const {label: name, Icon, family, hint} = MODES[key]
+          const percent = FAMILIES.some(([, main]) => main === key) ? percentOf(family) : null
+          const note = percent != null ? (percent >= 100 ? '완료' : `${percent}%`) : meta(key)
+          return <button type="button" key={key} className="qb-fs-mode" data-mode={key} data-family={family} data-done={percent >= 100 || undefined}
+            title={reason(key) || hint} disabled={disabled(key)} onClick={() => onLaunch(key)}
+            style={percent != null ? {'--qb-fill': percent / 100} : undefined}>
+            <span className="qb-fs-mode-glyph"><Icon size={19} /></span>
+            <strong>{BAR_LABELS[key] ?? name}</strong>
+            <small>{note || ' '}</small>
+            {percent != null && <i className="qb-fs-mode-bar" aria-hidden="true" />}
+          </button>
+        })}
+      </div>)}
+    </div>
+  </section>
 }
 
 function Overview({ cards, label, progressByCard, dueCount, goal, deckMastered, preview, loading }) {
@@ -827,7 +942,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
   const selectedSet = useMemo(() => new Set(selectedIds ?? []), [selectedIds])
   const selectedCards = cards.filter(card => selectedSet.has(card.id))
   const favoriteCards = cards.filter(card => favorites.includes(card.id))
-  const sections = scope === 'all' && cards.length > preferences.sectionSize ? chunk(cards, preferences.sectionSize) : []
+  const sections = scope === 'all' ? chunk(cards, preferences.sectionSize) : []
   const activeSection = section != null && section < sections.length ? section : null
   const activeCards = scope === 'favorites' ? favoriteCards : scope === 'weak' ? weakCards
     : scope === 'selected' ? selectedCards : activeSection != null ? sections[activeSection] : cards
@@ -1329,76 +1444,30 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
                 {key === 'favorites' && <Star size={15} />} {scopeLabels[key]} <span>{scopeCounts[key]}</span>
               </button>)}
             </div>}
-            {scope === 'all' && cards.length > SECTION_MIN && <div className="qb-fs-section-block">
-              <div className="qb-fs-section-head">
-                <span className="qb-fs-setting-label">구간</span>
-                <SectionSizePicker value={preferences.sectionSize} total={cards.length} onChange={(size) => changePreferences({sectionSize: size})} />
-              </div>
-              {sections.length > 0 ? <div className="qb-fs-sections" role="group" aria-label="학습할 구간">
-                <button type="button" aria-pressed={activeSection == null} onClick={() => setSection(null)}>전체 <small>{cards.length}</small></button>
-                {sections.map((group, place) => {
-                  const mastered = group.filter(card => progressByCard.get(card.id)?.streak >= 3).length
-                  return <button type="button" key={place} aria-pressed={activeSection === place} onClick={() => setSection(place)}
-                    aria-label={`${place + 1}구간, ${place * preferences.sectionSize + 1}–${place * preferences.sectionSize + group.length}번, 암기 완료 ${mastered}/${group.length}`}
-                    style={{'--qb-fill': mastered / group.length}}>
-                    {place + 1}구간 <small>{place * preferences.sectionSize + 1}–{place * preferences.sectionSize + group.length}</small>
-                  </button>
-                })}
-              </div> : <p className="qb-fs-section-note">카드 {cards.length}장이 한 구간에 모두 들어갑니다.</p>}
-            </div>}
-            <PracticeSettings value={preferences} onChange={changePreferences} />
+            <PresentPicker value={present} exampleCount={exampleCount} total={cards.length} onChange={changePresent} />
           </div>}
           {!cards.length && <p className="qb-empty">아직 학습할 카드가 없습니다.</p>}
-          {!!cards.length && !activeCards.length && <p className="qb-empty">{scope === 'favorites' ? '카드 목록이나 학습 중에 별표를 눌러 즐겨찾기에 담을 수 있습니다.' : '틀렸거나 어렵다고 표시한 카드가 여기에 모입니다.'}</p>}
-          {!!activeCards.length && <>
-            <section className="qb-fs-modes-group" aria-labelledby="qb-fs-learn-title">
-              <div className="qb-fs-modes-head">
-                <h3 id="qb-fs-learn-title">학습</h3>
-                <PresentPicker value={present} exampleCount={exampleCount} total={cards.length} onChange={changePresent} />
-              </div>
-              <div className="qb-fs-learn">
-                {FAMILIES.map(([family, key], place) => {
-                  const {label, Icon, hint} = MODES[key]
-                  const percent = familyPercent(family)
-                  return <button type="button" key={key} className="qb-fs-learn-card" data-family={family} style={{'--i': place}} onClick={() => launch(key)} disabled={modeDisabled(key)}>
-                    <span className="qb-fs-learn-top">
-                      <span className="qb-fs-mode-icon"><Icon size={20} /></span>
-                      {!preview && <span className="qb-fs-ring-wrap"><Ring value={loading ? 0 : percent / 100} /><b>{loading ? '–' : percent}<small>%</small></b></span>}
-                    </span>
-                    <strong>{label}</strong>
-                    <span>{key === 'multiple' && !choiceReady ? '서로 다른 정답을 가진 비교 카드가 필요해요.' : hint}</span>
-                  </button>
-                })}
-              </div>
-              <div className="qb-fs-mode-row">
-                {['spell', 'listen'].map(key => {
-                  const {label, Icon, hint} = MODES[key]
-                  return <button type="button" key={key} className="qb-fs-mode-chip" onClick={() => launch(key)} disabled={modeDisabled(key)}>
-                    <Icon size={18} /><span><strong>{label}</strong><small>{hint}</small></span>
-                  </button>
-                })}
-              </div>
-            </section>
-            <section className="qb-fs-modes-group" aria-labelledby="qb-fs-play-title">
-              <h3 id="qb-fs-play-title">게임 · 평가</h3>
-              <div className="qb-fs-play">
-                {['match', 'review', 'test'].map((key, place) => {
-                  const {label, Icon, hint} = MODES[key]
-                  const meta = key === 'match' ? (bestMatch ? `최고 ${recordText(bestMatch.durationMs ?? bestMatch.durationSeconds * 1000)}` : pairCount >= 2 ? `${pairCount}쌍` : '카드 2장 이상 필요')
-                    : key === 'review' ? (loading ? '' : preview ? '미리보기' : dueCards.length ? `${dueCards.length}개 복습 예정` : '지금 복습할 카드 없음')
-                    : lastTest ? `최근 ${Math.round(100 * lastTest.correct / lastTest.total)}점` : `${activeCards.length}문제`
-                  return <button type="button" key={key} className="qb-fs-play-card" data-mode={key} style={{'--i': place + 3}} onClick={() => launch(key)} disabled={modeDisabled(key)}>
-                    <span className="qb-fs-mode-icon"><Icon size={19} /></span>
-                    <span className="qb-fs-play-text"><strong>{label}</strong><small>{hint}</small></span>
-                    {meta && <span className="qb-fs-play-meta">{meta}</span>}
-                  </button>
-                })}
-              </div>
-            </section>
-          </>}
+          {!!cards.length && !activeCards.length && <p className="qb-empty">{scope === 'favorites' ? '구간을 펼친 카드 목록이나 학습 중에 별표를 눌러 즐겨찾기에 담을 수 있습니다.' : '틀렸거나 어렵다고 표시한 카드가 여기에 모입니다.'}</p>}
+          {sections.length > 0 && <SectionList groups={sections} size={preferences.sectionSize} total={cards.length} active={activeSection}
+            onSelect={setSection} onSize={(size) => changePreferences({sectionSize: size})} familyByCard={familyByCard} progressByCard={progressByCard}
+            favorites={favorites} canStar={Boolean(personalApi)} starSaving={starSaving} onStar={toggleFavorite} notify={notify} preview={preview} loading={loading} />}
+          {!!cards.length && <PracticeSettings value={preferences} onChange={changePreferences} />}
+          {!!activeCards.length && <ModeBar
+            label={scope !== 'all' ? scopeLabels[scope] : activeSection != null ? `${activeSection + 1}구간` : '전체 카드'}
+            count={activeCards.length}
+            onClear={scope === 'all' && activeSection != null ? () => setSection(null) : null}
+            percentOf={(family) => preview || loading ? null : familyPercent(family)}
+            meta={(key) => key === 'match' ? (bestMatch ? `최고 ${recordText(bestMatch.durationMs ?? bestMatch.durationSeconds * 1000)}` : pairCount >= 2 ? `${pairCount}쌍` : '')
+              : key === 'review' ? (loading || preview ? '' : dueCards.length ? `${dueCards.length}개` : '없음')
+              : key === 'test' ? (lastTest ? `최근 ${Math.round(100 * lastTest.correct / lastTest.total)}점` : `${activeCards.length}문제`) : ''}
+            disabled={modeDisabled}
+            reason={(key) => key === 'multiple' && !choiceReady ? '서로 다른 정답을 가진 비교 카드가 필요해요.'
+              : key === 'match' && pairCount < 2 ? '카드 2장 이상 필요해요.'
+              : key === 'review' && !loading && !dueCards.length ? '지금 복습할 카드가 없어요.' : ''}
+            onLaunch={launch} />}
         </div>
         <aside className="qb-fs-hub-side">
-          {!!activeCards.length && <CardList cards={activeCards} title={scope === 'all' && activeSection == null ? '카드 목록' : activeLabel}
+          {scope !== 'all' && !!activeCards.length && <CardList cards={activeCards} title={activeLabel}
             progressByCard={progressByCard} favorites={favorites} canStar={Boolean(personalApi)} starSaving={starSaving}
             onStar={toggleFavorite} notify={notify} preview={preview} />}
           {personalApi && <Records history={history} loading={loadingHistory} error={historyError} retry={() => {

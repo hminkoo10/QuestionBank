@@ -10,6 +10,7 @@ import {ExamDocuments, ExamMarkingMap, nextPdfNumber} from "./ExamDocumentEditor
 import {newPdfQuestion} from "./pdfAnswerKey";
 import DecimalInput from "./DecimalInput.jsx";
 import {PRACTICE_ATTEMPT_LIMIT, isPractice} from "../lib/exam-modes.js";
+import {dateInputLimits, inDateRange} from "../lib/date-input.js";
 
 const emptySettings = {mode: "exam", durationMinutes: 50, opensAt: null, closesAt: null, maxAttempts: 1, shuffleQuestions: false, shuffleChoices: false, release: "manual", aiGrading: false, oneByOne: true};
 const MODES = [
@@ -148,6 +149,11 @@ function reorder(items, index, direction) {
 }
 
 function Settings({settings, change, pdf}) {
+  // A year outside 2000~2099 (a six-digit one while typing) is not taken; the field keeps the last good time.
+  const changeDate = (key, input) => {
+    if (!input) change(key, null);
+    else if (inDateRange(input)) change(key, dateValue(input));
+  };
   const practice = isPractice(settings);
   // A practice exam starts without a time limit; returning to an exam keeps answers hidden until the teacher releases them.
   function chooseMode(mode) {
@@ -170,10 +176,10 @@ function Settings({settings, change, pdf}) {
         <input type="number" min="1" max="50" value={settings.maxAttempts} onChange={e => change("maxAttempts", Number(e.target.value))} />
       </Field>}
     <Field label={practice ? "응시 시작 (KST, 선택)" : "응시 시작 (KST)"} details={practice ? "비워 두면 게시하자마자 풀 수 있습니다" : undefined}>
-      <input type="datetime-local" value={draftDate(settings.opensAt)} onChange={e => change("opensAt", dateValue(e.target.value))} />
+      <input type="datetime-local" {...dateInputLimits} value={draftDate(settings.opensAt)} onChange={e => changeDate("opensAt", e.target.value)} />
     </Field>
     <Field label={practice ? "응시 종료 (KST, 선택)" : "응시 종료 (KST)"} details={practice ? "비워 두면 기간 제한 없이 언제든 풉니다" : undefined}>
-      <input type="datetime-local" value={draftDate(settings.closesAt)} onChange={e => change("closesAt", dateValue(e.target.value))} />
+      <input type="datetime-local" {...dateInputLimits} value={draftDate(settings.closesAt)} onChange={e => changeDate("closesAt", e.target.value)} />
     </Field>
     {practice ? <div className="qb-exam-field qb-exam-wide"><span>정답·해설 공개</span><p className="qb-exam-setting-fixed">제출 직후 <small>모의시험은 제출하면 바로 점수·정답·해설을 보여 줍니다</small></p></div> :
       <Field label="정답·해설 공개" className="qb-exam-wide">

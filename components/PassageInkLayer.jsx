@@ -1,8 +1,8 @@
 "use client";
 
 import {memo, useEffect, useRef, useState} from "react";
-import {penColorValue} from "./inkColors.js";
-import {INK_UNIT, appendInkPoint, eraseAlong, inkBudget, inkPath, inkPoint, inkWidths} from "./passageInk.js";
+import {strokeColorValue} from "./inkColors.js";
+import {INK_UNIT, appendInkPoint, eraseAlong, eraseMarksAlong, inkBudget, inkPath, inkPoint, inkWidths} from "./passageInk.js";
 import {fingerScrolls, noteStylus, scrollBox, scrollBoxBy} from "./touchInk.js";
 
 const strokeId = () => globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2);
@@ -12,7 +12,7 @@ const Stroke = memo(function Stroke({stroke}) {
     data-ink={stroke.tool}
     d={inkPath(stroke.points)}
     fill="none"
-    stroke={stroke.tool === "pen" ? penColorValue(stroke.color) : undefined}
+    stroke={strokeColorValue(stroke)}
     strokeWidth={inkWidths[stroke.tool]}
     strokeLinecap="round"
     strokeLinejoin="round"
@@ -23,8 +23,11 @@ const Stroke = memo(function Stroke({stroke}) {
 // barrel button erases. While the tool is "select" the layer lets clicks through so text can be
 // selected, answers picked and the page scrolled. While drawing, two fingers scroll the page,
 // since one finger draws; once a stylus has written, one finger scrolls too (see touchInk.js).
-// A new pen stroke takes the pen colour `color`.
-export default function PassageInkLayer({strokes, size, tool, color, onChange, onFull}) {
+// A new pen stroke takes the pen colour `color`, a new highlighter stroke `highlightColor`.
+// The eraser also takes away text marks (선택한 글 표시) it passes over: `marks` are the marks
+// and `markBoxes(bounds)` the rectangles of their text in ink units; `onMarks` shows the marks
+// left while erasing (null when done), and `onErase` keeps what is left of both.
+export default function PassageInkLayer({strokes, marks = [], markBoxes, size, tool, color, highlightColor, onChange, onErase, onMarks, onFull}) {
   const [live, setLive] = useState(null);
   const active = useRef(null);
   const frame = useRef(0);
@@ -65,6 +68,7 @@ export default function PassageInkLayer({strokes, size, tool, color, onChange, o
   function sample(state, point) {
     if (state.tool === "erase") {
       state.remaining = eraseAlong(state.remaining, state.last ?? point, point);
+      if (state.marks.length) state.marks = eraseMarksAlong(state.marks, state.marks.map(mark => state.boxes.get(mark) ?? []), state.last ?? point, point);
       state.last = point;
     } else if (!state.full && !appendInkPoint(state.stroke.points, point, state.budget)) {
       state.full = true;
@@ -77,6 +81,10 @@ export default function PassageInkLayer({strokes, size, tool, color, onChange, o
       frame.current = 0;
       if (active.current !== state) return;
       setLive(state.tool === "erase" ? {remaining: state.remaining} : {stroke: {...state.stroke, points: [...state.stroke.points]}});
+      if (state.tool === "erase" && state.marks !== state.shownMarks) {
+        state.shownMarks = state.marks;
+        onMarks?.(state.marks);
+      }
     });
   }
 
@@ -121,10 +129,14 @@ export default function PassageInkLayer({strokes, size, tool, color, onChange, o
     } catch {
       // A pointer the browser no longer tracks still draws; it just is not captured.
     }
+    const strokeColor = chosen === "pen" ? color : chosen === "highlight" ? highlightColor : null;
     const state = {
       pointer: event.pointerId, touch: event.pointerType === "touch", tool: chosen, remaining: strokes, budget,
+      marks: chosen === "erase" ? marks : [], shownMarks: marks,
+      // Where each mark's text lies, measured once: the layout holds still while erasing.
+      boxes: new Map(chosen === "erase" && marks.length ? (markBoxes?.(bounds) ?? []).map((rects, index) => [marks[index], rects]) : []),
       stroke: chosen === "erase" ? null : {
-        id: strokeId(), tool: chosen, w: Math.round(bounds.width / size * INK_UNIT), points: [], ...chosen === "pen" && color && {color},
+        id: strokeId(), tool: chosen, w: Math.round(bounds.width / size * INK_UNIT), points: [], ...strokeColor && {color: strokeColor},
       },
     };
     active.current = state;
@@ -158,11 +170,15 @@ export default function PassageInkLayer({strokes, size, tool, color, onChange, o
     window.cancelAnimationFrame(frame.current);
     frame.current = 0;
     setLive(null);
+    if (state.tool === "erase" && state.shownMarks !== marks) onMarks?.(null);
     if (!keep) return;
     const bounds = event.currentTarget.getBoundingClientRect();
     if (bounds.width && bounds.height) sample(state, inkPoint(event, bounds, size));
     if (state.tool !== "erase") onChange([...strokes, state.stroke]);
-    else if (state.remaining !== strokes) onChange(state.remaining);
+    else if (state.remaining !== strokes || state.marks !== marks) {
+      if (onErase) onErase(state.remaining, state.marks);
+      else onChange(state.remaining);
+    }
   }
 
   const shown = live?.remaining ?? strokes;

@@ -5,7 +5,7 @@ import {ArrowLeftRight, ArrowUp, Ban, RotateCcw, Sparkles, Square, TriangleAlert
 import AiMarkdown from "./AiMarkdown.jsx";
 import {namedQuestions, readEvents} from "./aiAnswer.js";
 import {questionNumber} from "./examPresentation";
-import {HISTORY_ANSWER_LENGTH, MAX_HISTORY_MESSAGES, MAX_MESSAGE_LENGTH, WARNING_LIMIT} from "../lib/ai-options.js";
+import {HISTORY_ANSWER_LENGTH, MAX_HISTORY_MESSAGES, QUESTION_HARD_LENGTH, WARNING_LIMIT} from "../lib/ai-options.js";
 import "./ai-assistant.css";
 
 // The AI helper, like a support chat on a website. On an exam's results a small launcher at the
@@ -49,8 +49,10 @@ function useChats(setStatus) {
     if (!content || busy) return;
     // Off-topic questions, their warnings and the notices are not part of the conversation the AI sees.
     const history = (threads[id] ?? []).filter(message => (message.role === "user" || message.role === "assistant") && !message.offTopic);
-    const messages = [...history, {role: "user", content}].slice(-MAX_HISTORY_MESSAGES)
-      .map(message => ({role: message.role, content: message.content.slice(0, HISTORY_ANSWER_LENGTH), ...(message.sig ? {sig: message.sig} : {})}));
+    // Earlier messages go back shortened; the new question goes whole (the server checks its length).
+    const messages = [...history.slice(1 - MAX_HISTORY_MESSAGES)
+      .map(message => ({role: message.role, content: message.content.slice(0, HISTORY_ANSWER_LENGTH), ...(message.sig ? {sig: message.sig} : {})})),
+    {role: "user", content}];
     const update = change => setThreads(all => ({...all, [id]: change(all[id] ?? [])}));
     update(thread => [...thread, ...(notice ? [{role: "notice", content: notice}] : []), {role: "user", content}, {role: "assistant", content: ""}]);
     setDrafts(all => ({...all, [id]: ""}));
@@ -323,6 +325,12 @@ function ChatPanel({open, chatId, chats, status, picker, topic, welcome, notes, 
   const warningLimit = status.warningLimit ?? WARNING_LIMIT;
   const blocked = Boolean(status.blocked);
   const closed = remaining === 0 || blocked;
+  // The longest question the administrator allows (null: no limit, only the request's size cap).
+  // Counted as the server counts it; a long paste is kept whole and only sending waits.
+  const limit = status.questionLength === null ? status.questionHardLength ?? QUESTION_HARD_LENGTH : status.questionLength;
+  const length = draft.trim().length;
+  const over = Number.isInteger(limit) && length > limit;
+  const counting = Number.isInteger(limit) && length >= limit * .8;
 
   // On a phone the keyboard would cover the answers, so the box is focused only with a mouse or pen.
   useEffect(() => {
@@ -346,6 +354,7 @@ function ChatPanel({open, chatId, chats, status, picker, topic, welcome, notes, 
 
   function submit(event) {
     event?.preventDefault();
+    if (over) return;
     pinned.current = true;
     onSend(draft);
   }
@@ -398,7 +407,8 @@ function ChatPanel({open, chatId, chats, status, picker, topic, welcome, notes, 
     </div>
     <form className="qb-ai-compose" onSubmit={submit}>
       <label className="qb-visually-hidden" htmlFor={`${titleId}-input`}>질문</label>
-      <textarea ref={input} id={`${titleId}-input`} rows={1} maxLength={MAX_MESSAGE_LENGTH} value={draft}
+      <textarea ref={input} id={`${titleId}-input`} rows={1} value={draft} aria-invalid={over || undefined}
+        aria-describedby={counting ? `${titleId}-count` : undefined}
         placeholder={blocked ? "오늘은 AI 도우미를 쓸 수 없어요" : remaining === 0 ? "오늘 질문을 모두 썼어요" : `${topic}에 대해 물어보세요`}
         disabled={closed}
         onChange={event => chats.setDraft(chatId, event.target.value)}
@@ -410,8 +420,12 @@ function ChatPanel({open, chatId, chats, status, picker, topic, welcome, notes, 
         }} />
       {streaming
         ? <button type="button" className="qb-ai-send qb-ai-stop" onClick={chats.stop} aria-label="답변 멈추기" title="답변 멈추기"><Square size={14} fill="currentColor" /></button>
-        : <button type="submit" className="qb-ai-send" disabled={!draft.trim() || Boolean(busy) || closed} aria-label="보내기" title="보내기 (Enter)"><ArrowUp size={18} /></button>}
+        : <button type="submit" className="qb-ai-send" disabled={!draft.trim() || Boolean(busy) || closed || over} aria-label="보내기" title={over ? "질문이 너무 길어요" : "보내기 (Enter)"}><ArrowUp size={18} /></button>}
     </form>
+    {counting && !closed && <p id={`${titleId}-count`} className="qb-ai-count" data-over={over || undefined} aria-live="polite">
+      {over && <span>질문이 너무 길어요. {(length - limit).toLocaleString("ko-KR")}자를 줄이면 보낼 수 있어요 · </span>}
+      <b>{length.toLocaleString("ko-KR")}</b> / {limit.toLocaleString("ko-KR")}자
+    </p>}
     <p className="qb-ai-foot">
       AI 답변은 틀릴 수 있어요 · {blocked ? "오늘은 사용 중지" : `오늘 ${Number.isInteger(remaining) ? `${remaining}/${dailyLimit}번 남음` : "질문 수 확인 중"}`}
       {warnings > 0 && !blocked && <b className="qb-ai-foot-warn"> · 경고 {warnings}/{warningLimit}</b>}

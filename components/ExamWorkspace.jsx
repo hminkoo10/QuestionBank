@@ -105,7 +105,10 @@ function ExamCard({exam, teacher, studentCount, onClick, busy, index}) {
 function ExamIndex({exams, studentCount, teacher, loading, opening, refresh, onOpen, onCreate}) {
   const [subject, setSubject] = useState("");
   const [search, setSearch] = useState("");
-  const hits = exams.filter(exam => (!subject || exam.subject === subject) && (!search.trim() || exam.title.toLocaleLowerCase("ko-KR").includes(search.trim().toLocaleLowerCase("ko-KR"))));
+  // Only the subjects that have exams are offered, each with its count; one subject needs no choice.
+  const subjects = SUBJECTS.map(name => ({name, count: exams.filter(exam => exam.subject === name).length})).filter(item => item.count);
+  const chosen = subjects.some(item => item.name === subject) ? subject : "";
+  const hits = exams.filter(exam => (!chosen || exam.subject === chosen) && (!search.trim() || exam.title.toLocaleLowerCase("ko-KR").includes(search.trim().toLocaleLowerCase("ko-KR"))));
   return <>
     <header className="qb-exam-page-heading">
       <div><h2>시험</h2><p>{teacher ? "온라인 시험을 만들고 시험지와 응시 결과를 관리합니다." : "응시할 시험과 제출한 결과를 확인합니다."}</p></div>
@@ -113,8 +116,12 @@ function ExamIndex({exams, studentCount, teacher, loading, opening, refresh, onO
     </header>
     <div className="qb-exam-list-tools">
       <label className="qb-exam-search"><Search size={17} aria-hidden="true" /><input aria-label="시험 이름 검색" placeholder="시험 이름 검색" value={search} onChange={event => setSearch(event.target.value)} /></label>
-      <label className="qb-exam-filter"><select aria-label="과목 필터" value={subject} onChange={event => setSubject(event.target.value)}><option value="">모든 과목</option>{SUBJECTS.map(item => <option key={item}>{item}</option>)}</select></label>
       <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="시험 목록 새로고침" title="시험 목록 새로고침" disabled={loading} onClick={refresh}><RefreshCw size={16} /></button>
+      {subjects.length > 1 && <div className="qb-exam-subjects" role="group" aria-label="과목으로 거르기">
+        {[{name: "", count: exams.length}, ...subjects].map(item => <button key={item.name || "all"} type="button" aria-pressed={chosen === item.name} onClick={() => setSubject(item.name)}>
+          {item.name || "전체"}<small>{item.count}</small>
+        </button>)}
+      </div>}
     </div>
     {loading ? <MotionSkeleton label="시험을 불러오는 중입니다." /> :
       hits.length === 0 ? <section className="qb-exam-panel qb-exam-empty">

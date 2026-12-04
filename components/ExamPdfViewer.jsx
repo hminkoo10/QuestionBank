@@ -4,7 +4,7 @@ import { Fragment, useEffect, useImperativeHandle, useRef, useState } from 'reac
 import { ChevronLeft, ChevronRight, Download, Eraser, FileText, Hand, Highlighter, Minus, PenLine, Plus, Redo2, Undo2 } from 'lucide-react';
 import PdfAnnotationLayer from './PdfAnnotationLayer.jsx';
 import PenColorPicker from './PenColorPicker.jsx';
-import { DEFAULT_PEN_COLOR, readSavedPenColor, savePenColor } from './inkColors.js';
+import { DEFAULT_HIGHLIGHT_COLOR, DEFAULT_PEN_COLOR, HIGHLIGHT_COLORS, readSavedHighlightColor, readSavedPenColor, saveHighlightColor, savePenColor } from './inkColors.js';
 import { annotationStorageKey } from './pdfAnnotations.js';
 import { attemptShortcut, isTypingTarget } from './examShortcuts.js';
 import FingerInkToggle from './FingerInkToggle.jsx';
@@ -30,6 +30,7 @@ export default function ExamPdfViewer({ url, requestedPage, jumpKey, title = '�
   const [rendered, setRendered] = useState(null);
   const [tool, setTool] = useState('pan');
   const [penColor, setPenColor] = useState(DEFAULT_PEN_COLOR);
+  const [highlightColor, setHighlightColor] = useState(DEFAULT_HIGHLIGHT_COLOR);
   const [undoState, setUndoState] = useState(null);
   const [storageState, setStorageState] = useState(null);
   const [loadError, setLoadError] = useState('');
@@ -50,13 +51,22 @@ export default function ExamPdfViewer({ url, requestedPage, jumpKey, title = '�
   const notesReady = Boolean(noteKey) && !loadingPage;
   const storageFailed = noteKey && storageState?.key === noteKey && !storageState.stored;
 
-  useEffect(() => setPenColor(readSavedPenColor()), []);
+  useEffect(() => {
+    setPenColor(readSavedPenColor());
+    setHighlightColor(readSavedHighlightColor());
+  }, []);
 
-  // Picking a colour also picks the pen, ready to write with it.
+  // Picking a colour also picks its tool, ready to write with it.
   function pickPenColor(color) {
     setPenColor(color);
     savePenColor(color);
     if (notesReady) setTool('pen');
+  }
+
+  function pickHighlightColor(color) {
+    setHighlightColor(color);
+    saveHighlightColor(color);
+    if (notesReady) setTool('highlight');
   }
 
   useEffect(() => {
@@ -267,6 +277,7 @@ export default function ExamPdfViewer({ url, requestedPage, jumpKey, title = '�
               aria-keyshortcuts={keys} title={hint} disabled={!notesReady} onClick={() => setTool(value)}
             ><Icon size={16} /> {label}</button>
             {value === 'pen' && <PenColorPicker color={penColor} onPick={pickPenColor} disabled={!notesReady} />}
+            {value === 'highlight' && <PenColorPicker kind="highlight" colors={HIGHLIGHT_COLORS} label="형광펜 색" color={highlightColor} onPick={pickHighlightColor} disabled={!notesReady} />}
           </Fragment>)}
           <FingerInkToggle />
           <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="필기 실행 취소" aria-keyshortcuts="Control+Z Meta+Z" title="필기 실행 취소 (Ctrl/⌘+Z)" disabled={!canUndo || loadingPage} onClick={() => undoNotes.current?.undo()}><Undo2 size={17} /></button>
@@ -292,7 +303,7 @@ export default function ExamPdfViewer({ url, requestedPage, jumpKey, title = '�
             onPointerUp={endPan} onPointerCancel={endPan} onLostPointerCapture={endPan}>
             <div ref={canvasMount} />
             {noteKey && <PdfAnnotationLayer key={noteKey} noteKey={noteKey} history={notesHistory} aspect={rendered.aspect}
-              tool={tool} color={penColor} loading={loadingPage} undoRef={undoNotes} onUndo={setUndoState} onStored={setStorageState} />}
+              tool={tool} color={penColor} highlightColor={highlightColor} loading={loadingPage} undoRef={undoNotes} onUndo={setUndoState} onStored={setStorageState} />}
           </div>
         </div>
       </div>

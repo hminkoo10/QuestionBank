@@ -215,6 +215,10 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
     await fails(() => call(path, {
       method: 'POST', cookie: teacher.cookie, input: { type: 'assignment', title: '세 자리 소수', points: 2.125 },
     }), 400);
+    // A six-digit year typed into the deadline is refused, not saved as the year 202612.
+    for (const dueAt of ['+202612-12-10T09:00:00+09:00', '202612-12-10T09:00+09:00', '1999-12-10T09:00+09:00', '2100-01-01T09:00+09:00']) {
+      await fails(() => call(path, { method: 'POST', cookie: teacher.cookie, input: { type: 'assignment', title: '연도', dueAt } }), 400);
+    }
     const assignmentPath = `${path}/${assignment.id}`;
     await call(`${assignmentPath}/publish`, { method: 'POST', cookie: teacher.cookie, input: { published: true } });
     const assignmentRow = async (cookie) => {
