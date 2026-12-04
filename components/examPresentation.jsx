@@ -1,7 +1,6 @@
 "use client";
 
-import {Fragment, useEffect, useMemo, useState} from "react";
-import katex from "katex";
+import {Fragment, createContext, useContext, useEffect, useMemo, useState} from "react";
 // The 명조 face exam papers are set in. Split by unicode range, so a page loads only the
 // letters it shows; imported here so it comes with the exam screens, not the whole app.
 import "@fontsource-variable/noto-serif-kr";
@@ -11,6 +10,8 @@ import {codeBlockInfo, codeLines} from "../lib/code-highlight.js";
 import ReadingPassage, {InkSurface} from "./ReadingPassage.jsx";
 import {reducedMotion} from "./motion.js";
 import {CHOICE_MARKS, choiceColumns, isBlock, parseExamMarkup, plainExamText} from "../lib/exam-markup.js";
+import {renderExamMath} from "../lib/exam-math.js";
+import {graphSvg} from "../lib/exam-graph.js";
 
 export const SUBJECTS = ["국어", "영어", "수학", "사회", "과학", "프로그래밍"];
 export const TYPES = {
@@ -43,9 +44,13 @@ export function shortDateText(value) {
   return shortDateFormat.format(new Date(value));
 }
 
+// Exam text sets inline math large, as a CSAT paper does; a line of chat keeps it small (ExamInline).
+const LargeMath = createContext(true);
+
 function MathText({value, displayMode}) {
+  const large = useContext(LargeMath);
   try {
-    return <span dangerouslySetInnerHTML={{__html: katex.renderToString(value, {displayMode, throwOnError: true, trust: false})}} />;
+    return <span dangerouslySetInnerHTML={{__html: renderExamMath(value, {display: displayMode, large, throwOnError: true})}} />;
   } catch {
     return <span>{value}</span>;
   }
@@ -80,6 +85,7 @@ function markupNode(token, key, paras = false) {
       <div className="qb-exam-region-body">{paras ? paragraphNodes(token.children) : markupNodes(token.children)}</div>
     </div>;
     case "align": return <div className={"qb-exam-align qb-exam-align-" + token.align} key={key}>{markupNodes(token.children)}</div>;
+    case "graph": return <div className="qb-exam-graph" key={key} dangerouslySetInnerHTML={{__html: graphSvg(token.source)}} />;
     case "inlinebox": return <span className={"qb-exam-inline-box" + (token.blank ? " qb-exam-inline-blank" : "")} key={key}>{markupNodes(token.children)}</span>;
     case "dots": return <em className="qb-exam-dots" key={key}>{markupNodes(token.children)}</em>;
     case "math": return <MathText key={key} value={token.value} displayMode={token.display} />;
@@ -103,7 +109,7 @@ function markupNodes(tokens, offset = 0) {
 
 // Exam markup inside a line of other text (math, bold, code, underline), as in an AI helper's answer.
 export function ExamInline({text}) {
-  return <>{markupNodes(parseExamMarkup(text))}</>;
+  return <LargeMath value={false}>{markupNodes(parseExamMarkup(text))}</LargeMath>;
 }
 
 // A passage set as paragraphs, one per source line, so prose can indent each paragraph's first

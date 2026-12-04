@@ -330,7 +330,7 @@ fieldset { min-width: 0; }
   .qb-tabs button svg { display: none; }
 }
 html[data-motion=reduce] [data-enter] .qb-entry-story { animation-name: qb-fade-in; }
-html[data-motion=reduce] :is(.qb-keyboard-dialog[open], .qb-auth-error, .qb-news) { animation-name: qb-fade-in; }
+html[data-motion=reduce] :is(.qb-keyboard-dialog[open], .qb-graph-dialog[open], .qb-auth-error, .qb-news) { animation-name: qb-fade-in; }
 
 /* Focus mode (ExamAttempt sets data-qb-focus on <html> while answering): the app chrome
    steps aside so the exam owns the screen. Leaving the attempt removes the attribute. */

@@ -370,6 +370,10 @@
 .qb-exam-region::before { content: ""; position: absolute; top: .3em; bottom: .3em; right: 0; width: .42em; border: 1px solid color-mix(in srgb, var(--exam-ink, #282824) 75%, transparent); border-left: 0; pointer-events: none; }
 .qb-exam-region::after { content: attr(data-label); position: absolute; top: 50%; right: -2.55em; transform: translateY(-50%); font-family: var(--exam-sans, inherit); font-size: .92em; font-weight: 650; letter-spacing: 0; line-height: 1; white-space: nowrap; pointer-events: none; }
 .qb-exam-align { display: block; white-space: pre-wrap; }
+/* ```그래프: centred under the text, in the sheet's ink; an open point is filled with the paper. */
+.qb-exam-graph { display: block; margin: .5em 0 .4em; color: var(--exam-print, var(--ink)); line-height: 1; text-align: center; text-indent: 0; white-space: normal; }
+.qb-exam-graph > svg { display: inline-block; --qb-graph-paper: var(--exam-paper, #fff); }
+.qb-exam-graph text { -webkit-user-select: none; user-select: none; }
 .qb-exam-text .qb-exam-align-center { text-align: center; text-align-last: center; }
 .qb-exam-text .qb-exam-align-right { text-align: right; text-align-last: right; }
 /* A boxed word; an empty one is a box to fill in. */
@@ -399,6 +403,42 @@
 .qb-markup-code select { height: 26px; padding: 0 2px; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .qb-markup-code select:focus-visible { outline: 2px solid var(--exam-accent); outline-offset: 1px; border-radius: 4px; }
 .qb-exam-field .qb-markup-area textarea { border-top-left-radius: 0; border-top-right-radius: 0; }
+
+/* The graph dialog: the lines on the left, the graph as it will print on the right. */
+.qb-graph-dialog { width: min(900px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 0; border: 1px solid var(--exam-border); border-radius: 12px; background: var(--exam-paper); color: var(--exam-ink); box-shadow: 0 14px 46px #24304033; overflow: hidden; }
+.qb-graph-dialog[open] { display: flex; flex-direction: column; animation: qb-panel-in .18s ease-out both; }
+.qb-graph-dialog::backdrop { background: #17202d55; }
+.qb-graph-dialog > header, .qb-graph-dialog > footer { display: flex; align-items: center; gap: 8px; padding: 12px 16px; }
+.qb-graph-dialog > header { justify-content: space-between; border-bottom: 1px solid var(--exam-border); }
+.qb-graph-dialog > header h2 { font-size: 17px; }
+.qb-graph-dialog > footer { justify-content: flex-end; border-top: 1px solid var(--exam-border); }
+.qb-graph-dialog > footer small { margin-right: auto; color: var(--exam-muted); font-size: 12px; }
+.qb-graph-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; padding: 14px 16px; overflow: auto; min-height: 0; }
+.qb-graph-source { display: grid; align-content: start; gap: 8px; min-width: 0; }
+.qb-graph-source > label { font-size: 13px; font-weight: 680; }
+.qb-graph-source > label small { margin-left: 4px; color: var(--exam-muted); font-weight: 400; }
+.qb-graph-source textarea { width: 100%; min-height: 190px; padding: 9px 10px; border: 1px solid var(--exam-border); border-radius: 8px; background: var(--exam-paper); color: var(--exam-ink); font: 13.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; resize: vertical; tab-size: 2; }
+.qb-graph-source textarea:focus { outline: 2px solid var(--exam-accent); outline-offset: -1px; border-color: transparent; }
+.qb-graph-snippets { display: flex; flex-wrap: wrap; gap: 4px; }
+.qb-graph-snippets button { height: 28px; padding: 0 9px; border: 1px solid var(--exam-border); border-radius: 999px; background: var(--exam-paper); color: var(--exam-muted); font-size: 12px; font-weight: 650; cursor: pointer; transition: background-color .15s ease, color .15s ease, border-color .15s ease; }
+.qb-graph-snippets button:hover { background: var(--exam-canvas); color: var(--exam-ink); border-color: var(--exam-hover-border); }
+.qb-graph-help { font-size: 12.5px; color: var(--exam-muted); }
+.qb-graph-help summary { width: max-content; cursor: pointer; font-weight: 650; }
+.qb-graph-help dl { display: grid; gap: 6px; margin: 8px 0 0; }
+.qb-graph-help dl div { display: grid; gap: 2px; }
+.qb-graph-help dt code { color: var(--exam-ink); font-size: 12px; }
+.qb-graph-help dd { margin: 0; line-height: 1.5; }
+.qb-graph-preview { display: grid; align-content: start; gap: 8px; min-width: 0; margin: 0; padding: 10px; border: 1px solid var(--exam-border); border-radius: 10px; background: var(--exam-paper); }
+.qb-graph-preview figcaption { color: var(--exam-muted); font-size: 12px; font-weight: 650; }
+.qb-graph-preview .qb-exam-graph { margin: 0; font-size: 16px; }
+.qb-graph-errors { display: grid; gap: 4px; margin: 0; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--exam-red) 9%, var(--exam-paper)); color: var(--exam-red); font-size: 12.5px; line-height: 1.5; list-style: none; }
+.qb-graph-errors code { color: var(--exam-ink); font-size: 12px; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .qb-graph-dialog { width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
+  .qb-graph-body { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  .qb-graph-preview { order: -1; }
+  .qb-graph-source textarea { min-height: 150px; font-size: 16px; }
+}
 .qb-exam-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
 .qb-exam-stat { padding: 11px; border: 1px solid var(--exam-border); border-radius: 8px; background: var(--exam-canvas); }
 .qb-exam-stat dt { color: var(--exam-muted); font-size: 12px; margin-bottom: 4px; }

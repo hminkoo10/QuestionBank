@@ -1,7 +1,7 @@
 "use client";
 
 import {cloneElement, useEffect, useEffectEvent, useId, useRef, useState} from "react";
-import {ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bold, Code, Copy, Eye, Plus, RotateCcw, SquareDashed, Trash2, Underline, X} from "lucide-react";
+import {ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bold, ChartSpline, Code, Copy, Eye, Plus, RotateCcw, SquareDashed, Trash2, Underline, X} from "lucide-react";
 import {useUnsavedWarning} from "./workspaceNavigation.js";
 import {ChoiceList, NUMBERS, QuestionBody, RELEASES, SUBJECTS, TYPES, method, plainPreview} from "./examPresentation";
 import {countChoiceMarks} from "../lib/exam-markup.js";
@@ -9,6 +9,8 @@ import {CODE_LANGUAGES} from "../lib/code-highlight.js";
 import {ExamDocuments, ExamMarkingMap, nextPdfNumber} from "./ExamDocumentEditor";
 import {newPdfQuestion} from "./pdfAnswerKey";
 import DecimalInput from "./DecimalInput.jsx";
+import GraphDialog, {NEW_GRAPH} from "./GraphDialog.jsx";
+import {graphBlockAt} from "../lib/exam-graph.js";
 import {PRACTICE_ATTEMPT_LIMIT, isPractice} from "../lib/exam-modes.js";
 import {dateInputLimits, inDateRange} from "../lib/date-input.js";
 
@@ -92,13 +94,36 @@ function MarkupArea({value, onChange, marks = false, ...props}) {
     가운데: () => fence("가운데", "가운데에 놓을 줄"),
     오른쪽: () => fence("오른쪽", "- 지은이, 「작품」 -"),
   };
+  // A graph: written in a dialog, kept in the text as a ```그래프 fence. With the caret in one, it is edited.
+  const [graph, setGraph] = useState(null);
+  function openGraph() {
+    const textarea = area.current;
+    if (!textarea) return;
+    const block = graphBlockAt(textarea.value, textarea.selectionStart);
+    const caret = textarea.selectionEnd;
+    setGraph(block ? {...block, editing: true} : {start: caret, end: caret, source: NEW_GRAPH, editing: false});
+  }
+  function saveGraph(body) {
+    const textarea = area.current;
+    if (!textarea || !graph) return;
+    const {start, end, editing} = graph;
+    const text = textarea.value;
+    let insert = "```그래프\n" + body + "\n```";
+    if (!editing) insert = (start && text[start - 1] !== "\n" ? "\n" : "") + insert + (end < text.length && text[end] !== "\n" ? "\n" : "");
+    textarea.focus();
+    textarea.setSelectionRange(start, end);
+    if (!document.execCommand?.("insertText", false, insert)) onChange(text.slice(0, start) + insert + text.slice(end));
+    requestAnimationFrame(() => textarea.setSelectionRange(start + insert.length, start + insert.length));
+  }
   const keep = event => event.preventDefault();
   return <div className="qb-markup-area">
+    {graph && <GraphDialog source={graph.source} editing={graph.editing} onSave={saveGraph} onClose={() => setGraph(null)} />}
     <div className="qb-markup-tools" role="toolbar" aria-label="서식">
       <button type="button" onPointerDown={keep} onClick={() => wrap("__", "밑줄")} title="밑줄 (Ctrl+U) · __글자__"><Underline size={14} aria-hidden="true" /><span>밑줄</span></button>
       <button type="button" onPointerDown={keep} onClick={() => wrap("**", "굵게")} title="굵게 (Ctrl+B) · **글자**"><Bold size={14} aria-hidden="true" /><span>굵게</span></button>
       {marks && <button type="button" onPointerDown={keep} onClick={choice} title="선택한 부분 앞에 다음 번호를 붙이고 밑줄을 긋습니다">① 선지</button>}
       <button type="button" onPointerDown={keep} onClick={box} title="<보기> 상자">&lt;보기&gt;</button>
+      <button type="button" onPointerDown={keep} onClick={openGraph} title="그래프 넣기 · 커서를 그래프(```그래프) 안에 두고 누르면 고치기"><ChartSpline size={14} aria-hidden="true" /><span>그래프</span></button>
       <label className="qb-markup-code" title="국어 지문 서식: 글상자, [A] 구간 표시, 네모 칸, 드러냄표, 가운데·오른쪽 정렬">
         <SquareDashed size={14} aria-hidden="true" />
         <select value="" aria-label="지문 서식 넣기" onChange={event => formats[event.target.value]?.()}>
@@ -333,7 +358,7 @@ function QuestionEditor({question, passages, update, showError, remember}) {
           <option value="">연결된 지문 없음</option>
           {passages.map((passage, index) => <option key={passage.id} value={passage.id}>{passage.title || `지문 ${index + 1}`}</option>)}
         </select></Field>
-        <Field label="문제" details="수식은 $…$·$$…$$, 밑줄은 __글자__, 굵게는 **글자**, 네모 칸은 [[글자]], 드러냄표는 ^^글자^^, 코드는 ```python처럼 언어를 붙여 백틱 3개로 감싸세요(```출력은 실행 결과). 글상자·[A] 구간·정렬은 '지문 서식'에서 넣어요." className="qb-exam-wide">
+        <Field label="문제" details="수식은 $…$·$$…$$, 밑줄은 __글자__, 굵게는 **글자**, 네모 칸은 [[글자]], 드러냄표는 ^^글자^^, 코드는 ```python처럼 언어를 붙여 백틱 3개로 감싸세요(```출력은 실행 결과). 글상자·[A] 구간·정렬은 '지문 서식'에서, 그래프는 '그래프' 버튼으로 넣어요." className="qb-exam-wide">
           <MarkupArea marks={choiceType} rows="4" placeholder="예) 다음 글의 밑줄 친 부분 중, 어법상 틀린 것은?" value={question.prompt} onChange={prompt => update({prompt})} />
         </Field>
         <Field label="문항 지문" details="이 문항에만 쓰는 지문입니다. 여러 문항이 함께 보는 지문은 '공통 지문'에서 만드세요." className="qb-exam-wide">
