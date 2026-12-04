@@ -48,6 +48,18 @@ test("question snapshots expose shuffled choices while keeping keys and hidden g
   assert.equal(shuffled.order.indexOf("choice") + 1, shuffled.order.indexOf("multiple"));
 });
 
+test("a single-choice question with several keys (중복 정답) accepts any one of them, never two", () => {
+  const several = normalizeExam({...examInput, questions: [
+    {id:"both", type:"single", prompt:"정답이 둘인 문항", choices:["1","2","3","4","5"], correct:[1,3,1], points:3},
+  ]}, true);
+  assert.deepEqual(several.questions[0].correct, [1, 3]);
+  const layout = {order:["both"], choices:{both:[0,1,2,3,4]}};
+  for (const [answer, score] of [[[1], 3], [[3], 3], [[0], 0]]) {
+    assert.equal(gradeObjective(several, layout, sanitizeAnswers({both: answer}, several, layout)).both.score, score);
+  }
+  assert.throws(() => sanitizeAnswers({both:[1,3]}, several, layout), {status:400});
+});
+
 test("manual and deadline disclosure depend on the submitted attempt", () => {
   assert.equal(canSeeResults({}, exam, {status:"graded"}), false);
   assert.equal(canSeeResults({released_at:new Date()}, exam, {status:"active"}), false);
@@ -620,6 +632,65 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       }}});
       assert.equal(made.result.isError, undefined);
       assert.deepEqual([made.result.structuredContent.exam.settings.mode, made.result.structuredContent.exam.settings.release], ["practice", "immediate"]);
+    });
+
+    await t.test("MCP tools read results, grade attempts, release answers, manage the class and preview graphs", async () => {
+      const { routes: mcpRoutes } = await import("../lib/mcp.js");
+      const post = async (path, {cookie, token, input}) => {
+        const headers = {"content-type":"application/json", ...(cookie ? {cookie} : {}), ...(token ? {authorization:"Bearer " + token} : {})};
+        const response = await mcpRoutes({request:new Request("https://test.example/api/" + path, {method:"POST", headers, body:JSON.stringify(input)})}, path.split("/"));
+        return response.json();
+      };
+      const { token } = await post("mcp/tokens", {cookie:teacher.cookie, input:{label:"채점 테스트"}});
+      const rpc = (method, params) => post("mcp", {token, input:{jsonrpc:"2.0", id:1, method, params}});
+      const use = async (name, args) => (await rpc("tools/call", {name, arguments:args})).result;
+      const names = (await rpc("tools/list")).result.tools.map((item) => item.name);
+      for (const name of ["exams_results", "exams_attempt_get", "exams_grade", "exams_release", "exams_pdf", "exams_upload_document", "materials_submissions", "materials_grade_submission", "classes_members", "classes_invite_create", "classes_update", "graph_preview"]) {
+        assert.ok(names.includes(name), name);
+      }
+
+      const exam = (await call(teacher, "", "POST", {title:"MCP 채점", subject:"국어", settings:{release:"manual"}, questions:[
+        {id:"pick", type:"single", prompt:"고르시오.", choices:["가","나","다"], correct:[0, 2], points:2},
+        {id:"essay", type:"essay", prompt:"쓰시오.", points:4},
+      ]})).exam;
+      const path = "/" + exam.id;
+      await call(teacher, path + "/publish", "POST");
+      const begun = await call(student, path + "/attempts", "POST");
+      const shown = begun.exam.questions.find((question) => question.id === "pick").choices;
+      await call(student, path + "/attempts/" + begun.attempt.id + "/submit", "POST", {answers:{pick:[shown.indexOf("다")], essay:"내 생각"}});
+
+      const results = await use("exams_results", {classId, id:exam.id});
+      assert.equal(results.isError, undefined, results.content?.[0]?.text);
+      const attemptId = results.structuredContent.attempts.find((attempt) => attempt.studentId === student.id).id;
+      const read = await use("exams_attempt_get", {classId, id:exam.id, attemptId});
+      assert.equal(read.structuredContent.attempt.answers.essay, "내 생각");
+      assert.equal(read.structuredContent.attempt.grades.pick.score, 2, "a 중복 정답 key accepts either answer");
+      assert.equal((await use("exams_grade", {classId, id:exam.id, attemptId, grades:{essay:{score:9}}})).isError, true);
+      const graded = await use("exams_grade", {classId, id:exam.id, attemptId, grades:{essay:{score:3.5, feedback:"근거가 좋아요"}}});
+      assert.deepEqual([graded.structuredContent.attempt.grades.essay.score, graded.structuredContent.attempt.status], [3.5, "graded"]);
+      assert.ok((await use("exams_release", {classId, id:exam.id})).structuredContent.exam.releasedAt);
+      assert.match((await use("exams_attempt_get", {classId, id:exam.id, attemptId:"nope"})).content[0].text, /UUID/);
+      assert.match((await use("exams_pdf", {classId, id:exam.id, type:"draft"})).content[0].text, /question, answer, explanation/);
+
+      const members = (await use("classes_members", {classId})).structuredContent;
+      assert.ok(members.members.some((member) => member.id === student.id));
+      const invite = (await use("classes_invite_create", {classId, maxUses:3})).structuredContent.invite;
+      assert.match(invite.link, /^https?:\/\/[^/]+\/#invite=[\w-]{43}$/, "the link to share, on the site's own address");
+      assert.equal(invite.token, undefined);
+      assert.equal((await use("classes_invites_list", {classId})).structuredContent.invites.length, 1);
+      await use("classes_invite_delete", {classId, inviteId:invite.id});
+      assert.equal((await use("classes_invites_list", {classId})).structuredContent.invites.length, 0);
+      const renamed = await use("classes_update", {classId, class:{description:"MCP로 바꾼 설명"}});
+      assert.equal(renamed.structuredContent.class.description, "MCP로 바꾼 설명");
+
+      const studentToken = (await post("mcp/tokens", {cookie:student.cookie, input:{label:"학생"}})).token;
+      const studentUse = async (name, args) => (await post("mcp", {token:studentToken, input:{jsonrpc:"2.0", id:1, method:"tools/call", params:{name, arguments:args}}})).result;
+      assert.equal((await studentUse("exams_results", {classId, id:exam.id})).isError, true);
+      assert.equal((await studentUse("classes_members", {classId})).isError, true);
+
+      const graph = await use("graph_preview", {source:"y = x^2 - 2x\n점 A(1, -1\nx: -1 ~ 3"});
+      assert.equal(graph.structuredContent.items, 1);
+      assert.deepEqual(graph.structuredContent.problems.map((problem) => problem.line), [2]);
     });
 
     await t.test("한 문제씩 풀기 grades one question at a time and keeps its answer", async () => {

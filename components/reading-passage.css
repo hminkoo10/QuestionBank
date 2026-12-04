@@ -141,3 +141,15 @@
   line-height: 1.5;
   text-align: center;
 }
+
+/* 풀이 공간: blank room under a question for working, open while a drawing tool is on. */
+.qb-exam-scratch {
+  position: relative; min-height: 0; box-sizing: border-box;
+  border: 1px dashed color-mix(in srgb, var(--exam-border, var(--line)) 90%, transparent); border-radius: 10px;
+  background: repeating-linear-gradient(transparent 0 calc(2em - 1px), color-mix(in srgb, var(--exam-border, var(--line)) 32%, transparent) calc(2em - 1px) 2em);
+}
+.qb-exam-scratch > span {
+  position: absolute; top: 6px; left: 10px; color: var(--exam-muted, var(--muted));
+  font: 600 12px/1.3 var(--exam-sans, system-ui), sans-serif; letter-spacing: .02em; pointer-events: none;
+}
+@media print { .qb-exam-scratch { display: none; } }

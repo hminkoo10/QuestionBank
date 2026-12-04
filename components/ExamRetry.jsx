@@ -4,7 +4,7 @@ import {useEffect, useEffectEvent, useRef, useState} from "react";
 import {ArrowLeft, ArrowRight, Check, CircleCheck, CircleX, Eye, ListRestart, RotateCcw, Trophy, X} from "lucide-react";
 import ExamPdfViewer from "./ExamPdfViewer.jsx";
 import {AskAiButton} from "./AiAssistant.jsx";
-import {AnswerText, ChoiceLegend, ExamText, NUMBERS, QuestionBody, TYPES, choiceLayout, choiceText, examPdfUrl, passageInstruction, questionNumber} from "./examPresentation";
+import {AnswerText, ChoiceLegend, KeyText, ExamText, NUMBERS, QuestionBody, TYPES, choiceLayout, choiceText, examPdfUrl, passageInstruction, questionNumber} from "./examPresentation";
 
 // 오답 다시 풀기: a practice loop over the questions missed in a submitted attempt whose results
 // are visible. It runs entirely in the browser with the answer key the review already holds, so it
@@ -25,6 +25,7 @@ function autoChecked(question) {
 
 function isCorrect(question, answer) {
   if (choiceTypes.includes(question.type)) {
+    if (question.type === "single") return Array.isArray(answer) && answer.length === 1 && question.correct.includes(answer[0]);
     return Array.isArray(answer) && answer.length === question.correct.length && answer.every(index => question.correct.includes(index));
   }
   return typeof answer === "string" && question.correct.some(expected => normalized(answer) === normalized(expected));
@@ -127,7 +128,7 @@ function Feedback({question, attempt, answer, verdict, auto, feedbackRef}) {
     {verdict === "wrong" && <p>이 문항은 이번 라운드가 끝나면 다시 나와요.</p>}
     <dl>
       {(!auto || verdict === "wrong") && <div><dt>내 답</dt><dd><AnswerText question={question} answer={answer} /></dd></div>}
-      {question.correct?.length > 0 && <div><dt>정답</dt><dd>{question.type === "short" ? <ExamText>{question.correct.join(" 또는 ")}</ExamText> : <AnswerText question={question} answer={question.correct} />}</dd></div>}
+      {question.correct?.length > 0 && <div><dt>정답</dt><dd><KeyText question={question} /></dd></div>}
       {question.explanation ? <div><dt>{essay ? "모범 답안" : "해설"}</dt><dd><ExamText>{question.explanation}</ExamText></dd></div>
         : !auto && !question.correct?.length && <div><dt>모범 답안</dt><dd className="qb-exam-muted">등록된 모범 답안이 없습니다. 선생님 피드백이나 해설지를 참고하세요.</dd></div>}
       {feedback && <div><dt>선생님 피드백</dt><dd><ExamText>{feedback}</ExamText></dd></div>}

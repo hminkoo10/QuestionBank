@@ -10,8 +10,9 @@ import {pointToSegment, strokePath} from "./pdfAnnotations.js";
 export const INK_UNIT = 100;
 // Stroke widths in em, so they grow with the text.
 export const inkWidths = {pen: 0.11, highlight: 1.05};
-// Per passage: strokes, samples in one stroke, and samples across all strokes.
-export const inkLimits = {strokes: 200, points: 1500, total: 30000};
+// Per passage or question: strokes (handwritten working takes many short ones), samples in one
+// stroke, and samples across all strokes.
+export const inkLimits = {strokes: 500, points: 1500, total: 30000};
 const coordinateLimit = 200_000;
 const minimumStep = 6;
 const eraserRadius = 0.45;

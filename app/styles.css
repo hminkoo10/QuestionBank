@@ -330,7 +330,7 @@ fieldset { min-width: 0; }
   .qb-tabs button svg { display: none; }
 }
 html[data-motion=reduce] [data-enter] .qb-entry-story { animation-name: qb-fade-in; }
-html[data-motion=reduce] :is(.qb-keyboard-dialog[open], .qb-auth-error, .qb-news) { animation-name: qb-fade-in; }
+html[data-motion=reduce] :is(.qb-keyboard-dialog[open], .qb-graph-dialog[open], .qb-auth-error, .qb-news) { animation-name: qb-fade-in; }
 
 /* Focus mode (ExamAttempt sets data-qb-focus on <html> while answering): the app chrome
    steps aside so the exam owns the screen. Leaving the attempt removes the attribute. */
@@ -362,3 +362,37 @@ html[data-qb-focus] .qb-tab-panel { animation: none; }
 .qb-motion-setting[data-compact] .qb-motion-options b { font-size: 12.5px; word-break: keep-all; }
 .qb-keyboard-note { margin: 14px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
 .qb-keyboard-motion { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+
+/* Drop-down lists open as a card in the site's look where the browser lets a page style them
+   (customizable select); elsewhere, as on iPad Safari, the system's own list stays. Each select keeps
+   its own box from its component's rules; :where() only fills in what a rule leaves out. */
+@supports (appearance: base-select) {
+  select, ::picker(select) { appearance: base-select; }
+  :where(select) { align-items: center; gap: 6px; padding: 4px 9px; border: 1px solid #cfd3da; border-radius: 7px; background-color: var(--paper); white-space: nowrap; cursor: pointer; }
+  :is(.qb-form, .qb-filter) select { display: flex; }
+  select:disabled { cursor: not-allowed; opacity: .6; }
+  select::picker-icon { content: ""; flex: none; width: 7px; height: 7px; margin: -3px 2px 0 auto; border: solid currentColor; border-width: 0 1.6px 1.6px 0; color: var(--muted); rotate: 45deg; transition: rotate .16s ease, margin .16s ease; }
+  select:open::picker-icon { margin-top: 3px; rotate: 225deg; }
+  ::picker(select) {
+    min-width: max(anchor-size(width), 150px); max-width: calc(100vw - 24px); max-height: min(340px, 55dvh); margin-block: 5px; padding: 5px;
+    overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+    border: 1px solid #dfe2e8; border-radius: 11px; background: var(--paper); color: var(--ink);
+    box-shadow: 0 14px 34px #17203324, 0 3px 8px #1720331a;
+    font: 500 14px/1.45 var(--font-sans); letter-spacing: normal;
+  }
+  html:not([data-motion=reduce]) ::picker(select) { opacity: 0; translate: 0 -4px; transition: opacity .14s ease, translate .14s ease, overlay .14s allow-discrete, display .14s allow-discrete; }
+  html:not([data-motion=reduce]) ::picker(select):popover-open { opacity: 1; translate: 0 0; }
+  @starting-style { html:not([data-motion=reduce]) ::picker(select):popover-open { opacity: 0; translate: 0 -4px; } }
+  select option { gap: 8px; min-height: 36px; padding: 7px 10px; border-radius: 7px; color: var(--ink); white-space: normal; word-break: keep-all; cursor: pointer; }
+  select option::checkmark { content: ""; order: 1; flex: none; width: 5px; height: 10px; margin: -3px 2px 0 auto; border: solid var(--accent); border-width: 0 2px 2px 0; rotate: 45deg; }
+  select option:not(:checked)::checkmark { visibility: hidden; }
+  select option:is(:hover, :focus-visible) { outline: 0; background: #f0f3f8; }
+  select option:checked { background: var(--accent-soft); color: var(--accent-strong); font-weight: 640; }
+  select option:checked:is(:hover, :focus-visible) { background: #dfe8f5; }
+  select option:disabled { color: #9aa0aa; background: transparent; cursor: not-allowed; }
+  select optgroup { display: grid; padding-top: 4px; }
+  select optgroup + optgroup { margin-top: 4px; border-top: 1px solid var(--line); }
+  select legend { padding: 4px 10px 3px; color: var(--muted); font-size: 12px; font-weight: 650; }
+  /* "지문 서식", "코드": the menu's name, not one of its choices. */
+  .qb-markup-code option[value=""] { display: none; }
+}

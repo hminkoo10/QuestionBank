@@ -1,7 +1,7 @@
 "use client";
 
 import {cloneElement, useEffect, useEffectEvent, useId, useRef, useState} from "react";
-import {ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bold, Code, Copy, Eye, Plus, RotateCcw, SquareDashed, Trash2, Underline, X} from "lucide-react";
+import {ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bold, ChartSpline, Code, Copy, Eye, Plus, RotateCcw, SquareDashed, Trash2, Underline, X} from "lucide-react";
 import {useUnsavedWarning} from "./workspaceNavigation.js";
 import {ChoiceList, NUMBERS, QuestionBody, RELEASES, SUBJECTS, TYPES, method, plainPreview} from "./examPresentation";
 import {countChoiceMarks} from "../lib/exam-markup.js";
@@ -9,6 +9,8 @@ import {CODE_LANGUAGES} from "../lib/code-highlight.js";
 import {ExamDocuments, ExamMarkingMap, nextPdfNumber} from "./ExamDocumentEditor";
 import {newPdfQuestion} from "./pdfAnswerKey";
 import DecimalInput from "./DecimalInput.jsx";
+import GraphDialog, {NEW_GRAPH} from "./GraphDialog.jsx";
+import {graphBlockAt} from "../lib/exam-graph.js";
 import {PRACTICE_ATTEMPT_LIMIT, isPractice} from "../lib/exam-modes.js";
 import {dateInputLimits, inDateRange} from "../lib/date-input.js";
 
@@ -92,13 +94,36 @@ function MarkupArea({value, onChange, marks = false, ...props}) {
     가운데: () => fence("가운데", "가운데에 놓을 줄"),
     오른쪽: () => fence("오른쪽", "- 지은이, 「작품」 -"),
   };
+  // A graph: written in a dialog, kept in the text as a ```그래프 fence. With the caret in one, it is edited.
+  const [graph, setGraph] = useState(null);
+  function openGraph() {
+    const textarea = area.current;
+    if (!textarea) return;
+    const block = graphBlockAt(textarea.value, textarea.selectionStart);
+    const caret = textarea.selectionEnd;
+    setGraph(block ? {...block, editing: true} : {start: caret, end: caret, source: NEW_GRAPH, editing: false});
+  }
+  function saveGraph(body) {
+    const textarea = area.current;
+    if (!textarea || !graph) return;
+    const {start, end, editing} = graph;
+    const text = textarea.value;
+    let insert = "```그래프\n" + body + "\n```";
+    if (!editing) insert = (start && text[start - 1] !== "\n" ? "\n" : "") + insert + (end < text.length && text[end] !== "\n" ? "\n" : "");
+    textarea.focus();
+    textarea.setSelectionRange(start, end);
+    if (!document.execCommand?.("insertText", false, insert)) onChange(text.slice(0, start) + insert + text.slice(end));
+    requestAnimationFrame(() => textarea.setSelectionRange(start + insert.length, start + insert.length));
+  }
   const keep = event => event.preventDefault();
   return <div className="qb-markup-area">
+    {graph && <GraphDialog source={graph.source} editing={graph.editing} onSave={saveGraph} onClose={() => setGraph(null)} />}
     <div className="qb-markup-tools" role="toolbar" aria-label="서식">
       <button type="button" onPointerDown={keep} onClick={() => wrap("__", "밑줄")} title="밑줄 (Ctrl+U) · __글자__"><Underline size={14} aria-hidden="true" /><span>밑줄</span></button>
       <button type="button" onPointerDown={keep} onClick={() => wrap("**", "굵게")} title="굵게 (Ctrl+B) · **글자**"><Bold size={14} aria-hidden="true" /><span>굵게</span></button>
       {marks && <button type="button" onPointerDown={keep} onClick={choice} title="선택한 부분 앞에 다음 번호를 붙이고 밑줄을 긋습니다">① 선지</button>}
       <button type="button" onPointerDown={keep} onClick={box} title="<보기> 상자">&lt;보기&gt;</button>
+      <button type="button" onPointerDown={keep} onClick={openGraph} title="그래프 넣기 · 커서를 그래프(```그래프) 안에 두고 누르면 고치기"><ChartSpline size={14} aria-hidden="true" /><span>그래프</span></button>
       <label className="qb-markup-code" title="국어 지문 서식: 글상자, [A] 구간 표시, 네모 칸, 드러냄표, 가운데·오른쪽 정렬">
         <SquareDashed size={14} aria-hidden="true" />
         <select value="" aria-label="지문 서식 넣기" onChange={event => formats[event.target.value]?.()}>
@@ -202,12 +227,29 @@ function Settings({settings, change, pdf}) {
   </div>;
 }
 
+// 중복 정답: a single-choice question that accepts several answers; picking any one of them scores.
+function SeveralAnswers({checked, onChange}) {
+  return <label className="qb-exam-check"><input type="checkbox" checked={checked} onChange={event => onChange(event.target.checked)} /> 중복 정답 인정 <small className="qb-exam-muted">표시한 정답 중 하나만 골라도 맞아요</small></label>;
+}
+
 function Options({question, update, remember, found}) {
   const multiple = question.type === "multiple";
   const inline = Boolean(question.inlineChoices);
+  // Shown on while the question has several answers, or right after the teacher turns it on.
+  const [severalFor, setSeveralFor] = useState(null);
+  const several = !multiple && (question.correct.length > 1 || severalFor === question.id);
+  const many = multiple || several;
   function toggle(index) {
     const current = [...question.correct];
-    update({correct: multiple ? current.includes(index) ? current.filter(value => value !== index) : [...current, index] : [index]});
+    update({correct: many ? current.includes(index) ? current.filter(value => value !== index) : [...current, index].sort((a, b) => a - b) : [index]});
+  }
+
+  function setSeveral(on) {
+    setSeveralFor(on ? question.id : null);
+    if (!on && question.correct.length > 1) {
+      remember?.(`중복 정답을 끄고 ${NUMBERS[question.correct[0]] ?? question.correct[0] + 1}번만 정답으로 남겼습니다.`);
+      update({correct: question.correct.slice(0, 1)});
+    }
   }
 
   function resize(count) {
@@ -228,7 +270,7 @@ function Options({question, update, remember, found}) {
     <legend>선택지와 정답</legend>
     <label className="qb-exam-check"><input type="checkbox" checked onChange={() => setInline(false)} /> 선지를 문제·지문 안에 넣기</label>
     <p>문제나 지문에서 선지로 쓸 부분을 고르고 <strong>① 선지</strong> 버튼을 누르면 번호와 밑줄이 함께 들어갑니다. 학생은 번호만 고릅니다.</p>
-    <div className="qb-exam-inline-choice-editor" role="group" aria-label={multiple ? "정답 번호 (여러 개)" : "정답 번호"}>
+    <div className="qb-exam-inline-choice-editor" role="group" aria-label={many ? "정답 번호 (여러 개)" : "정답 번호"}>
       {question.choices.map((_, index) => <button type="button" key={index} aria-pressed={question.correct.includes(index)} aria-label={`${index + 1}번을 정답으로 ${question.correct.includes(index) ? "지정됨" : "지정"}`} onClick={() => toggle(index)}>{NUMBERS[index]}</button>)}
     </div>
     <div className="qb-exam-inline-actions">
@@ -239,6 +281,7 @@ function Options({question, update, remember, found}) {
       </label>
       {found >= 2 && found !== question.choices.length && <button type="button" className="qb-exam-button" onClick={() => resize(found)}>본문의 ①~{NUMBERS[found - 1]}에 맞추기</button>}
     </div>
+    {!multiple && <SeveralAnswers checked={several} onChange={setSeveral} />}
   </fieldset>;
 
   function remove(index) {
@@ -252,10 +295,11 @@ function Options({question, update, remember, found}) {
   return <fieldset className="qb-exam-option-editor">
     <legend>선택지와 정답</legend>
     <label className="qb-exam-check"><input type="checkbox" checked={false} onChange={() => setInline(true)} /> 선지를 문제·지문 안에 넣기</label>
-    <p>정답인 선택지의 번호를 표시하세요.</p>
+    {!multiple && <SeveralAnswers checked={several} onChange={setSeveral} />}
+    <p>{several ? "정답으로 인정할 선택지를 모두 표시하세요." : "정답인 선택지의 번호를 표시하세요."}</p>
     {question.choices.map((choice, index) => <div className="qb-exam-input-row" key={index}>
       <label className="qb-exam-choice-mark">
-        <input aria-label={`선택지 ${index + 1}번을 정답으로 지정`} type={multiple ? "checkbox" : "radio"} checked={question.correct.includes(index)} name={multiple ? undefined : `correct-${question.id}`} onChange={() => toggle(index)} />
+        <input aria-label={`선택지 ${index + 1}번을 정답으로 지정`} type={many ? "checkbox" : "radio"} checked={question.correct.includes(index)} name={many ? undefined : `correct-${question.id}`} onChange={() => toggle(index)} />
         {NUMBERS[index] ?? index + 1}
       </label>
       <input aria-label={`선택지 ${index + 1}`} value={choice} onChange={e => update({choices: question.choices.map((value, i) => i === index ? e.target.value : value)})} />
@@ -333,7 +377,7 @@ function QuestionEditor({question, passages, update, showError, remember}) {
           <option value="">연결된 지문 없음</option>
           {passages.map((passage, index) => <option key={passage.id} value={passage.id}>{passage.title || `지문 ${index + 1}`}</option>)}
         </select></Field>
-        <Field label="문제" details="수식은 $…$·$$…$$, 밑줄은 __글자__, 굵게는 **글자**, 네모 칸은 [[글자]], 드러냄표는 ^^글자^^, 코드는 ```python처럼 언어를 붙여 백틱 3개로 감싸세요(```출력은 실행 결과). 글상자·[A] 구간·정렬은 '지문 서식'에서 넣어요." className="qb-exam-wide">
+        <Field label="문제" details="수식은 $…$·$$…$$, 밑줄은 __글자__, 굵게는 **글자**, 네모 칸은 [[글자]], 드러냄표는 ^^글자^^, 코드는 ```python처럼 언어를 붙여 백틱 3개로 감싸세요(```출력은 실행 결과). 글상자·[A] 구간·정렬은 '지문 서식'에서, 그래프는 '그래프' 버튼으로 넣어요." className="qb-exam-wide">
           <MarkupArea marks={choiceType} rows="4" placeholder="예) 다음 글의 밑줄 친 부분 중, 어법상 틀린 것은?" value={question.prompt} onChange={prompt => update({prompt})} />
         </Field>
         <Field label="문항 지문" details="이 문항에만 쓰는 지문입니다. 여러 문항이 함께 보는 지문은 '공통 지문'에서 만드세요." className="qb-exam-wide">

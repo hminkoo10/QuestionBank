@@ -46,3 +46,9 @@ test("PDF key merges by printed number and keeps identity, existing score and pa
   assert.equal(added.choices.length, 11);
   assert.equal(added.page, 4);
 });
+
+test("PDF key reads 객관식 with two circled answers as one 중복 정답 question", () => {
+  const {rows, errors} = parsePdfAnswerKey("1. 객관식 ②④ 3점\n2. ②④");
+  assert.deepEqual(errors, []);
+  assert.deepEqual(rows.map(({type, correct}) => [type, correct]), [["single", [1, 3]], ["multiple", [1, 3]]]);
+});
