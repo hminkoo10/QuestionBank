@@ -21,18 +21,20 @@
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px 10px;
+  gap: 4px 8px;
   margin-bottom: 18px;
   padding: 4px;
   border: 1px solid var(--line);
   border-radius: 9px;
   background: var(--canvas);
+  container: qb-tools / inline-size;
 }
 .qb-reading-toolbar .qb-exam-inline-actions { gap: 2px; }
-.qb-reading-toolbar .qb-exam-button { min-height: 32px; padding: 4px 9px; border-color: transparent; background: transparent; color: var(--muted); font-size: 12.5px; }
+.qb-reading-toolbar .qb-exam-button { min-height: 32px; padding: 4px 7px; border-color: transparent; background: transparent; color: var(--muted); font-size: 12.5px; }
 .qb-reading-toolbar .qb-exam-icon-button { width: 32px; padding: 4px; }
 .qb-reading-toolbar .qb-exam-button:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--paper); border-color: var(--line); color: var(--ink); }
-.qb-reading-toolbar .qb-reading-view { margin-inline-start: auto; }
+/* The text size and memo sit at the right end of the line; if they ever wrap, the new line starts
+   at the left like the rest (space-between puts a line's only item at its start). */
 /* Without note tools (results, editor preview) only the text size is left: no strip around it. */
 .qb-reading-toolbar:not(:has(.qb-reading-marks)) { margin-bottom: 6px; padding: 0; border: 0; background: transparent; }
 .qb-reading-fontsize { min-width: 2.4ch; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; text-align: center; }
@@ -63,8 +65,20 @@
 .qb-ink-surface[data-drawing] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 /* Answer boxes stay above the ink and keep taking typing while a drawing tool is on. */
 .qb-ink-surface :is(input:not([type=radio], [type=checkbox]), textarea) { position: relative; z-index: 1; -webkit-user-select: text; user-select: text; }
-.qb-reading-marks { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
-.qb-reading-marks > .qb-exam-inline-actions + .qb-exam-inline-actions { padding-inline-start: 10px; border-inline-start: 1px solid var(--line); }
+.qb-reading-marks { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.qb-reading-marks > .qb-exam-inline-actions + .qb-exam-inline-actions { padding-inline-start: 8px; border-inline-start: 1px solid var(--line); }
+/* When the names would push the text size and memo onto a second line, the tools show their icons;
+   the names stay in their tooltips and for screen readers. Touch buttons are bigger, so they switch sooner. */
+@container qb-tools (max-width: 650px) {
+  .qb-reading-toolbar :is(.qb-reading-tool, .qb-reading-mark, .qb-finger-ink, .qb-reading-memo) { width: 34px; padding: 4px; justify-content: center; }
+  :is(.qb-reading-tool, .qb-reading-mark, .qb-finger-ink, .qb-reading-memo) > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+@media (pointer: coarse) {
+  @container qb-tools (max-width: 860px) {
+    .qb-exam-workspace .qb-reading-toolbar :is(.qb-reading-tool, .qb-reading-mark, .qb-finger-ink, .qb-reading-memo) { width: 42px; padding: 4px; justify-content: center; }
+    :is(.qb-reading-tool, .qb-reading-mark, .qb-finger-ink, .qb-reading-memo) > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  }
+}
 /* On the attempt screen the tools sit at the top of the question and stay in reach under the
    attempt bar while it scrolls. */
 .qb-note-toolbar { position: sticky; top: calc(var(--qb-attempt-bar, 0px) + 6px); z-index: 5; margin-bottom: 0; box-shadow: 0 4px 12px -10px rgb(20 24 31 / .35); }

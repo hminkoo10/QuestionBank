@@ -306,7 +306,7 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
   const fails = (fn, status) => assert.rejects(fn, {status});
 
   try {
-    for (const name of ["001-accounts", "002-exams", "003-materials", "004-credential-epoch", "008-exam-documents", "013-ai-assistant", "014-one-by-one", "015-ai-warnings", "016-attempt-notes", "017-ai-log", "018-ai-log-limited", "019-ai-log-materials", "020-class-themes", "021-material-news", "022-ai-answer-limits"]) {
+    for (const name of ["001-accounts", "002-exams", "003-materials", "004-credential-epoch", "008-exam-documents", "013-ai-assistant", "014-one-by-one", "015-ai-warnings", "016-attempt-notes", "017-ai-log", "018-ai-log-limited", "019-ai-log-materials", "020-class-themes", "021-material-news", "022-ai-answer-limits", "023-ai-uses"]) {
       await query(await readFile(new URL("../db/" + name + ".sql", import.meta.url), "utf8"));
     }
     await query("INSERT INTO classes(id,name,visibility) VALUES ($1,'모의고사 클래스','private')", [classId]);
@@ -783,12 +783,21 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       // questions in two streamed pieces.
       const asked = [];
       const streamed = [];
+      // Each request's model and thinking effort; models in `thoughtless` turn an effort down.
+      const efforts = [];
+      const thoughtless = new Set();
       let helperReply = ["조건을 ", "빠뜨렸어요."];
       const ai = createServer((request, response) => {
         let body = "";
         request.on("data", (chunk) => { body += chunk; });
         request.on("end", () => {
           const sent = JSON.parse(body);
+          efforts.push([sent.stream ? "chat" : "grade", sent.model, sent.reasoning_effort ?? null]);
+          if (sent.reasoning_effort && thoughtless.has(sent.model)) {
+            response.writeHead(400, {"content-type":"application/json"});
+            response.end(JSON.stringify({error:{message:"reasoning_effort is not supported with this model", type:"invalid_request_error"}}));
+            return;
+          }
           if (sent.stream) {
             streamed.push(sent.messages);
             response.writeHead(200, {"content-type":"text/event-stream"});
@@ -971,7 +980,7 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
           ? {method:"PUT", headers:{cookie:admin.cookie, "content-type":"application/json"}, body:JSON.stringify(body)}
           : {headers:{cookie:admin.cookie}})}, ["admin", "ai"])).json()).settings;
         const before = await aiSettings();
-        assert.deepEqual([before.answerLength, before.codeLines, before.answerTokens], [5000, 30, 6000]);
+        assert.deepEqual([before.answerLength, before.codeLines, before.answerTokens], [5000, 30, 16000]);
         const limits = (answerLength, codeLines) => aiSettings({enabled:true, provider:before.provider, model:before.model, baseUrl:before.baseUrl, dailyLimit:before.dailyLimit, answerLength, codeLines, answerTokens:9000});
         const after = await limits(8000, 100);
         assert.deepEqual([after.answerLength, after.codeLines, after.answerTokens], [8000, 100, 9000]);
@@ -984,6 +993,31 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
         await aiRoutes({request:new Request("https://test.example/api/admin/ai", {method:"PUT", headers:{cookie:teacher.cookie}, body:"{}"})}, ["admin", "ai"])
           .then(() => assert.fail("only administrators change the limits"), (error) => assert.equal(error.status, 403));
         await limits(5000, 30);
+
+        // Each use has its own model and thinking effort. This question has an explanation, so the
+        // AI explains it lightly; grading thought hard.
+        assert.deepEqual(efforts.find(([kind]) => kind === "grade"), ["grade", "grader", "high"]);
+        assert.deepEqual(before.uses, {grading:{model:"", effort:"high"}, solve:{model:"", effort:"high"}, explain:{model:"", effort:"low"}});
+        helperReply = ["좋아요."];
+        await answer();
+        assert.deepEqual(efforts.at(-1), ["chat", "grader", "low"]);
+        const uses = (explain) => aiSettings({enabled:true, provider:before.provider, model:before.model, baseUrl:before.baseUrl, dailyLimit:before.dailyLimit, uses:{explain}});
+        assert.deepEqual((await uses({model:"light-1", effort:"medium"})).uses.explain, {model:"light-1", effort:"medium"});
+        await answer();
+        assert.deepEqual(efforts.at(-1), ["chat", "light-1", "medium"]);
+        // A model that does not think is asked again without an effort, and from then on without one.
+        await uses({model:"plain-1", effort:"high"});
+        thoughtless.add("plain-1");
+        assert.equal((await answer()).text, "좋아요.");
+        assert.deepEqual(efforts.slice(-2), [["chat", "plain-1", "high"], ["chat", "plain-1", null]]);
+        await answer();
+        assert.deepEqual(efforts.at(-1), ["chat", "plain-1", null]);
+        await assert.rejects(() => uses({model:"bad model", effort:"high"}), {status:400});
+        await assert.rejects(() => uses({model:"", effort:"ultra"}), {status:400});
+        // Choosing another AI clears the models chosen for each use.
+        const moved = await aiSettings({enabled:false, provider:"openai", model:"gpt-5-mini", dailyLimit:before.dailyLimit});
+        assert.deepEqual(moved.uses.explain, {model:"", effort:"high"}, "the model goes; the effort stays");
+        await query("UPDATE ai_settings SET provider = 'compatible', model = 'grader', base_url = $1, enabled = true, uses = '{}'", [before.baseUrl]);
 
         // Study materials: the AI reads the cards, an assignment with the asker's own submission,
         // and is told it cannot read a PDF (this AI is not Claude). Drafts stay hidden from students.
