@@ -1,9 +1,9 @@
 "use client";
 
 import {createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState} from "react";
-import {ArrowUp, Ban, RotateCcw, Sparkles, Square, TriangleAlert, X} from "lucide-react";
+import {ArrowLeftRight, ArrowUp, Ban, RotateCcw, Sparkles, Square, TriangleAlert, X} from "lucide-react";
 import AiMarkdown from "./AiMarkdown.jsx";
-import {readEvents} from "./aiAnswer.js";
+import {namedQuestions, readEvents} from "./aiAnswer.js";
 import {questionNumber} from "./examPresentation";
 import {HISTORY_ANSWER_LENGTH, MAX_HISTORY_MESSAGES, MAX_MESSAGE_LENGTH, WARNING_LIMIT} from "../lib/ai-options.js";
 import "./ai-assistant.css";
@@ -43,15 +43,16 @@ function useChats(setStatus) {
   const controller = useRef(null);
   useEffect(() => () => controller.current?.abort(), []);
 
-  async function send(id, text, url, about = {}) {
+  // `notice` is a short line shown before the question, not sent: why it went to this chat.
+  async function send(id, text, url, about = {}, notice = "") {
     const content = text.trim();
     if (!content || busy) return;
-    // Off-topic questions and their warnings are not part of the conversation the AI sees.
-    const history = (threads[id] ?? []).filter(message => message.role !== "warning" && !message.offTopic);
+    // Off-topic questions, their warnings and the notices are not part of the conversation the AI sees.
+    const history = (threads[id] ?? []).filter(message => (message.role === "user" || message.role === "assistant") && !message.offTopic);
     const messages = [...history, {role: "user", content}].slice(-MAX_HISTORY_MESSAGES)
       .map(message => ({role: message.role, content: message.content.slice(0, HISTORY_ANSWER_LENGTH), ...(message.sig ? {sig: message.sig} : {})}));
     const update = change => setThreads(all => ({...all, [id]: change(all[id] ?? [])}));
-    update(thread => [...thread, {role: "user", content}, {role: "assistant", content: ""}]);
+    update(thread => [...thread, ...(notice ? [{role: "notice", content: notice}] : []), {role: "user", content}, {role: "assistant", content: ""}]);
     setDrafts(all => ({...all, [id]: ""}));
     setError(null);
     setBusy(id);
@@ -76,7 +77,10 @@ function useChats(setStatus) {
       let warned = false;
       for await (const event of readEvents(response.body)) {
         if (Number.isInteger(event.remaining)) setStatus(value => ({...value, remaining: event.remaining}));
-        if (event.type === "text") {
+        if (event.type === "thinking") {
+          // Claude thinks before it answers; the student sees that it is working on it.
+          update(thread => [...thread.slice(0, -1), {role: "assistant", content: "", thinking: true}]);
+        } else if (event.type === "text") {
           answer += event.text;
           const now = answer;
           update(thread => [...thread.slice(0, -1), {role: "assistant", content: now}]);
@@ -96,7 +100,7 @@ function useChats(setStatus) {
       const stopped = request.signal.aborted;
       if (!answer) {
         // Nothing came back: the question goes back into the box to send again.
-        update(thread => thread.slice(0, -2));
+        update(thread => thread.slice(0, notice ? -3 : -2));
         setDrafts(all => ({...all, [id]: all[id] || content}));
       }
       if (!stopped) setError({id, message: failure instanceof Failure ? failure.message : "AI 도우미에 연결하지 못했어요. 인터넷 연결을 확인해 주세요."});
@@ -133,6 +137,26 @@ function usePanel() {
   return {open, shown, show, close, launcher};
 }
 
+// The question on screen, of those marked with data-question-id that may be asked about: the one
+// across the line a third of the way down the window, or else the one that shows the most of itself.
+function questionInView(canAsk) {
+  const line = window.innerHeight / 3;
+  let best = null;
+  let most = 0;
+  for (const element of document.querySelectorAll("[data-question-id]")) {
+    const id = element.dataset.questionId;
+    if (!canAsk(id)) continue;
+    const box = element.getBoundingClientRect();
+    if (box.top <= line && box.bottom >= line) return id;
+    const shown = Math.min(box.bottom, window.innerHeight) - Math.max(box.top, 0);
+    if (shown > most) {
+      most = shown;
+      best = id;
+    }
+  }
+  return best;
+}
+
 // `askable` limits the questions that may be asked about (한 문제씩 풀기: those already checked),
 // with `grades` their scores so far; without a launcher, only the buttons open the chat.
 export function AiAssistantProvider({exam, attempt, endpoint, children, askable = null, grades: shownGrades = null, launcher: withLauncher = true}) {
@@ -153,11 +177,52 @@ export function AiAssistantProvider({exam, attempt, endpoint, children, askable 
   const current = questions.find(item => item.id === questionId) ?? questions.find(missed) ?? questions[0];
   const number = current && questionNumber(current, exam.questions.indexOf(current));
 
+  // The launcher opens the chat on the question being looked at; a button, on its own question.
   const ask = useCallback((id, from) => {
-    if (id) setQuestionId(id);
+    const chosen = id ?? questionInView(canAsk);
+    if (chosen) setQuestionId(chosen);
     setError(null);
     show(from);
-  }, [setError, show]);
+  }, [canAsk, setError, show]);
+
+  // Until a conversation starts, the chat follows the page as the student scrolls to another question.
+  const fresh = Boolean(current) && !chats.threads[current.id]?.length && !chats.drafts[current.id] && !chats.busy;
+  useEffect(() => {
+    if (!panel.open || !fresh) return undefined;
+    let frame = 0;
+    const follow = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const id = questionInView(canAsk);
+        if (id) setQuestionId(id);
+      });
+    };
+    document.addEventListener("scroll", follow, {passive: true, capture: true});
+    return () => {
+      document.removeEventListener("scroll", follow, {capture: true});
+      cancelAnimationFrame(frame);
+    };
+  }, [panel.open, fresh, canAsk]);
+
+  // "3번 문제 해설해 줘" from another question's chat goes to question 3's chat, which has its text.
+  function sendAbout(text) {
+    if (chats.busy || !text.trim()) return;
+    const numbered = exam.questions.map((item, index) => ({id: item.id, number: questionNumber(item, index)}));
+    const named = namedQuestions(text, numbered);
+    const target = named.includes(current.id) ? null : exam.questions.find(item => item.id === named[0]);
+    if (!target) {
+      chats.send(current.id, text, `${endpoint}/attempts/${attempt.id}/assistant`, {questionId: current.id});
+      return;
+    }
+    const targetNumber = numbered.find(item => item.id === target.id).number;
+    if (!canAsk(target.id)) {
+      setError({id: current.id, message: `${targetNumber}번 문항은 답을 확인한 뒤에 AI 도우미에게 물어볼 수 있어요.`});
+      return;
+    }
+    chats.setDraft(current.id, "");
+    setQuestionId(target.id);
+    chats.send(target.id, text, `${endpoint}/attempts/${attempt.id}/assistant`, {questionId: target.id}, `${targetNumber}번 문항으로 바꿔서 물어볼게요.`);
+  }
 
   const value = useMemo(() => available ? {ask, canAsk} : null, [available, ask, canAsk]);
   return <AssistantContext value={value}>
@@ -178,7 +243,7 @@ export function AiAssistantProvider({exam, attempt, endpoint, children, askable 
       notes={exam.format === "pdf" ? ["PDF 시험지는 AI가 문제 글을 읽지 못해요. 문제 내용을 같이 적어 주면 더 정확해요."] : []}
       scope="문항과 교과 공부"
       suggestions={["풀이 과정을 알려 주세요", missed(current) && "제 답은 왜 틀렸나요?", "핵심 개념만 정리해 주세요", "비슷한 문제를 하나 내 주세요"].filter(Boolean)}
-      onSend={text => chats.send(current.id, text, `${endpoint}/attempts/${attempt.id}/assistant`, {questionId: current.id})}
+      onSend={sendAbout}
     />}
   </AssistantContext>;
 }
@@ -303,10 +368,14 @@ function ChatPanel({open, chatId, chats, status, picker, topic, welcome, notes, 
         ? <div key={position} className={`qb-ai-message qb-ai-message-user${message.offTopic ? " qb-ai-off-topic" : ""}`}><p>{message.content}</p></div>
         : message.role === "warning"
           ? <div key={position} className="qb-ai-warning" role="alert"><TriangleAlert size={17} aria-hidden="true" /><p>{message.content}</p></div>
+        : message.role === "notice"
+          ? <p key={position} className="qb-ai-notice" role="status"><ArrowLeftRight size={14} aria-hidden="true" /> {message.content}</p>
           : message.content
             ? <div key={position} className="qb-ai-message qb-ai-message-assistant"><AiMarkdown text={message.content} /></div>
             : null)}
-      {waiting && <div className="qb-ai-message qb-ai-message-assistant qb-ai-typing" aria-label="AI가 답을 쓰는 중"><span /><span /><span /></div>}
+      {waiting && (thread.at(-1)?.thinking
+        ? <div className="qb-ai-message qb-ai-message-assistant qb-ai-typing qb-ai-thinking" role="status"><span /><span /><span /><em>생각하는 중…</em></div>
+        : <div className="qb-ai-message qb-ai-message-assistant qb-ai-typing" aria-label="AI가 답을 쓰는 중"><span /><span /><span /></div>)}
       {error && <p className="qb-ai-error" role="alert">{error}</p>}
       {blocked && thread.at(-1)?.role !== "warning" && !error && <div className="qb-ai-warning qb-ai-blocked" role="status">
         <Ban size={17} aria-hidden="true" /><p>공부와 관계없는 질문으로 경고를 {warningLimit}번 받아 오늘은 AI 도우미를 쓸 수 없어요. 내일 다시 이용할 수 있어요.</p>

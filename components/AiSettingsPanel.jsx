@@ -1,8 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useId, useState } from 'react';
-import { CircleCheck, CircleX, RefreshCw, RotateCcw, Sparkles, TriangleAlert } from 'lucide-react';
-import { AI_PROVIDERS, ANSWER_LIMITS, DEFAULT_DAILY_LIMIT, MAX_DAILY_LIMIT } from '../lib/ai-options.js';
+import { Brain, CircleCheck, CircleX, RefreshCw, RotateCcw, Sparkles, TriangleAlert } from 'lucide-react';
+import { AI_EFFORTS, AI_PROVIDERS, AI_USES, ANSWER_LIMITS, DEFAULT_DAILY_LIMIT, MAX_DAILY_LIMIT } from '../lib/ai-options.js';
 import './ai-assistant.css';
 
 // Where an administrator gets a key for each AI.
@@ -22,13 +22,17 @@ const formFrom = settings => ({
   enabled: settings.enabled, provider: settings.provider, model: settings.model, baseUrl: settings.baseUrl,
   dailyLimit: String(settings.dailyLimit ?? DEFAULT_DAILY_LIMIT), apiKey: '', clearKey: false,
   ...Object.fromEntries(Object.entries(ANSWER_LIMITS).map(([key, limit]) => [key, String(settings[key] ?? limit.default)])),
+  uses: Object.fromEntries(Object.entries(AI_USES).map(([use, item]) => [use, {
+    model: settings.uses?.[use]?.model ?? '', effort: settings.uses?.[use]?.effort ?? item.effort,
+  }])),
 });
+const useKeys = Object.keys(AI_USES);
 const limitKeys = Object.keys(ANSWER_LIMITS);
 // What each answer limit does, under its field.
 const limitHints = {
   answerLength: '넘으면 답을 거기서 끊어요. 모든 AI에 적용돼요.',
   codeLines: '문항·학생 답안에 이보다 긴 코드가 있으면 그 코드보다 10줄 더 허용해요.',
-  answerTokens: 'Claude에만 적용돼요(다른 AI는 글자 수로만 끊어요). 모델이 낼 수 있는 최대치보다 크면 답을 받지 못해요.',
+  answerTokens: 'Claude에만 적용되고, 답하기 전에 생각하는 데 쓰는 토큰도 들어가요(다른 AI는 글자 수로만 끊어요). 모델이 낼 수 있는 최대치보다 크면 답을 받지 못해요.',
 };
 const units = { answerLength: '자', codeLines: '줄', answerTokens: '토큰' };
 
@@ -63,6 +67,8 @@ export default function AiSettingsPanel({ api, notify }) {
   };
   const pickProvider = value => setForm(current => ({
     ...current, provider: value, clearKey: false, apiKey: '',
+    // Models chosen for each use belong to the provider too.
+    uses: Object.fromEntries(useKeys.map(use => [use, { ...current.uses[use], model: value === saved.provider ? saved.uses?.[use]?.model ?? '' : '' }])),
     // A model name belongs to one provider; the saved one comes back when its provider does.
     model: value === saved.provider ? saved.model : AI_PROVIDERS[value].defaultModel ?? '',
     baseUrl: value === 'compatible' ? (saved.provider === 'compatible' ? saved.baseUrl : '') : '',
@@ -97,6 +103,7 @@ export default function AiSettingsPanel({ api, notify }) {
           enabled: form.enabled, provider: form.provider, model: form.model.trim(), baseUrl: form.baseUrl.trim(),
           dailyLimit: Number(form.dailyLimit), clearKey: form.clearKey, ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
           ...Object.fromEntries(limitKeys.map(key => [key, Number(form[key])])),
+          uses: Object.fromEntries(useKeys.map(use => [use, { model: form.uses[use].model.trim(), effort: form.uses[use].effort }])),
         },
       });
       setSaved(result.settings);
@@ -123,8 +130,10 @@ export default function AiSettingsPanel({ api, notify }) {
 
   const keyPage = keyPages[form.provider];
   const defaults = limitKeys.every(key => Number(form[key]) === ANSWER_LIMITS[key].default);
-  // Claude writes Korean at roughly one token a letter, so fewer tokens than letters cuts it first.
-  const tokensShort = form.provider === 'anthropic' && Number(form.answerTokens) < Number(form.answerLength);
+  // Claude writes Korean at roughly one token a letter and thinks first, so it needs room for both.
+  const tokensShort = form.provider === 'anthropic' && Number(form.answerTokens) < Number(form.answerLength) * 2;
+  const changeUse = (use, key, value) => change('uses', { ...form.uses, [use]: { ...form.uses[use], [key]: value } });
+  const usesDefault = useKeys.every(use => !form.uses[use].model && form.uses[use].effort === AI_USES[use].effort);
   return (
     <section className="qb-panel qb-people-panel qb-ai-settings" aria-labelledby={`${id}-title`}>
       <header>
@@ -201,8 +210,35 @@ export default function AiSettingsPanel({ api, notify }) {
               </label>;
             })}
           </div>
-          {tokensShort && <p className="qb-ai-limit-note" role="note"><TriangleAlert size={15} aria-hidden="true" />출력 토큰이 글자 수보다 적어요. 한국어는 1글자가 대략 1토큰이라, Claude 답이 글자 수 제한보다 먼저 끊길 수 있어요.</p>}
+          {tokensShort && <p className="qb-ai-limit-note" role="note"><TriangleAlert size={15} aria-hidden="true" />출력 토큰이 글자 수의 두 배보다 적어요. Claude는 한국어 1글자에 대략 1토큰을 쓰고 답하기 전에 생각하는 데도 토큰을 써서, 어려운 질문에서는 답이 글자 수 제한보다 먼저 끊길 수 있어요.</p>}
           {!defaults && <button type="button" className="qb-button small qb-ai-limits-reset" onClick={() => limitKeys.forEach(key => change(key, String(ANSWER_LIMITS[key].default)))}>
+            <RotateCcw size={14} aria-hidden="true" /> 기본값으로
+          </button>}
+        </fieldset>
+        <fieldset className="qb-ai-limits qb-ai-uses">
+          <legend><Brain size={15} aria-hidden="true" /> 용도별 모델과 생각 깊이</legend>
+          <p className="qb-hint">AI가 답을 직접 풀어 내야 하는 곳은 깊게 생각해 정확하게, 이미 있는 정답·해설을 풀어 설명하는 곳은 가볍게 빨리 답해요. 깊게 생각할수록 정확해지지만 답이 늦게 나오고 토큰을 더 써요. 모델을 비워 두면 위의 모델을 써요.</p>
+          {useKeys.map(use => {
+            const item = AI_USES[use];
+            return <div key={use} className="qb-ai-use">
+              <div className="qb-ai-use-title"><b>{item.label}</b><span className="qb-hint">{item.hint}</span></div>
+              <div className="qb-ai-use-fields">
+                <label>모델
+                  <input value={form.uses[use].model} onChange={event => changeUse(use, 'model', event.target.value)} list={suggested ? `${id}-models` : undefined}
+                    placeholder={form.model ? `${form.model} (기본)` : '위의 모델'} maxLength={120} autoComplete="off" spellCheck="false" />
+                </label>
+                <label>생각 깊이
+                  <select value={form.uses[use].effort} onChange={event => changeUse(use, 'effort', event.target.value)}>
+                    {Object.entries(AI_EFFORTS).map(([key, label]) => <option key={key} value={key}>{label}{key === item.effort ? ' (권장)' : ''}</option>)}
+                  </select>
+                </label>
+              </div>
+            </div>;
+          })}
+          <p className="qb-hint">{form.provider === 'anthropic'
+            ? 'Claude 최신 모델은 늘 생각한 뒤 답해요. 생각 깊이로 얼마나 깊게 생각할지 정해요(Opus 5.5 기본: 보통).'
+            : '다른 AI는 생각하는 모델(예: gpt-5, gemini-2.5-pro)일 때만 적용되고, 매우 높음·최대는 높음으로 보내요. 생각하지 않는 모델에는 생각 깊이 없이 물어봐요.'}</p>
+          {!usesDefault && <button type="button" className="qb-button small qb-ai-limits-reset" onClick={() => change('uses', formFrom({}).uses)}>
             <RotateCcw size={14} aria-hidden="true" /> 기본값으로
           </button>}
         </fieldset>
@@ -214,13 +250,24 @@ export default function AiSettingsPanel({ api, notify }) {
         </div>
         {test && <div className={`qb-ai-test${test.pending ? '' : test.ok ? ' qb-ai-test-ok' : ' qb-ai-test-fail'}`} role={test.pending ? 'status' : test.ok ? 'status' : 'alert'}>
           {test.pending ? 'AI에 연결하는 중입니다…'
-            : test.ok ? <><CircleCheck size={17} aria-hidden="true" /><span><b>연결되었습니다</b> · {test.seconds}초{test.reply && <><br /><small>AI 답: {test.reply}</small></>}</span></>
-              : <><CircleX size={17} aria-hidden="true" /><span><b>연결하지 못했습니다</b><br /><small>{test.error}</small></span></>}
+            : test.ok ? <><CircleCheck size={17} aria-hidden="true" /><span><b>연결되었습니다</b> · {test.seconds}초{test.reply && <><br /><small>AI 답: {test.reply}</small></>}<TestModels models={test.models} /></span></>
+              : <><CircleX size={17} aria-hidden="true" /><span><b>연결하지 못했습니다</b><br /><small>{test.error}</small><TestModels models={test.models} /></span></>}
         </div>}
       </form>
       <AiWarnings api={api} notify={notify} />
     </section>
   );
+}
+
+// Each model the uses ask, when there is more than one.
+function TestModels({ models }) {
+  if (!models || models.length < 2) return null;
+  return <ul className="qb-ai-test-models">
+    {models.map(item => <li key={item.model} className={item.ok ? undefined : 'qb-ai-test-failed'}>
+      {item.ok ? <CircleCheck size={13} aria-hidden="true" /> : <CircleX size={13} aria-hidden="true" />}
+      <span><code>{item.model}</code> · {item.uses.join(', ')}{item.ok ? ` · ${item.seconds}초` : <><br />{item.error}</>}</span>
+    </li>)}
+  </ul>;
 }
 
 const timeFormat = new Intl.DateTimeFormat('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' });

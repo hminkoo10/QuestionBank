@@ -82,6 +82,12 @@
 }
 .qb-ai-warning svg { flex: none; margin-top: 2px; }
 .qb-ai-warning p { margin: 0; white-space: pre-line; }
+/* "3번 문항으로 바꿔서 물어볼게요": a question about another question moved to its chat. */
+.qb-ai-notice {
+  display: flex; align-items: center; justify-content: center; gap: 6px; align-self: center; margin: 2px 0 -2px;
+  padding: 3px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-strong);
+  font: 600 12.5px/1.4 var(--font-sans);
+}
 .qb-ai-warning.qb-ai-blocked { border-color: #f0c9cb; background: #fdf3f3; color: #9b2f33; }
 .qb-ai-foot-warn { color: #a2650c; font-weight: 700; }
 
@@ -116,6 +122,8 @@
 .qb-ai-typing span { width: 7px; height: 7px; border-radius: 50%; background: #9aa3b2; animation: qb-ai-dot 1.1s ease-in-out infinite; }
 .qb-ai-typing span:nth-child(2) { animation-delay: .15s; }
 .qb-ai-typing span:nth-child(3) { animation-delay: .3s; }
+.qb-ai-thinking { align-items: center; }
+.qb-ai-thinking em { margin-left: 5px; color: var(--muted); font-size: 13px; font-style: normal; }
 
 .qb-ai-error {
   align-self: stretch; margin: 0; padding: 9px 12px; border: 1px solid #f0c9cb; border-radius: 10px;
@@ -216,6 +224,20 @@ html[data-motion=reduce] .qb-ai-typing span { animation: none; opacity: .6; }
 .qb-ai-limit-note { display: flex; align-items: flex-start; gap: 7px; margin: 0; padding: 8px 11px; border: 1px solid #ecd9b0; border-radius: 9px; background: #fdf8ec; color: #87570f; font-size: 13px; line-height: 1.5; }
 .qb-ai-limit-note svg { flex: none; margin-top: 2px; }
 .qb-ai-limits-reset { display: inline-flex; align-items: center; gap: 6px; justify-self: start; }
+/* 용도별 모델과 생각 깊이 */
+.qb-ai-uses legend { display: inline-flex; align-items: center; gap: 6px; }
+.qb-ai-uses legend svg { color: var(--accent); }
+.qb-ai-use { display: grid; gap: 8px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
+.qb-ai-use-title { display: grid; gap: 2px; }
+.qb-ai-use-title b { font-size: 14px; }
+.qb-ai-use-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(140px, 180px); gap: 10px; }
+.qb-form .qb-ai-use-fields label { gap: 4px; font-size: 13px; font-weight: 600; }
+@media (max-width: 520px) { .qb-ai-use-fields { grid-template-columns: minmax(0, 1fr); } }
+.qb-ai-test-models { display: grid; gap: 4px; margin: 7px 0 0; padding: 0; list-style: none; font-size: 12.5px; }
+.qb-ai-test-models li { display: flex; align-items: flex-start; gap: 6px; color: #1d6b40; }
+.qb-ai-test-models li svg { flex: none; margin-top: 2px; }
+.qb-ai-test-models li.qb-ai-test-failed { color: #9b2f33; }
+.qb-ai-test-models code { padding: 0 4px; border-radius: 4px; background: rgb(0 0 0 / .05); }
 .qb-ai-unsaved { color: #9a6514 !important; }
 .qb-ai-test { display: flex; align-items: flex-start; gap: 9px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 10px; background: #f6f7f9; font-size: 14px; line-height: 1.5; }
 .qb-ai-test svg { flex: none; margin-top: 2px; }

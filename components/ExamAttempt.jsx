@@ -263,7 +263,7 @@ function ReviewScreen({exam, attempt, endpoint, onBack}) {
           const completed = Number.isFinite(grade?.score);
           // As on the paper, a shared passage is printed once, over the first of its questions in a row.
           const passage = shown[position - 1]?.question.passageId === question.passageId ? null : exam.passages.find(item => item.id === question.passageId);
-          return <article className="qb-exam-panel qb-exam-review qb-exam-sheet" key={question.id}>
+          return <article className="qb-exam-panel qb-exam-review qb-exam-sheet" key={question.id} data-question-id={question.id}>
             <div className="qb-exam-subhead"><h3>문항 <span className="qb-exam-review-number">{questionNumber(question, index)}{completed && <GradeMark correct={grade.score >= question.points} />}</span></h3><span className="qb-exam-review-tags">
               {grade?.ai && <span className="qb-exam-tag qb-exam-ai-tag" title="AI가 채점 기준에 맞춰 매긴 점수예요. 선생님이 바꿀 수 있어요.">AI 채점</span>}
               <span className={isMissed(question) ? "qb-exam-tag qb-exam-tag-danger" : "qb-exam-tag"}>{completed ? `${grade.score} / ${question.points}점` : attempt.aiGrading && question.type === "essay" ? "AI 채점 중" : "채점 대기"}</span>
@@ -790,7 +790,7 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
           </div>
         </div>
         {/* The text size scales the whole question, so notes stay on their words; a PDF exam keeps its notes on the PDF. */}
-        <div ref={sheetBody} className={`qb-exam-question-body qb-exam-sheet-body${split ? " qb-exam-sheet-split" : ""}`} key={question.id}
+        <div ref={sheetBody} className={`qb-exam-question-body qb-exam-sheet-body${split ? " qb-exam-sheet-split" : ""}`} key={question.id} data-question-id={question.id}
           style={pdf ? undefined : {"--qb-reading-size": `${readingSize}px`, "--qb-scale": readingSize / BASE_READING_SIZE}}>
           {!pdf && <NoteToolbar memoKey={`qb:exam-memo:${attempt.id}:${question.id}`} />}
           <QuestionBody question={question} passage={sharedPassage ?? undefined} annotationKey={pdf ? undefined : attempt.id} split={split}

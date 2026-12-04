@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {answerBlocks, readEvents, splitMarks} from "../components/aiAnswer.js";
-import {answerLimit, chatModels, codeAllowance, helperSystem, limitNote, offTopicStart, parseConversation, parseSettings, questionBrief, signTurn, signedHistory} from "../lib/ai-assistant.js";
+import {answerBlocks, namedQuestions, readEvents, splitMarks} from "../components/aiAnswer.js";
+import {answerLimit, chatEffort, chatModels, claudeEffort, codeAllowance, forUse, helperSystem, limitNote, offTopicStart, parseConversation, parseSettings, questionBrief, questionUse, signTurn, signedHistory} from "../lib/ai-assistant.js";
 import {ANSWER_LIMITS, MAX_HISTORY_MESSAGES} from "../lib/ai-options.js";
 
 const ANSWER_LENGTH = ANSWER_LIMITS.answerLength.default;
@@ -95,7 +95,7 @@ test("AI settings keep the key on the server and ask for what each AI needs", ()
 
 test("the administrator sets how long one answer may run; left out, a limit stays as saved", () => {
   const defaults = parseSettings({provider: "anthropic", dailyLimit: 30}, saved);
-  assert.deepEqual([defaults.answer_length, defaults.code_lines, defaults.answer_tokens], [5000, 30, 6000], "the old fixed limits are the defaults");
+  assert.deepEqual([defaults.answer_length, defaults.code_lines, defaults.answer_tokens], [5000, 30, 16000], "room for Claude's thinking by default");
   const chosen = parseSettings({provider: "anthropic", dailyLimit: 30, answerLength: 12000, codeLines: 80, answerTokens: 16000}, saved);
   assert.deepEqual([chosen.answer_length, chosen.code_lines, chosen.answer_tokens], [12000, 80, 16000]);
   const kept = parseSettings({provider: "openai", model: "gpt-5-mini", dailyLimit: 30}, {...saved, answer_length: 9000, code_lines: 45, answer_tokens: 9000});
@@ -103,9 +103,41 @@ test("the administrator sets how long one answer may run; left out, a limit stay
   assert.deepEqual(status(() => parseSettings({provider: "anthropic", dailyLimit: 30, answerLength: 100}, saved)),
     [400, "한 답변의 글자 수는 500~50,000 사이로 정해 주세요."]);
   assert.deepEqual(status(() => parseSettings({provider: "anthropic", dailyLimit: 30, answerTokens: 100000}, saved)),
-    [400, "한 답변의 출력 토큰은 500~64,000 사이로 정해 주세요."]);
+    [400, "한 답변의 출력 토큰은 1,000~64,000 사이로 정해 주세요."]);
   assert.equal(status(() => parseSettings({provider: "anthropic", dailyLimit: 30, codeLines: 12.5}, saved))[0], 400);
   assert.equal(status(() => parseSettings({provider: "anthropic", dailyLimit: 30, codeLines: "40"}, saved))[0], 400);
+});
+
+test("each use has its own model and thinking effort: hard where the AI must work the answer out", () => {
+  const defaults = parseSettings({provider: "anthropic", dailyLimit: 30}, saved);
+  assert.deepEqual(defaults.uses, {grading: {model: "", effort: "high"}, solve: {model: "", effort: "high"}, explain: {model: "", effort: "low"}});
+  const chosen = parseSettings({provider: "anthropic", dailyLimit: 30, uses: {explain: {model: " claude-haiku-5-5 ", effort: "medium"}, grading: {effort: "max"}}}, saved);
+  assert.deepEqual(chosen.uses.explain, {model: "claude-haiku-5-5", effort: "medium"});
+  assert.deepEqual(chosen.uses.grading, {model: "", effort: "max"}, "a use given in part keeps the rest");
+  assert.deepEqual(parseSettings({provider: "anthropic", dailyLimit: 30}, {...saved, uses: chosen.uses}).uses.explain, chosen.uses.explain, "left out, a use stays as saved");
+  assert.deepEqual(parseSettings({provider: "openai", model: "gpt-5", dailyLimit: 30}, {...saved, uses: chosen.uses}).uses.explain, {model: "", effort: "medium"},
+    "another AI drops the models but keeps the efforts");
+  assert.equal(parseSettings({provider: "anthropic", dailyLimit: 30, uses: {solve: {effort: ""}}}, saved).uses.solve.effort, "", "the model's own default");
+  assert.equal(status(() => parseSettings({provider: "anthropic", dailyLimit: 30, uses: {solve: {effort: "turbo"}}}, saved))[0], 400);
+  assert.equal(status(() => parseSettings({provider: "anthropic", dailyLimit: 30, uses: {solve: {model: "a b"}}}, saved))[0], 400);
+  assert.equal(status(() => parseSettings({provider: "anthropic", dailyLimit: 30, uses: {solve: "high"}}, saved))[0], 400);
+
+  const settings = {...saved, uses: {explain: {model: "claude-haiku-5-5", effort: "medium"}}};
+  assert.deepEqual([forUse(settings, "explain").model, forUse(settings, "explain").effort], ["claude-haiku-5-5", "medium"]);
+  assert.deepEqual([forUse(settings, "solve").model, forUse(settings, "solve").effort], ["claude-opus-5-5", "high"], "the main model by default");
+  // Claude takes every level; the others only up to high.
+  assert.deepEqual(claudeEffort("max"), {output_config: {effort: "max"}});
+  assert.deepEqual([claudeEffort(""), chatEffort("")], [{}, {}]);
+  assert.deepEqual([chatEffort("low"), chatEffort("xhigh"), chatEffort("max")], [{reasoning_effort: "low"}, {reasoning_effort: "high"}, {reasoning_effort: "high"}]);
+});
+
+test("a question the AI has to work out itself counts as solving; one with an explanation as explaining", () => {
+  assert.equal(questionUse({type: "single", prompt: "다음 중 옳은 것은?", explanation: "③이 맞아요."}), "explain");
+  assert.equal(questionUse({type: "single", prompt: "다음 중 옳은 것은?", explanation: "  "}), "solve", "no explanation to go by");
+  assert.equal(questionUse({type: "code", prompt: "합을 구하세요", explanation: "모범 답안"}), "solve");
+  assert.equal(questionUse({type: "short", prompt: "출력은?\n```c\nprintf(\"%d\", 1 + 2);\n```", explanation: "3"}), "solve", "code to trace");
+  assert.equal(questionUse({type: "short", prompt: "출력은?", explanation: "3"}, {content: "```py\nprint(3)\n```"}), "solve");
+  assert.equal(questionUse({type: "single", prompt: "", explanation: ""}, null, {format: "pdf"}), "explain", "a PDF exam has no question text to solve");
 });
 
 test("a conversation ends with the student's question and keeps only recent messages", () => {
@@ -192,7 +224,36 @@ test("the helper's rules keep it on this question: no code for other problems, a
   assert.match(system, /이 문항과 다른 문제·과제·기능의 코드는 쓰지 않습니다/);
   assert.match(system, /다른 문제·숙제·과제·대회 문제를 대신 풀어 달라거나/);
   assert.ok(system.indexOf("[문항 자료]\n[문제]\n두 수의 합") < system.indexOf("[답하기 전에 확인]"), "the check is read after the question");
-  assert.ok(system.trimEnd().endsWith("[[OFF_TOPIC]] 한 줄로만 답합니다."));
+  assert.ok(system.trimEnd().endsWith("[[OFF_TOPIC]] 대신 문항 선택을 안내합니다."));
+  assert.ok(helperSystem("[자료]", "material").trimEnd().endsWith("[[OFF_TOPIC]] 한 줄로만 답합니다."), "a material has no other questions");
+});
+
+test("asking about another question of the same exam is studying, not off-topic", () => {
+  const system = helperSystem("[문제]\n두 수의 합");
+  assert.match(system, /같은 시험의 다른 문항\(예: "3번 문제 해설해 줘"\)에 대한 질문은 공부 질문이니 \[\[OFF_TOPIC\]\]으로 답하지 않습니다/);
+  assert.match(system, /문항 선택에서 그 문항을 고르면/);
+  assert.doesNotMatch(helperSystem("[자료]", "material"), /같은 시험의 다른 문항/);
+  // The brief names the exam's questions, so "3번 문제" reads as one of them.
+  const exam = {title: "모의고사", subject: "수학", format: "authored", passages: [], questions: [{id: "a"}, {id: "b", number: "서답형 1"}, {id: "c"}]};
+  const brief = questionBrief({exam, attempt: {answers: {}, grades: {}}, question: {id: "a", type: "short", prompt: "1+1", points: 2}, number: "1", passage: null, images: false});
+  assert.ok(brief.includes("이 시험의 문항: 1번, 서답형 1번, 3번 (이 대화는 1번 문항에 대한 것입니다)"), brief);
+});
+
+test("a message names a question by its number beside 문제 or 문항, never a bare choice number", () => {
+  const questions = ["1", "2", "3", "13", "서답형 1", "2-1"].map(number => ({id: `q${number}`, number}));
+  const named = text => namedQuestions(text, questions);
+  assert.deepEqual(named("3번문제 해설해줘"), ["q3"]);
+  assert.deepEqual(named("3 번째 문항은요?"), ["q3"]);
+  assert.deepEqual(named("문제 3은 어떻게 풀어요"), ["q3"]);
+  assert.deepEqual(named("문항3?"), ["q3"]);
+  assert.deepEqual(named("문항 2번이랑 3번 문제 비교해 줘"), ["q2", "q3"]);
+  assert.deepEqual(named("13번 문제"), ["q13"], "13 is not 3");
+  assert.deepEqual(named("2-1번 문항"), ["q2-1"], "2-1 is not 2");
+  assert.deepEqual(named("서답형 1번 문제"), ["q서답형 1"], "서답형 1 is not question 1");
+  assert.deepEqual(named("1번 문제 3번 보기가 왜 틀려요"), ["q1"]);
+  for (const text of ["3번이 왜 답이에요?", "②번 말고 3번은요?", "비슷한 문제 3개 내 주세요", "문제 3 개", "풀이 과정을 알려 주세요"]) {
+    assert.deepEqual(named(text), [], text);
+  }
 });
 
 test("the brief explains passage markup only when the question uses it", () => {

@@ -158,3 +158,31 @@ export async function* readEvents(body) {
     }
   }
 }
+
+const escapeRegExp = text => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const particle = "(?=\\s*(?:[은는이가을를의에도만과와랑]|[?.!,~]|$))";
+
+// The questions of the exam a message names, in the order it names them: "3번 문제", "문항 3번",
+// "서답형 1". A bare "3번" usually means choice ③, so a plain number counts only beside 문제 or 문항.
+export function namedQuestions(text, questions) {
+  const found = [];
+  for (const {id, number} of questions) {
+    const label = String(number ?? "").trim();
+    if (!label) continue;
+    const name = escapeRegExp(label).replace(/\s+/g, "\\s*");
+    const patterns = /^\d+(?:-\d+)?$/.test(label)
+      ? [`(?<![\\d-])${name}\\s*번(?:째)?\\s*(?:문제|문항)`, `(?:문제|문항)\\s*${name}(?![\\d-])(?:\\s*번|${particle})`]
+      : [`(?<![가-힣A-Za-z\\d])${name}(?![\\d-])`];
+    for (const pattern of patterns) {
+      for (const match of String(text).matchAll(new RegExp(pattern, "g"))) found.push({id, start: match.index, end: match.index + match[0].length});
+    }
+  }
+  // "서답형 1번 문제" names 서답형 1, not also question 1: the longer of two overlapping names wins.
+  found.sort((a, b) => a.start - b.start || (b.end - b.start) - (a.end - a.start));
+  const kept = [];
+  for (const match of found) {
+    if (kept.some(other => match.start < other.end && other.start < match.end)) continue;
+    kept.push(match);
+  }
+  return [...new Set(kept.map(match => match.id))];
+}
