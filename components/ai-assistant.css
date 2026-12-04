@@ -207,6 +207,15 @@ html[data-motion=reduce] .qb-ai-typing span { animation: none; opacity: .6; }
 .qb-ai-settings-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 15px; }
 .qb-ai-limit > span:not(.qb-hint) { display: inline-flex; align-items: center; gap: 8px; font-weight: 500; }
 .qb-form .qb-ai-limit input { width: 96px; }
+/* 한 답변의 길이 제한 */
+.qb-ai-limits { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
+.qb-ai-limits legend { padding: 0 6px; font-weight: 650; font-size: 14px; }
+.qb-ai-limits-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 14px; }
+.qb-ai-limits-grid .qb-ai-limit { align-content: start; }
+.qb-form .qb-ai-limits-grid .qb-ai-limit input { width: 104px; }
+.qb-ai-limit-note { display: flex; align-items: flex-start; gap: 7px; margin: 0; padding: 8px 11px; border: 1px solid #ecd9b0; border-radius: 9px; background: #fdf8ec; color: #87570f; font-size: 13px; line-height: 1.5; }
+.qb-ai-limit-note svg { flex: none; margin-top: 2px; }
+.qb-ai-limits-reset { display: inline-flex; align-items: center; gap: 6px; justify-self: start; }
 .qb-ai-unsaved { color: #9a6514 !important; }
 .qb-ai-test { display: flex; align-items: flex-start; gap: 9px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 10px; background: #f6f7f9; font-size: 14px; line-height: 1.5; }
 .qb-ai-test svg { flex: none; margin-top: 2px; }
