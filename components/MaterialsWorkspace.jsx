@@ -12,6 +12,7 @@ import FlashcardStudy, { CardImage } from './FlashcardStudy'
 import CardDeckSheet from './CardDeckSheet.jsx'
 import ClassCopyDialog from "./ClassCopyDialog.jsx"
 import CardLive from './CardLive.jsx'
+import { MaterialAiAssistant } from './AiAssistant.jsx'
 import MotionSkeleton from './MotionSkeleton.jsx'
 import './materials.css'
 
@@ -750,6 +751,7 @@ function MaterialDetails({ material, route, api, notify, manage, user, onEdit, o
               onFavoriteChange={() => setFavoritesVersion((value) => value + 1)} />
             {manage && <ClassCopyDialog material={material} route={route} api={api} notify={notify} />}
             {manage && <Action onClick={() => setReport(!report)} aria-expanded={report}><Target size={15} /> {report ? '현황 닫기' : '학습 현황'}</Action>}
+            <MaterialAiAssistant material={material} route={route} />
           </div>
         </>}
         footer={report && <Reports path={route + '/report'} api={api} goal={material.studyGoal} />}
@@ -761,6 +763,7 @@ function MaterialDetails({ material, route, api, notify, manage, user, onEdit, o
     <section className="qb-material-detail">
       {detailBar}
       {heading}
+      <MaterialAiAssistant material={material} route={route} />
       {material.content && <div className="qb-form-panel"><p className="qb-material-text" data-type={material.type}>{material.content}</p></div>}
       {material.type === 'link' && externalUrl && <a className="qb-action qb-primary" href={externalUrl} target="_blank" rel="noreferrer"><ArrowUpRight size={16} /> 링크 열기</a>}
       {material.type === 'pdf' && (material.fileName ? <div className="qb-upload-box">

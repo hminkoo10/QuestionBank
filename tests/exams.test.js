@@ -306,7 +306,7 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
   const fails = (fn, status) => assert.rejects(fn, {status});
 
   try {
-    for (const name of ["001-accounts", "002-exams", "003-materials", "004-credential-epoch", "008-exam-documents", "013-ai-assistant", "014-one-by-one", "015-ai-warnings", "016-attempt-notes", "017-ai-log", "018-ai-log-limited"]) {
+    for (const name of ["001-accounts", "002-exams", "003-materials", "004-credential-epoch", "008-exam-documents", "013-ai-assistant", "014-one-by-one", "015-ai-warnings", "016-attempt-notes", "017-ai-log", "018-ai-log-limited", "019-ai-log-materials"]) {
       await query(await readFile(new URL("../db/" + name + ".sql", import.meta.url), "utf8"));
     }
     await query("INSERT INTO classes(id,name,visibility) VALUES ($1,'모의고사 클래스','private')", [classId]);
@@ -919,6 +919,52 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
         }
         assert.equal(limited.length, 2);
         assert.match((await readEntry(limited[1].id)).reply, /코드가 길어서/);
+
+        // Study materials: the AI reads the cards, an assignment with the asker's own submission,
+        // and is told it cannot read a PDF (this AI is not Claude). Drafts stay hidden from students.
+        helperReply = ["좋은 ", "질문이에요."];
+        const { routes: materialRoutes } = await import("../lib/materials.js");
+        const material = async (type, fields) => {
+          const id = randomUUID();
+          await query(`INSERT INTO class_materials (id, class_id, type, title, content, cards, published, points) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+            [id, classId, type, fields.title, fields.content ?? "", JSON.stringify(fields.cards ?? []), fields.published ?? true, fields.points ?? 100]);
+          return id;
+        };
+        const askMaterial = async (id, viewer = student, messages = [{role:"user", content:"이 자료를 정리해 주세요"}]) => {
+          const path = ["classes", classId, "materials", id, "assistant"];
+          const answered = await materialRoutes({request:new Request("https://test.example/api/" + path.join("/"), {method:"POST", headers:{cookie:viewer.cookie},
+            body:JSON.stringify({messages})})}, path);
+          const sent = (await answered.text()).split("\n\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6)));
+          return {system: streamed.at(-1)[0].content, done: sent.find((event) => event.type === "done")};
+        };
+        const deck = await material("cards", {title:"영어 1단원", cards:[{id:randomUUID(), front:"apple", back:"사과", example:"I ate an apple."}]});
+        const deckAnswer = await askMaterial(deck);
+        assert.match(deckAnswer.system, /\[학습 자료\]\n자료: 영어 1단원 · 암기카드/);
+        assert.match(deckAnswer.system, /1\. apple → 사과 \(예문: I ate an apple\.\)/);
+        assert.match(deckAnswer.system, /이 자료와 다른 문제·과제·기능의 코드는 쓰지 않습니다/);
+        assert.ok(deckAnswer.done.turn, "the answer is signed for this material");
+        const homework = await material("assignment", {title:"독후감", content:"책을 읽고 느낀 점을 쓰세요.", points:10});
+        await query("INSERT INTO assignment_submissions (material_id, student_id, content, score, feedback, graded_at) VALUES ($1,$2,$3,8,'근거를 더 쓰세요',now())", [homework, student.id, "재미있었다."]);
+        const reviewed = (await askMaterial(homework)).system;
+        assert.match(reviewed, /\[과제 안내\]\n책을 읽고 느낀 점을 쓰세요\.[\s\S]*\[학생 제출물\]\n재미있었다\.\n\n\[채점\]\n8점 \/ 10점\n\n\[선생님 피드백\]\n근거를 더 쓰세요/);
+        assert.match(reviewed, /제출할 답·글·코드를 대신 써 주지 않습니다/);
+        const handout = await material("pdf", {title:"유인물"});
+        await query("INSERT INTO material_files (material_id, name, body) VALUES ($1, '유인물.pdf', $2)", [handout, Buffer.from("%PDF-1.7\n%%EOF")]);
+        assert.match((await askMaterial(handout)).system, /유인물\.pdf: 지금 쓰는 AI는 PDF 파일을 읽지 못해/);
+        const draft = await material("passage", {title:"초안", content:"비공개", published:false});
+        await assert.rejects(() => askMaterial(draft), {status:404});
+        // An answer about one material does not carry over to another.
+        const opening = {role:"user", content:"이 자료를 정리해 주세요"};
+        await askMaterial(homework, student, [opening, {role:"assistant", content:"좋은 질문이에요.", sig:deckAnswer.done.turn}, {role:"user", content:"더요"}]);
+        assert.deepEqual(streamed.at(-1).slice(1), [{role:"user", content:"더요"}]);
+        let aboutMaterials = [];
+        for (let tries = 0; aboutMaterials.length < 4 && tries < 50; tries++) {
+          if (tries) await new Promise((resolve) => setTimeout(resolve, 20));
+          aboutMaterials = (await readLog(new URLSearchParams({q:"독후감"}))).entries;
+        }
+        assert.equal(aboutMaterials[0].materialType, "assignment");
+        assert.equal(aboutMaterials[0].examTitle, "독후감");
+        assert.equal(aboutMaterials[0].className, "모의고사 클래스");
       } finally {
         await query("DELETE FROM ai_settings");
         await new Promise((resolve) => ai.close(resolve));

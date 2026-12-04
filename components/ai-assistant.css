@@ -43,6 +43,14 @@
   color: var(--muted); font: 600 13px/1.3 var(--font-sans); cursor: pointer;
 }
 .qb-ai-question select:hover { color: var(--ink); background: #ffffffa8; }
+.qb-ai-panel .qb-ai-subject {
+  margin: 0; overflow: hidden; color: var(--muted); font: 600 13px/1.3 var(--font-sans);
+  white-space: nowrap; text-overflow: ellipsis;
+}
+/* The button on a study material that opens its chat. */
+.qb-materials .qb-action.qb-ai-open { border-color: #c8d5ea; background: var(--accent-soft); color: var(--accent-strong); }
+.qb-materials .qb-action.qb-ai-open:not(:disabled):hover { border-color: var(--accent); background: #dfe8f5; }
+.qb-materials .qb-action.qb-ai-open[aria-expanded="true"] { border-color: var(--accent); }
 .qb-ai-icon-button {
   flex: none; display: grid; place-items: center; width: 36px; height: 36px; padding: 0;
   border: 0; border-radius: 9px; background: transparent; color: var(--muted); cursor: pointer;

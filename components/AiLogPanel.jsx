@@ -5,6 +5,7 @@ import { ChevronDown, ClipboardCheck, Download, History, MessageCircle, PlugZap,
 import './ai-assistant.css';
 
 const kinds = { chat: ['AI 도우미 질문', MessageCircle], grade: ['서술형 채점', ClipboardCheck], test: ['연결 확인', PlugZap] };
+const materials = { cards: '암기카드', pdf: 'PDF 자료', link: '링크 자료', passage: '지문 모음', assignment: '과제', notice: '공지' };
 const statuses = { ok: '성공', off_topic: '공부와 무관', limited: '길이 제한', refused: '답하지 않음', error: '오류', stopped: '중단' };
 
 const timeFormat = new Intl.DateTimeFormat('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul' });
@@ -83,7 +84,7 @@ export default function AiLogPanel({ api }) {
       </label>
       <label className="qb-ai-log-search"><span>검색</span>
         <Search size={15} aria-hidden="true" />
-        <input type="search" value={filters.q} onChange={set('q')} placeholder="이름, 아이디, 클래스, 시험, 질문" maxLength={100} />
+        <input type="search" value={filters.q} onChange={set('q')} placeholder="이름, 아이디, 클래스, 시험·자료, 질문" maxLength={100} />
       </label>
     </div>
 
@@ -144,7 +145,8 @@ function LogEntry({ entry, api }) {
   }
 
   const who = entry.user ? `${entry.user.name} (${entry.user.username})` : entry.kind === 'grade' ? '자동 채점' : '삭제된 사용자';
-  const where = [entry.className, entry.examTitle, entry.questionNumber && `${entry.questionNumber}번`].filter(Boolean).join(' · ');
+  const where = [entry.className, entry.materialType ? `${materials[entry.materialType] ?? '자료'} '${entry.examTitle}'` : entry.examTitle,
+    entry.questionNumber && `${entry.questionNumber}번`].filter(Boolean).join(' · ');
   const tokens = entry.inputTokens != null || entry.outputTokens != null
     ? `토큰 ${entry.inputTokens != null ? whole.format(entry.inputTokens) : '?'} → ${entry.outputTokens != null ? whole.format(entry.outputTokens) : '?'}` : '';
   const shown = full ?? entry;
