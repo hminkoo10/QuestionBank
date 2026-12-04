@@ -4,8 +4,8 @@
 export default function manifest() {
   return {
     id: '/',
-    name: 'QuestionBank · 클래스 학습실',
-    short_name: 'QuestionBank',
+    name: '문제은행',
+    short_name: '문제은행',
     description: '클래스에서 시험지와 암기카드를 만들고, 배포하고, 학습하세요.',
     lang: 'ko',
     dir: 'ltr',

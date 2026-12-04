@@ -8,7 +8,7 @@ import ExamPdfViewer from "./ExamPdfViewer.jsx";
 import MotionSkeleton from "./MotionSkeleton.jsx";
 import {ExamText, PdfLinks, QuestionBody, RELEASES, SUBJECTS, TYPES, answerText, dateText, examPdfUrl, plainPreview, shortDateText, method, questionNumber} from "./examPresentation";
 import {readRoute, useHistoryNavigation, useStartingRoute, writeRoute} from "./urlState.js";
-import {attemptLimit, isPractice} from "../lib/exam-modes.js";
+import {allowsOneByOne, attemptLimit, isPractice} from "../lib/exam-modes.js";
 import "./exams.css";
 
 const classBase = classroom => `/api/classes/${classroom.id}/exams`;
@@ -356,7 +356,7 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
       <div className="qb-exam-inline-actions">
         {canManage && <button type="button" className="qb-exam-button qb-exam-primary" onClick={onEdit}>시험 편집</button>}
         {Boolean(running) && <button type="button" className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} onClick={() => perform("resume", "", () => onView(running.id))}>이어서 응시 <ArrowRight size={16} /></button>}
-        {!running && startable && practice && <button type="button" className="qb-exam-button qb-exam-one-by-one" disabled={Boolean(pending)} onClick={() => requestStart(true)}
+        {!running && startable && allowsOneByOne(exam.settings) && <button type="button" className="qb-exam-button qb-exam-one-by-one" disabled={Boolean(pending)} onClick={() => requestStart(true)}
           title="한 문제를 풀고 다음을 누르면 바로 채점하고 해설을 보여 줘요">
           <ListChecks size={16} aria-hidden="true" /> 한 문제씩 풀기
         </button>}
@@ -546,7 +546,11 @@ function ClassExams({classroom, api, notify}) {
         view.name === "edit" ? <ExamEditor key={view.exam?.id ?? "new"} base={base} exam={view.exam} api={api} onBack={view.exam?.id ? () => open(view.exam.id) : back} onSaved={saved} /> :
           view.name === "detail" ? <Details key={view.detail.exam.id} detail={view.detail} classroom={classroom} api={api} endpoint={`${base}/${view.detail.exam.id}`} notify={notify} onBack={back} onEdit={() => setView({name: "edit", exam: view.detail.exam})} onOpen={open} onRemoved={back} onBegin={options => loadAttempt(view.detail.exam.id, null, options)} onView={id => loadAttempt(view.detail.exam.id, id)} /> :
             view.attempt.status === "active" ? <ExamAttempt key={`${view.attempt.id}:${view.restarts ?? 0}`} exam={view.exam} attempt={view.attempt} api={api} endpoint={`${base}/${view.exam.id}`} onBack={next => leaveAttempt(view.exam.id, next)}
-              onReset={result => setView(current => ({name: "attempt", ...result, restarts: (current.restarts ?? 0) + 1}))} /> :
+              onReset={result => {
+                // Switching 한 문제씩 풀기 replaces the attempt: the address follows, without a new history entry.
+                if (result.attempt.id !== view.attempt.id) writeRoute({exam: view.exam.id, attempt: result.attempt.id}, {push: false});
+                setView(current => ({name: "attempt", ...result, restarts: (current.restarts ?? 0) + 1}));
+              }} /> :
               <AttemptReview key={view.attempt.id} exam={view.exam} attempt={view.attempt} endpoint={`${base}/${view.exam.id}`} onBack={next => leaveAttempt(view.exam.id, next)} />}
   </section>;
 }

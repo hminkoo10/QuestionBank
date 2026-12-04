@@ -24,7 +24,7 @@ export default function InstallApp() {
       <ol>
         <li><span>1</span><p>브라우저의 <b>공유</b> 버튼 <Share size={16} aria-label="(네모에 위쪽 화살표)" />을 눌러요. iPhone은 화면 아래, iPad는 주소창 오른쪽에 있어요.</p></li>
         <li><span>2</span><p>목록을 내려 <b>홈 화면에 추가</b> <SquarePlus size={16} aria-hidden="true" />를 골라요.</p></li>
-        <li><span>3</span><p>오른쪽 위 <b>추가</b>를 누르면 홈 화면에 QuestionBank 아이콘이 생겨요.</p></li>
+        <li><span>3</span><p>오른쪽 위 <b>추가</b>를 누르면 홈 화면에 문제은행 아이콘이 생겨요.</p></li>
       </ol>
       <p className="qb-hint">아이콘으로 열면 주소창 없이 화면을 넓게 써서 시험을 풀 수 있어요.</p>
       <form method="dialog"><button className="qb-button primary">확인</button></form>

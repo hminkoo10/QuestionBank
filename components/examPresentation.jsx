@@ -10,7 +10,7 @@ import "@fontsource-variable/jetbrains-mono";
 import {codeBlockInfo, codeLines} from "../lib/code-highlight.js";
 import ReadingPassage, {InkSurface} from "./ReadingPassage.jsx";
 import {reducedMotion} from "./motion.js";
-import {CHOICE_MARKS, choiceColumns, parseExamMarkup, plainExamText} from "../lib/exam-markup.js";
+import {CHOICE_MARKS, choiceColumns, isBlock, parseExamMarkup, plainExamText} from "../lib/exam-markup.js";
 
 export const SUBJECTS = ["국어", "영어", "수학", "사회", "과학", "프로그래밍"];
 export const TYPES = {
@@ -68,10 +68,20 @@ function CodeBlock({info, value}) {
   </pre>;
 }
 
-function markupNode(token, key) {
+// `paras` sets the lines inside a [A] region as the passage's own paragraphs.
+function markupNode(token, key, paras = false) {
   switch (token.type) {
     case "pre": return <CodeBlock key={key} info={token.info} value={token.value} />;
-    case "box": return <div className="qb-exam-box" key={key}><span className="qb-exam-box-label">&lt;{token.label}&gt;</span><div>{markupNodes(token.children)}</div></div>;
+    case "box": return <div className={"qb-exam-box" + (token.label ? "" : " qb-exam-box-plain")} key={key}>
+      {token.label && <span className="qb-exam-box-label">&lt;{token.label}&gt;</span>}<div>{markupNodes(token.children)}</div>
+    </div>;
+    // The bracket and its label are drawn by CSS, so the passage's text (and every saved highlight offset) is only the passage.
+    case "region": return <div className="qb-exam-region" data-label={`[${token.label}]`} key={key}>
+      <div className="qb-exam-region-body">{paras ? paragraphNodes(token.children) : markupNodes(token.children)}</div>
+    </div>;
+    case "align": return <div className={"qb-exam-align qb-exam-align-" + token.align} key={key}>{markupNodes(token.children)}</div>;
+    case "inlinebox": return <span className={"qb-exam-inline-box" + (token.blank ? " qb-exam-inline-blank" : "")} key={key}>{markupNodes(token.children)}</span>;
+    case "dots": return <em className="qb-exam-dots" key={key}>{markupNodes(token.children)}</em>;
     case "math": return <MathText key={key} value={token.value} displayMode={token.display} />;
     case "code": return <code key={key}>{token.value}</code>;
     case "underline": return <u key={key}>{markupNodes(token.children)}</u>;
@@ -90,8 +100,6 @@ function markupNodes(tokens, offset = 0) {
     ? <span key={offset + index}>{hiddenBreak}{token.value.slice(1)}</span>
     : markupNode(token, offset + index));
 }
-
-const isBox = token => token.type === "box" || token.type === "pre";
 
 // Exam markup inside a line of other text (math, bold, code, underline), as in an AI helper's answer.
 export function ExamInline({text}) {
@@ -133,9 +141,9 @@ function paragraphNodes(tokens) {
         if (!line.length && /^[\s\u3000]/.test(part)) flush = true;
         line.push(<span key={key++}>{part}</span>);
       });
-    } else if (isBox(token)) {
+    } else if (isBlock(token)) {
       close(true);
-      nodes.push(markupNode(token, key++));
+      nodes.push(markupNode(token, key++, true));
       afterBreak = false;
     } else line.push(markupNode(token, key++));
   });
@@ -148,7 +156,7 @@ const isLatin = text => (text.match(/[A-Za-z]/g) ?? []).length > (text.match(/[�
 
 // Prose indents its paragraphs; a poem (short lines) is set flush left, line by line.
 function isProse(text) {
-  const lines = text.split("\n").map(line => line.trim()).filter(Boolean);
+  const lines = text.split("\n").map(line => line.trim()).filter(line => line && !line.startsWith("```"));
   return lines.length > 0 && lines.reduce((sum, line) => sum + line.length, 0) / lines.length >= 40;
 }
 
@@ -160,7 +168,7 @@ export function ExamText({children, passage = false, trailing = null}) {
   let nodes;
   if (passage) nodes = paragraphNodes(tokens);
   else if (trailing) {
-    const box = tokens.findIndex(isBox);
+    const box = tokens.findIndex(isBlock);
     const split = box > 0 ? box : tokens.length;
     nodes = [...markupNodes(tokens.slice(0, split)), <Fragment key="trailing">{trailing}</Fragment>, ...markupNodes(tokens.slice(split), split)];
   } else nodes = markupNodes(tokens);
