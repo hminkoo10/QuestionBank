@@ -9,6 +9,7 @@ import MotionSkeleton from "./MotionSkeleton.jsx";
 import {ExamText, PdfLinks, QuestionBody, RELEASES, SUBJECTS, TYPES, answerText, dateText, examPdfUrl, plainPreview, shortDateText, method, questionNumber} from "./examPresentation";
 import {readRoute, useHistoryNavigation, useStartingRoute, writeRoute} from "./urlState.js";
 import {allowsOneByOne, attemptLimit, isPractice} from "../lib/exam-modes.js";
+import {gradingStatus, hasReportedScore, hasPendingGrading, useGradePolling} from "./examGrading.js";
 import "./exams.css";
 
 const classBase = classroom => `/api/classes/${classroom.id}/exams`;
@@ -56,10 +57,10 @@ function ExamProgress({exam, state, teacher, studentCount}) {
       return state === "closed" ? <span className="qb-exam-progress"><small>풀지 않음</small></span> : null;
     }
     if (progress.status === "active") return <span className="qb-exam-progress"><span className="qb-exam-tag qb-exam-progress-todo">푸는 중</span><small>{progress.attempts}회째</small></span>;
-    const best = progress.bestScore ?? progress.score;
+    const best = progress.bestScore ?? (hasReportedScore(progress) ? progress.score : null);
     return <span className="qb-exam-progress">
-      <span className="qb-exam-progress-score">{best == null ? <small>제출 완료</small> : <><small>최고 </small><strong>{best}</strong>/{progress.maxScore}점</>}</span>
-      <small>{progress.score != null && progress.attempts > 1 ? `최근 ${progress.score}점 · ` : ""}{progress.attempts}회 풀이</small>
+      <span className="qb-exam-progress-score">{best == null ? <small>{gradingStatus(progress) || "제출 완료"}</small> : <><small>최고 </small><strong>{best}</strong>/{progress.maxScore}점</>}</span>
+      <small>{best != null && progress.codeGrading ? "최근 코드 자동 채점 중 · " : hasReportedScore(progress) && progress.attempts > 1 ? `최근 ${progress.score}점 · ` : ""}{progress.attempts}회 풀이</small>
     </span>;
   }
   if (!progress) {
@@ -70,7 +71,8 @@ function ExamProgress({exam, state, teacher, studentCount}) {
   const attempts = <small>{progress.attempts}/{exam.settings.maxAttempts}회 응시</small>;
   if (progress.status === "active") return <span className="qb-exam-progress"><span className="qb-exam-tag qb-exam-progress-todo">응시 중</span>{attempts}</span>;
   if (progress.status === "expired") return <span className="qb-exam-progress"><span className="qb-exam-tag">시간 종료</span>{attempts}</span>;
-  if (progress.resultsVisible && progress.score !== null) {
+  if (progress.codeGrading) return <span className="qb-exam-progress"><span className="qb-exam-tag qb-exam-progress-todo">{gradingStatus(progress)}</span>{attempts}</span>;
+  if (progress.resultsVisible && hasReportedScore(progress)) {
     return <span className="qb-exam-progress">
       <span className="qb-exam-progress-score"><strong>{progress.score}</strong>/{progress.maxScore}점</span>
       {progress.status === "submitted" ? <small>서술형 채점 중</small> : attempts}
@@ -128,8 +130,11 @@ function ExamIndex({exams, studentCount, teacher, loading, opening, refresh, onO
 // The essays the AI can grade: answered ones.
 const aiGradable = (question, answers) => question.type === "essay" && typeof answers?.[question.id] === "string" && answers[question.id].trim() !== "";
 
-function ManualGrade({exam, attempt, api, endpoint, onSaved, onBack}) {
-  const [grades, setGrades] = useState(attempt.grades ?? {});
+function ManualGrade({exam, attempt: initialAttempt, api, endpoint, onSaved, onBack}) {
+  const [attempt, setAttempt] = useState(initialAttempt);
+  const [edits, setEdits] = useState({});
+  const grades = {...attempt.grades};
+  for (const [id, edit] of Object.entries(edits)) grades[id] = {...grades[id], ...edit};
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   // The AI's suggestions: which question it is grading ("all" for every essay) and what failed.
@@ -137,9 +142,12 @@ function ManualGrade({exam, attempt, api, endpoint, onSaved, onBack}) {
   const [aiErrors, setAiErrors] = useState({});
   const manual = exam.questions.filter(question => question.type === "essay" || question.type === "code" || (exam.format === "pdf" && !question.correct?.length));
   const gradable = exam.questions.filter(question => aiGradable(question, attempt.answers));
+  const path = `${endpoint}/attempts/${attempt.id}`;
+  useGradePolling(path, hasPendingGrading(attempt) && !saving,
+    signal => api(path, {signal}), result => setAttempt(result.attempt));
   function edit(id, field, value) {
     // A grade the teacher changes is the teacher's own.
-    setGrades(current => ({...current, [id]: {...current[id], [field]: value, ai: false}}));
+    setEdits(current => ({...current, [id]: {...current[id], [field]: value, ai: false}}));
   }
   async function suggest(questionId = null) {
     setAiBusy(questionId ?? "all");
@@ -147,7 +155,7 @@ function ManualGrade({exam, attempt, api, endpoint, onSaved, onBack}) {
     setAiErrors(current => questionId ? {...current, [questionId]: ""} : {});
     try {
       const result = await api(`${endpoint}/attempts/${attempt.id}/ai-grade`, method("POST", questionId ? {questionId} : {}));
-      setGrades(current => ({...current, ...result.suggestions}));
+      setEdits(current => ({...current, ...result.suggestions}));
       setAiErrors(current => ({...current, ...result.errors}));
     } catch (failure) {
       if (questionId) setAiErrors(current => ({...current, [questionId]: failure.message || "AI가 채점하지 못했어요."}));
@@ -161,9 +169,9 @@ function ManualGrade({exam, attempt, api, endpoint, onSaved, onBack}) {
     setSaving(true);
     setError("");
     try {
-      const edits = Object.fromEntries(manual.filter(question => grades[question.id]?.score !== "" && grades[question.id]?.score != null)
+      const changes = Object.fromEntries(manual.filter(question => edits[question.id] && grades[question.id]?.score !== "" && grades[question.id]?.score != null)
         .map(question => [question.id, {score: Number(grades[question.id].score), feedback: grades[question.id].feedback ?? "", ai: grades[question.id].ai === true}]));
-      const result = await api(`${endpoint}/attempts/${attempt.id}/grade`, method("PUT", {grades: edits}));
+      const result = await api(path + "/grade", method("PUT", {grades: changes}));
       onSaved(result.attempt);
     } catch (failure) {
       setError(failure.message || "채점을 저장하지 못했습니다.");
@@ -181,6 +189,7 @@ function ManualGrade({exam, attempt, api, endpoint, onSaved, onBack}) {
       </div>
     </div>
     {error && <p className="qb-exam-error" role="alert">{error}</p>}
+    {attempt.codeGrading && <p className="qb-exam-panel qb-exam-code-grading-note" role="status"><Clock3 size={17} aria-hidden="true" /> 코드 답안을 자동 채점하고 있어요. 채점이 끝나면 점수가 여기에 표시돼요.</p>}
     {gradable.length > 0 && <p className="qb-exam-muted qb-exam-ai-grade-hint">AI 채점은 제안이에요. 점수와 피드백을 확인하고 고친 뒤 <strong>채점 저장</strong>을 눌러야 학생에게 반영돼요.</p>}
     {!manual.length && <p className="qb-exam-muted">모든 문항이 자동 채점되었습니다.</p>}
     {exam.questions.map((question, index) => <section className="qb-exam-panel qb-exam-stack" key={question.id}>
@@ -210,9 +219,10 @@ function Results({exam, api, endpoint, notify}) {
   const [grading, setGrading] = useState(null);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
+  const path = `${endpoint}/results`;
   useEffect(() => {
     let active = true;
-    api(`${endpoint}/results`).then(result => {
+    api(path).then(result => {
       if (active) {
         setData(result);
         setError("");
@@ -221,7 +231,9 @@ function Results({exam, api, endpoint, notify}) {
       if (active) setError(failure.message || "응시 결과를 불러오지 못했습니다.");
     });
     return () => {active = false;};
-  }, [api, endpoint, revision]);
+  }, [api, path, revision]);
+  useGradePolling(path, !grading && Boolean(data?.attempts.some(hasPendingGrading)),
+    signal => api(path, {signal}), result => {setData(result); setError("");});
 
   async function grade(attempt) {
     try {
@@ -233,21 +245,25 @@ function Results({exam, api, endpoint, notify}) {
     }
   }
 
-  if (grading) return <ManualGrade exam={grading.exam} attempt={grading.attempt} api={api} endpoint={endpoint} onBack={() => setGrading(null)} onSaved={() => {
+  if (grading) return <ManualGrade exam={grading.exam} attempt={grading.attempt} api={api} endpoint={endpoint} onBack={() => {
+    setGrading(null);
+    setRevision(current => current + 1);
+  }} onSaved={() => {
     setGrading(null);
     setRevision(current => current + 1);
     notify?.("채점을 저장했습니다.");
   }} />;
   const practice = Boolean(data?.students);
+  const gradingCode = Boolean(data?.attempts.some(attempt => attempt.codeGrading));
   return <div className="qb-exam-stack">
     <div className="qb-exam-subhead"><h3>응시 결과</h3><a className="qb-exam-button" href={`${endpoint}/results.csv`} download><Download size={16} /> 점수 CSV</a></div>
     {error && <p role="alert" className="qb-exam-error">{error} <button type="button" className="qb-exam-back" onClick={() => setRevision(current => current + 1)}>다시 확인</button></p>}
     {!data && !error && <p role="status">응시 결과를 불러오는 중입니다.</p>}
     {data && <>
       {practice && <section className="qb-exam-panel qb-exam-results">
-        <div className="qb-exam-subhead"><h4>학생별 모의시험 기록</h4><span className="qb-exam-muted">제출한 풀이 기준</span></div>
-        {!data.students.length ? <p className="qb-exam-muted">아직 제출한 학생이 없습니다.</p> :
-          <div className="qb-exam-table-wrap"><table><thead><tr><th>학생</th><th>풀이 횟수</th><th>최고 점수</th><th>최근 점수</th><th>최근 제출</th></tr></thead>
+        <div className="qb-exam-subhead"><h4>학생별 모의시험 기록</h4><span className="qb-exam-muted">{gradingCode ? "코드 채점이 끝난 풀이 기준" : "제출한 풀이 기준"}</span></div>
+        {!data.students.length ? <p className="qb-exam-muted">{gradingCode ? "코드 채점이 끝나면 점수를 집계합니다." : "아직 제출한 학생이 없습니다."}</p> :
+          <div className="qb-exam-table-wrap"><table><thead><tr><th>학생</th><th>풀이 횟수</th><th>최고 점수</th><th>최근 점수</th><th>점수를 집계한 최근 제출</th></tr></thead>
             <tbody>{[...data.students].sort((a, b) => a.studentName.localeCompare(b.studentName, "ko")).map(student => <tr key={student.studentId}>
               <td>{student.studentName || "응시자"}</td><td>{student.attempts}회</td>
               <td><strong>{student.bestScore}</strong> / {student.maxScore}</td><td>{student.latestScore} / {student.maxScore}</td>
@@ -262,8 +278,8 @@ function Results({exam, api, endpoint, notify}) {
             <tbody>{data.attempts.map(attempt => <tr key={attempt.id}>
               <td>{attempt.studentName || attempt.userName || attempt.name || attempt.username || "응시자"}</td>
               {practice && <td>{attempt.round}회차</td>}
-              <td>{dateText(attempt.startedAt)}</td><td>{attempt.status === "active" ? "응시 중" : attempt.status === "graded" ? "채점 완료" : practice ? "서술형 미채점" : "채점 대기"}</td>
-              <td>{attempt.score == null ? "—" : `${attempt.score} / ${attempt.maxScore}`}</td>
+              <td>{dateText(attempt.startedAt)}</td><td>{gradingStatus(attempt) || (attempt.status === "active" ? "응시 중" : attempt.status === "graded" ? "채점 완료" : practice ? "서술형 미채점" : "채점 대기")}</td>
+              <td>{hasReportedScore(attempt) ? `${attempt.score} / ${attempt.maxScore}` : "—"}</td>
               <td>{attempt.status !== "active" && <button type="button" className="qb-exam-button" onClick={() => grade(attempt)}>검토·채점</button>}</td>
             </tr>)}</tbody>
           </table></div>}
@@ -284,7 +300,9 @@ function Results({exam, api, endpoint, notify}) {
 }
 
 function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOpen, onRemoved, onBegin, onView}) {
-  const {exam, attempts} = detail;
+  const {exam} = detail;
+  const [freshAttempts, setFreshAttempts] = useState(null);
+  const attempts = freshAttempts ?? detail.attempts;
   const [active, setActive] = useState("info");
   const [preview, setPreview] = useState(false);
   const [pending, setPending] = useState("");
@@ -296,7 +314,9 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
   // Teachers may try a published exam at any time and as often as they like.
   const startable = canManage ? state !== "draft" : state === "open" && attempts.length < attemptLimit(exam.settings);
   const numberQuestions = exam.questionCount ?? exam.questions?.length;
-  const scored = attempts.filter(attempt => attempt.status !== "active" && attempt.resultsVisible && attempt.score != null);
+  const finished = attempts.filter(attempt => attempt.status !== "active");
+  const latest = finished[0];
+  const scored = finished.filter(attempt => attempt.resultsVisible && hasReportedScore(attempt));
   const bestScore = scored.length ? Math.max(...scored.map(attempt => attempt.score)) : null;
   const bestAttempt = practice && scored.length > 1 ? scored.find(attempt => attempt.score === bestScore) : null;
   const [confirming, setConfirming] = useState(false);
@@ -304,6 +324,8 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
   const [oneByOne, setOneByOne] = useState(false);
   const confirmHeading = useRef(null);
   const startButton = useRef(null);
+  useGradePolling(endpoint, active === "info" && finished.some(hasPendingGrading),
+    signal => api(endpoint, {signal}), result => setFreshAttempts(result.attempts));
   useEffect(() => {
     if (confirming) confirmHeading.current?.focus();
   }, [confirming]);
@@ -429,14 +451,14 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
         <h3>내 응시 기록</h3>
         {canManage && <p className="qb-exam-muted">선생님은 시작 전이나 마감 후에도 횟수 제한 없이 직접 풀어 볼 수 있습니다. 선생님의 응시는 학생 응시 결과와 통계에 포함되지 않습니다.</p>}
         {attempts.length === 0 && <p className="qb-exam-muted">{practice ? "아직 풀어 보지 않았습니다. 부담 없이 시작해 보세요." : "아직 응시하지 않았습니다."}</p>}
-        {practice && scored.length > 0 && <dl className="qb-exam-stats qb-exam-practice-stats">
-          <Stat label="최고 점수"><strong>{bestScore}</strong> / {scored[0].maxScore}점</Stat>
-          <Stat label="최근 점수">{scored[0].score} / {scored[0].maxScore}점</Stat>
-          <Stat label="풀이 횟수">{scored.length}회</Stat>
+        {practice && (scored.length > 0 || latest?.codeGrading) && <dl className="qb-exam-stats qb-exam-practice-stats">
+          <Stat label="최고 점수">{bestScore == null ? "—" : <><strong>{bestScore}</strong> / {scored[0].maxScore}점</>}</Stat>
+          <Stat label="최근 점수">{latest.codeGrading ? gradingStatus(latest) : scored.length ? `${scored[0].score} / ${scored[0].maxScore}점` : "—"}</Stat>
+          <Stat label="풀이 횟수">{finished.length}회</Stat>
         </dl>}
         {attempts.map((attempt, index) => <div className="qb-exam-history-row" key={attempt.id}>
           <span><strong>{attempts.length - index}회차</strong>{attempt === bestAttempt && <span className="qb-exam-tag qb-exam-state-open qb-exam-best-tag">최고</span>}<small>{dateText(attempt.startedAt)}</small></span>
-          <span>{attempt.status === "active" ? "응시 중" : attempt.resultsVisible && attempt.score != null ? `${attempt.score} / ${attempt.maxScore}점` : "제출 완료"}</span>
+          <span>{attempt.status === "active" ? "응시 중" : gradingStatus(attempt) || (attempt.resultsVisible && hasReportedScore(attempt) ? `${attempt.score} / ${attempt.maxScore}점` : "제출 완료")}</span>
           <button type="button" className="qb-exam-button" disabled={Boolean(pending)} onClick={() => perform("view", "", () => onView(attempt.id))}>{attempt.status === "active" ? "이어서 하기" : "결과 보기"}</button>
         </div>)}
       </section>}
@@ -469,6 +491,11 @@ function ClassExams({classroom, api, notify}) {
       setLoading(false);
     }
   }, [api, base]);
+  useGradePolling(base, view.name === "index" && !loading && !detailsLoading && exams.some(exam => hasPendingGrading(exam.progress)),
+    signal => api(base, {signal}), result => {
+      setExams(result.exams);
+      setStudentCount(result.studentCount ?? 0);
+    });
 
   const open = useCallback(async (id, {record = true} = {}) => {
     setError("");

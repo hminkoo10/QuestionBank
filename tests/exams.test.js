@@ -233,13 +233,18 @@ test("single PDF byte ranges accept closed, open and suffix forms without overfl
   assert.equal(parsePdfRange(null, size), null);
 });
 
-test("production PDF rendering creates all three downloadable papers", {
+test("PDF rendering supports all paper types and waits for a fourth distinct render", {
   skip: !process.env.QB_CHROMIUM_PATH,
-  // The first browser start on a fresh machine may take up to the 30-second launch limit.
-  timeout: 60000,
+  // A cold Chromium launch can take up to 30 seconds on the runner.
+  timeout: 100000,
 }, async () => {
-  for (const type of ["question", "answer", "explanation"]) {
-    const bytes = await examPdf(exam, type);
+  const papers = await Promise.all([
+    examPdf(exam, "question"),
+    examPdf(exam, "answer"),
+    examPdf(exam, "explanation"),
+    examPdf({ ...exam, title: "다른 문항 배치 시험지" }, "question"),
+  ]);
+  for (const bytes of papers) {
     assert(bytes.length > 1000);
     assert.equal(bytes.subarray(0, 5).toString("ascii"), "%PDF-");
   }
@@ -274,6 +279,12 @@ test("isolated code grader scores JavaScript test cases and terminates loops", a
   assert.equal(loop.code.score, 0);
   const noHost = {...exam, questions:[{...exam.questions.at(-1), testCases:[{input:"",output:"undefined"}]}]};
   assert.equal((await gradeCode(noHost, {code:"function solve() { return typeof process; }"})).code.score, 2);
+});
+
+test("code grader returns the correct score for four concurrent requests", {timeout: 15000}, async () => {
+  const answers = {code:"function solve(input) { return 2 * Number(input); }"};
+  const results = await Promise.all(Array.from({length: 4}, () => gradeCode(exam, answers)));
+  assert.deepEqual(results.map((result) => result.code?.score), [2, 2, 2, 2]);
 });
 
 test("exam routes enforce timing, class scope, versioning, grading, manual release, and exports", {skip: !process.env.TEST_DATABASE_URL}, async (t) => {
@@ -345,14 +356,23 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
     const submission = await call(student, attemptPath + "/submit", "POST");
     assert.equal(submission.attempt.status, "submitted");
     assert.equal(submission.attempt.score, null);
+    assert.equal(submission.attempt.codeGrading, true);
     assert.equal("correct" in submission.exam.questions[0], false);
-    const hiddenProgress = (await call(student, "")).exams.find((item) => item.id === draft.id).progress;
+    const {codeGrading, ...hiddenProgress} = (await call(student, "")).exams.find((item) => item.id === draft.id).progress;
+    assert.ok(codeGrading === true || codeGrading === undefined);
     assert.deepEqual(hiddenProgress, {attempts:1, status:"submitted", score:null, maxScore:15, resultsVisible:false});
     assert.equal((await call(classmate, "")).exams.find((item) => item.id === draft.id).progress, null);
     const teacherList = await call(teacher, "");
     assert.equal(teacherList.studentCount, 2);
     assert.deepEqual(teacherList.exams.find((item) => item.id === draft.id).progress, {submitted:1, toGrade:1, inProgress:0});
-    const grade = await call(teacher, attemptPath + "/grade", "PUT", {grades:{write:{score:3,feedback:"풀이가 정확합니다."}}});
+    const essayGrade = {score:3,feedback:"풀이가 정확합니다."};
+    let grade = await call(teacher, attemptPath + "/grade", "PUT", {grades:{write:essayGrade}});
+    for (let tries = 0; !grade.attempt.grades.code && tries < 200; tries++) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      grade = await call(teacher, attemptPath);
+    }
+    assert.equal(grade.attempt.grades.code?.score, 2);
+    assert.deepEqual(grade.attempt.grades.write, essayGrade);
     assert.equal(grade.attempt.score, 14);
     assert.equal(grade.attempt.status, "graded");
     assert.equal((await call(student, attemptPath)).attempt.resultsVisible, false);

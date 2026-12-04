@@ -900,7 +900,10 @@ html[data-motion=reduce] .qb-exam-choice-mark { transition: none; }
 .qb-exam-ai-grading small { color: var(--exam-muted, #5f6b7a); font-size: 12.5px; line-height: 1.5; }
 .qb-exam-ai-tag { color: var(--exam-practice); background: var(--exam-practice-soft); border-color: var(--exam-practice-border); }
 .qb-exam-review-tags { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
-.qb-exam-ai-grading-note { display: flex; align-items: center; gap: 8px; margin: 0; padding: 12px 14px; color: var(--exam-practice); background: var(--exam-practice-soft); border-color: var(--exam-practice-border); font-size: 14px; }
+.qb-exam-ai-grading-note, .qb-exam-code-grading-note { display: flex; align-items: center; gap: 8px; margin: 0; padding: 12px 14px; font-size: 14px; }
+.qb-exam-ai-grading-note { color: var(--exam-practice); background: var(--exam-practice-soft); border-color: var(--exam-practice-border); }
+.qb-exam-code-grading-note { color: var(--exam-accent); background: var(--exam-accent-soft); border-color: var(--exam-selected-border); }
+.qb-exam-code-retry { color: #7a4a0c; background: #fcf3e3; border: 1px solid #efdcb8; border-radius: 8px; padding: 8px 10px; font-size: 13px; }
 .qb-exam-ai-grading-note svg { flex: none; animation: qb-exam-ai-pulse 1.6s ease-in-out infinite; }
 @keyframes qb-exam-ai-pulse { 50% { opacity: .35; } }
 .qb-exam-ai-grade-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

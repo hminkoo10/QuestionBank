@@ -39,7 +39,11 @@ async function api(path, { method = 'GET', body, signal } = {}) {
   });
   if (res.status === 204) return null;
   const result = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(result?.error || '요청을 처리하지 못했습니다.');
+  if (!res.ok) {
+    const error = new Error(result?.error || '요청을 처리하지 못했습니다.');
+    error.status = res.status;
+    throw error;
+  }
   return result;
 }
 

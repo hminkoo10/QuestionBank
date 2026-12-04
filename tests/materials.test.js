@@ -205,9 +205,13 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
     assert.equal(await duplicateDownload.text(), '%PDF-1.7\n%%EOF');
 
     const { material: assignment } = await call(path, {
-      method: 'POST', cookie: teacher.cookie, input: { type: 'assignment', title: '과제', points: 7.5 }, status: 201,
+      method: 'POST', cookie: teacher.cookie, input: { type: 'assignment', title: '과제', points: 7.5, dueAt: '2099-12-10T09:00+09:00' }, status: 201,
     });
     assert.equal(assignment.points, 7.5);
+    assert.equal(assignment.dueAt, '2099-12-10T00:00:00.000Z');
+    await fails(() => call(path, {
+      method: 'POST', cookie: teacher.cookie, input: { type: 'assignment', title: '시간대 누락', dueAt: '2099-12-10T09:00' },
+    }), 400);
     await fails(() => call(path, {
       method: 'POST', cookie: teacher.cookie, input: { type: 'assignment', title: '세 자리 소수', points: 2.125 },
     }), 400);

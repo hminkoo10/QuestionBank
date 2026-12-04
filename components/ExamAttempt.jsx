@@ -13,6 +13,7 @@ import {AiAssistantProvider, AskAiButton, useAiAssistant} from "./AiAssistant.js
 import {clearNotes, collectNotes, flagsKey, markSynced, restoreWorkspace, workspaceText} from "./attemptWorkspace.js";
 import {useFullscreen, useMedia} from "./useMedia.js";
 import {allowsOneByOne} from "../lib/exam-modes.js";
+import {hasReportedScore, hasPendingGrading, useGradePolling} from "./examGrading.js";
 
 const hasAnswer = answer => Array.isArray(answer) ? answer.length > 0 : Boolean(answer?.trim());
 
@@ -173,41 +174,17 @@ function GradeMark({correct}) {
 
 // onBack("restart") asks the exam workspace to start a fresh attempt of a practice exam.
 export function AttemptReview(props) {
-  const attempt = useAiGradedAttempt(props.attempt, props.endpoint);
-  return <AiAssistantProvider exam={props.exam} attempt={attempt} endpoint={props.endpoint}><ReviewScreen {...props} attempt={attempt} /></AiAssistantProvider>;
-}
-
-// While the AI grades the essays of a submitted attempt, the results check back every few
-// seconds and show the AI's grades as they come.
-function useAiGradedAttempt(initial, endpoint) {
-  const [attempt, setAttempt] = useState(initial);
-  const grading = Boolean(attempt.aiGrading) && Boolean(endpoint);
-  useEffect(() => {
-    if (!grading) return;
-    let stopped = false;
-    let timer = null;
-    let tries = 0;
-    const check = async () => {
-      tries += 1;
-      try {
-        const response = await fetch(`${endpoint}/attempts/${attempt.id}`, {credentials: "same-origin", cache: "no-store"});
-        const result = response.ok ? await response.json() : null;
-        if (stopped) return;
-        if (result?.attempt) {
-          setAttempt(result.attempt);
-          if (!result.attempt.aiGrading) return;
-        }
-      } catch {}
-      // Gives up after about five minutes; the grades show the next time the results open.
-      if (!stopped && tries < 100) timer = setTimeout(check, 3000);
-    };
-    timer = setTimeout(check, 2000);
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [grading, endpoint, attempt.id]);
-  return attempt;
+  const [fresh, setFresh] = useState(null);
+  const current = fresh?.attempt.id === props.attempt.id ? fresh : props;
+  const {attempt, exam} = current;
+  const path = props.endpoint && `${props.endpoint}/attempts/${attempt.id}`;
+  useGradePolling(path, hasPendingGrading(attempt), async signal => {
+    const response = await fetch(path, {credentials: "same-origin", cache: "no-store", signal});
+    return response.ok ? response.json() : null;
+  }, result => {
+    if (result.attempt && result.exam) setFresh(result);
+  });
+  return <AiAssistantProvider exam={exam} attempt={attempt} endpoint={props.endpoint}><ReviewScreen {...props} exam={exam} attempt={attempt} /></AiAssistantProvider>;
 }
 
 function ReviewScreen({exam, attempt, endpoint, onBack}) {
@@ -220,7 +197,7 @@ function ReviewScreen({exam, attempt, endpoint, onBack}) {
   const isMissed = question => Number.isFinite(grades[question.id]?.score) && grades[question.id].score < question.points;
   const missed = exam.questions.filter(isMissed);
   const missedCount = missed.length;
-  const scored = attempt.score != null;
+  const scored = hasReportedScore(attempt);
   const startRetry = () => setRetrying(true);
   if (retrying && visible && missedCount) {
     return <ExamRetry exam={exam} attempt={attempt} questions={missed} endpoint={endpoint} onExit={() => {
@@ -246,6 +223,7 @@ function ReviewScreen({exam, attempt, endpoint, onBack}) {
       </button>
       {showOriginal && <ExamPdfViewer url={examPdfUrl(endpoint, "question", attempt.id)} annotationKey={attempt.id} />}
     </>}
+    {attempt.codeGrading && <p className="qb-exam-panel qb-exam-code-grading-note" role="status"><Clock3 size={17} aria-hidden="true" /> 코드 답안을 자동으로 채점하고 있어요.{visible && " 채점이 끝나면 여기에 점수가 표시돼요."}</p>}
     {visible && attempt.aiGrading && <p className="qb-exam-panel qb-exam-ai-grading-note" role="status"><Sparkles size={17} aria-hidden="true" /> AI가 서술형 답안을 채점 기준에 맞춰 채점하고 있어요. 잠시 뒤 점수와 피드백이 나와요.</p>}
     {!visible ? <section className="qb-exam-panel qb-exam-empty"><h3>결과 공개 대기 중</h3><p>선생님이 설정한 공개 시점에 정답과 해설을 볼 수 있습니다.</p></section> : <>
       <div className="qb-exam-tabs" aria-label="결과 보기">
@@ -333,6 +311,7 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   const [exam, setExam] = useState(initialExam);
   const [checked, setChecked] = useState(attempt.checked ?? {});
   const [checking, setChecking] = useState(false);
+  const [codeRetry, setCodeRetry] = useState(null);
   const [current, setCurrent] = useState(opened.current);
   const [answers, setAnswers] = useState(attempt.answers ?? {});
   const [status, setStatus] = useState("저장 완료");
@@ -385,6 +364,7 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   const split = splitFits && (splitChoice ?? touch) && Boolean(sharedPassage);
   const unanswered = exam.questions.filter(item => !hasAnswer(answers[item.id])).length;
   const isChecked = oneByOne && Boolean(question) && Object.hasOwn(checked, question.id);
+  const retryMessage = codeRetry?.id === question?.id ? codeRetry?.message : "";
   const unchecked = oneByOne ? exam.questions.filter(item => !Object.hasOwn(checked, item.id)) : [];
   const rightCount = exam.questions.filter(item => Number.isFinite(checked[item.id]?.score) && checked[item.id].score >= item.points).length;
   const feedbackHeading = useRef(null);
@@ -564,6 +544,7 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
     if (finalizing.current || checking || !question || isChecked) return;
     setChecking(true);
     setError("");
+    setCodeRetry(current => current?.id === question.id ? null : current);
     try {
       await saving.current;
       const version = revision.current;
@@ -579,7 +560,11 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
       setChecked(result.attempt.checked ?? {});
       requestAnimationFrame(() => feedbackHeading.current?.focus());
     } catch (failure) {
-      setError(failure.message || "채점하지 못했어요. 다시 시도해 주세요.");
+      if (question.type === "code" && failure.status === 503) {
+        setCodeRetry({id: question.id, message: failure.message});
+      } else {
+        setError(failure.message || "채점하지 못했어요. 다시 시도해 주세요.");
+      }
     } finally {
       setChecking(false);
     }
@@ -799,6 +784,7 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
               <AnswerInput question={question} answer={answers[question.id]} setAnswer={setAnswer} pdf={pdf} checked={isChecked} grade={checked[question.id]} />
               {!isChecked && hasAnswer(answers[question.id]) && <button type="button" className="qb-exam-back" onClick={() => setAnswer(["single", "multiple"].includes(question.type) ? [] : "")}><RotateCcw size={14} /> 답안 지우기</button>}
             </fieldset>
+            {!isChecked && retryMessage && <p className="qb-exam-code-retry" role="alert">{retryMessage}</p>}
             {isChecked && <CheckFeedback question={question} answer={answers[question.id]} grade={checked[question.id]} headingRef={feedbackHeading} aiGrading={exam.settings?.aiGrading === true} />}
           </QuestionBody>
         </div>
@@ -809,9 +795,9 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
               {current < exam.questions.length - 1 ? "다음 문제" : submitting ? "채점 중…" : unchecked.length ? "끝내기" : "결과 보기"} <ArrowRight size={17} />
             </button>
             : <span className="qb-exam-check-action">
-              <span id="qb-exam-check-hint" className="qb-exam-muted">누르면 바로 채점해요</span>
+              <span id="qb-exam-check-hint" className="qb-exam-muted">{retryMessage ? "작성한 답안으로 다시 시도해요" : "누르면 바로 채점해요"}</span>
               <button type="button" className="qb-exam-button qb-exam-primary" disabled={checking || submitting} aria-describedby="qb-exam-check-hint" onClick={check}>
-                {checking ? "채점 중…" : "다음"} <ChevronRight size={17} />
+                {checking ? "채점 중…" : retryMessage ? "다시 채점" : "다음"} <ChevronRight size={17} />
               </button>
             </span>
             : current === exam.questions.length - 1 ?

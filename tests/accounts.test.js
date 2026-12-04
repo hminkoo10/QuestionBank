@@ -19,9 +19,10 @@ test('account lifecycle, class access, ownership, requests, and invitations', { 
   const { getPool, HttpError, query } = await import('../lib/db.js');
   const { bootstrapAdmin, requireClass, requireUser, routes } = await import('../lib/accounts.js');
 
-  async function call(path, { method = 'GET', input, cookie, status = 200 } = {}) {
+  async function call(path, { method = 'GET', input, cookie, ip, status = 200 } = {}) {
     const headers = new Headers();
     if (cookie) headers.set('cookie', cookie);
+    if (ip) headers.set('x-real-ip', ip);
     const response = await routes({ request: new Request(`https://qbank.test/api/${path}`, {
       method, headers, body: input === undefined ? undefined : JSON.stringify(input),
     }) }, path.split('?')[0].split('/'));
@@ -30,8 +31,8 @@ test('account lifecycle, class access, ownership, requests, and invitations', { 
     return { body, cookie: response.headers.get('set-cookie') };
   }
 
-  function login(username, password) {
-    return call('auth/login', { method: 'POST', input: { username, password } });
+  function login(username, password, ip) {
+    return call('auth/login', { method: 'POST', input: { username, password }, ip });
   }
 
   function mustFail(work, status) {
@@ -49,6 +50,24 @@ test('account lifecycle, class access, ownership, requests, and invitations', { 
     const adminUser = await requireUser(new Request('https://qbank.test', { headers: { cookie: adminCookie } }));
     assert.match(adminCookie, /HttpOnly; SameSite=Lax/);
     assert.match(adminCookie, /; Secure$/);
+
+    const blockedIp = '192.0.2.10';
+    const allowedIp = '198.51.100.20';
+    const blockedPair = `login-account:${admin.username}:${blockedIp}`;
+    const allowedPair = `login-account:${admin.username}:${allowedIp}`;
+    const exhaustedIp = '203.0.113.30';
+    await query(
+      `INSERT INTO auth_rate_limits (scope, attempts, expires_at) VALUES
+         ($1, 10, now() + interval '15 minutes'),
+         ($2, 4, now() + interval '15 minutes'),
+         ($3, 60, now() + interval '15 minutes')`,
+      [blockedPair, allowedPair, `login:${exhaustedIp}`],
+    );
+    await mustFail(() => login(admin.username, admin.password, blockedIp), 429);
+    assert.equal((await login(admin.username, admin.password, allowedIp)).body.user.id, adminUser.id);
+    const remainingPairs = await query('SELECT scope, attempts FROM auth_rate_limits WHERE scope IN ($1, $2)', [blockedPair, allowedPair]);
+    assert.deepEqual(remainingPairs.rows, [{ scope: blockedPair, attempts: 11 }]);
+    await mustFail(() => login(admin.username, admin.password, exhaustedIp), 429);
 
     // Sign-up approval is off by default: a new account is active and signed in at once.
     assert.equal((await call('auth/me')).body.signupApproval, false);
