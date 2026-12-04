@@ -337,6 +337,17 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
     if (path.endsWith(".csv")) return response.text();
     return response.json();
   }
+  const upload = (viewer, route, bytes, fileName) => {
+    const path = base + route;
+    const request = new Request("https://test.example/api/" + path, {
+      method:"POST", body:bytes, headers:{cookie:viewer.cookie, "content-type":"application/pdf", "x-qb-file-name":encodeURIComponent(fileName)},
+    });
+    return routes({request}, path.split("/"));
+  };
+  const download = (viewer, route, headers = {}) => {
+    const path = base + route;
+    return routes({request:new Request("https://test.example/api/" + path, {headers:{cookie:viewer.cookie, ...headers}})}, path.split("?")[0].split("/"));
+  };
   const fails = (fn, status) => assert.rejects(fn, {status});
 
   try {
@@ -368,7 +379,6 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
     assert.equal(start.attempt.id, second.attempt.id);
     const attemptPath = path + "/attempts/" + start.attempt.id;
     await fails(() => call(classmate, attemptPath), 404);
-    await fails(() => call(teacher, path + "/unpublish", "POST"), 409);
     assert.equal((await call(teacher,path)).attemptCount, 1);
     await call(teacher, path, "PUT", {...examInput, title:"변경한 시험"});
     await call(teacher, path + "/publish", "POST");
@@ -417,17 +427,6 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
     assert.deepEqual(late.attempt.answers, {});
 
     await t.test("PDF attachments are private, immutable per attempt, and released separately from the problem paper", async () => {
-      const upload = (viewer, route, bytes, fileName) => {
-        const path = base + route;
-        const request = new Request("https://test.example/api/" + path, {
-          method:"POST", body:bytes, headers:{cookie:viewer.cookie, "content-type":"application/pdf", "x-qb-file-name":encodeURIComponent(fileName)},
-        });
-        return routes({request}, path.split("/"));
-      };
-      const download = (viewer, route, headers = {}) => {
-        const path = base + route;
-        return routes({request:new Request("https://test.example/api/" + path, {headers:{cookie:viewer.cookie, ...headers}})}, path.split("?")[0].split("/"));
-      };
       const pdfInput = {
         format:"pdf", title:"컴퓨터구조 모의고사", subject:"프로그래밍", subjectLabel:"컴퓨터구조",
         settings:{release:"manual",maxAttempts:2,shuffleChoices:true,shuffleQuestions:true},
@@ -519,6 +518,92 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       const answerPartial = await download(student, pdfPath + "/pdf?type=answer" + attemptQuery, {Range:"bytes=25-"});
       assert.equal(answerPartial.status, 206);
       assert.deepEqual(Buffer.from(await answerPartial.arrayBuffer()), answer.subarray(25));
+    });
+
+    await t.test("unpublishing hides exams without losing attempts, and deleting removes their records", async () => {
+      const input = {
+        format:"pdf", title:"게시 취소 테스트", subject:"영어",
+        settings:{mode:"exam", maxAttempts:1, durationMinutes:30, release:"manual"},
+        questions:[{id:"word", type:"short", number:"1", page:1, correct:["tree"], points:3}],
+      };
+      const { exam } = await call(teacher, "", "POST", input);
+      const examPath = "/" + exam.id;
+      const originalPdf = uploadedPdf("original problem for unpublishing");
+      const answerPdf = uploadedPdf("answer for unpublishing");
+      assert.equal((await upload(teacher, examPath + "/documents/question", originalPdf, "원본 문제.pdf")).status, 201);
+      assert.equal((await upload(teacher, examPath + "/documents/answer", answerPdf, "정답.pdf")).status, 201);
+      await call(teacher, examPath + "/publish", "POST");
+
+      const start = async (viewer) => (await call(viewer, examPath + "/attempts", "POST")).attempt;
+      const finished = await start(student);
+      const active = await start(classmate);
+      const attemptPath = (id) => `${examPath}/attempts/${id}`;
+      const pdfPath = (type, id) => `${examPath}/pdf?type=${type}&attemptId=${id}`;
+      await call(student, attemptPath(finished.id) + "/submit", "POST", {answers:{word:"tree"}});
+      await call(teacher, examPath + "/release", "POST");
+      assert.equal((await call(student, attemptPath(finished.id))).attempt.score, 3);
+
+      const draftAnswers = {word:"retained answer"};
+      const workspace = {notes:{[`qb:exam-memo:${active.id}:word`]:"풀이 메모"}, flags:["word"], position:0};
+      await call(classmate, attemptPath(active.id), "PUT", {answers:draftAnswers});
+      await call(classmate, attemptPath(active.id) + "/notes", "PUT", workspace);
+      await fails(() => call(student, examPath + "/unpublish", "POST"), 403);
+      await fails(() => call(outsider, examPath + "/unpublish", "POST"), 404);
+      await fails(() => call(student, examPath, "DELETE"), 403);
+      await fails(() => call(outsider, examPath, "DELETE"), 404);
+
+      const hidden = await call(teacher, examPath + "/unpublish", "POST");
+      assert.equal(hidden.exam.status, "draft");
+      assert.equal((await call(teacher, examPath)).attemptCount, 2);
+      assert.equal((await call(student, "")).exams.some(item => item.id === exam.id), false);
+      await fails(() => call(student, examPath), 404);
+      await fails(() => start(classmate), 404);
+      await fails(() => call(student, attemptPath(finished.id)), 404);
+      await fails(() => call(classmate, attemptPath(active.id)), 404);
+      await fails(() => call(classmate, attemptPath(active.id), "PUT", {answers:{word:"unpublished edit"}}), 404);
+      await fails(() => call(classmate, attemptPath(active.id) + "/notes", "PUT", {...workspace, notes:{}}), 404);
+      await fails(() => call(classmate, attemptPath(active.id) + "/submit", "POST"), 404);
+      await fails(() => call(classmate, attemptPath(active.id) + "/restart", "POST"), 404);
+      await fails(() => call(student, attemptPath(finished.id) + "/assistant", "POST", {questionId:"word", messages:[{role:"user", content:"답을 설명해 주세요."}]}), 404);
+      await fails(() => download(student, pdfPath("answer", finished.id)), 404);
+      await fails(() => download(classmate, pdfPath("question", active.id), {Range:"bytes=0-9"}), 404);
+
+      const report = await call(teacher, examPath + "/results");
+      assert.deepEqual(Object.fromEntries(report.attempts.map(attempt => [attempt.id, [attempt.version, attempt.status, attempt.score]])), {
+        [finished.id]:[finished.version, "graded", 3], [active.id]:[active.version, "active", null],
+      });
+      assert.match(await call(teacher, examPath + "/results.csv"), /"graded","3","3"/);
+      assert.equal((await call(teacher, attemptPath(finished.id))).attempt.score, 3);
+      assert.deepEqual(Buffer.from(await (await download(teacher, pdfPath("question", active.id))).arrayBuffer()), originalPdf);
+
+      await call(teacher, examPath, "PUT", {...input, title:"다시 게시된 시험"});
+      const newPdf = uploadedPdf("updated problem after unpublishing");
+      assert.equal((await upload(teacher, examPath + "/documents/question", newPdf, "새 문제.pdf")).status, 201);
+      const republished = (await call(teacher, examPath + "/publish", "POST")).exam;
+      assert.equal(republished.status, "published");
+      assert.equal((await call(student, examPath)).exam.title, "다시 게시된 시험");
+      assert.equal((await call(teacher, examPath)).attemptCount, 2);
+      await fails(() => start(student), 409);
+
+      const resumed = await call(classmate, examPath + "/attempts", "POST");
+      assert.deepEqual([resumed.attempt.id, resumed.attempt.version, resumed.exam.title], [active.id, active.version, input.title]);
+      assert.deepEqual(resumed.attempt.answers, draftAnswers);
+      assert.deepEqual({notes:resumed.attempt.workspace.notes, flags:resumed.attempt.workspace.flags, position:resumed.attempt.workspace.position}, workspace);
+      assert.deepEqual(Buffer.from(await (await download(classmate, pdfPath("question", active.id))).arrayBuffer()), originalPdf);
+      const review = await call(student, attemptPath(finished.id));
+      assert.deepEqual([review.attempt.version, review.attempt.resultsVisible, review.attempt.score], [finished.version, true, 3]);
+      assert.deepEqual(Buffer.from(await (await download(student, pdfPath("answer", finished.id))).arrayBuffer()), answerPdf);
+
+      const records = async () => (await query(`SELECT
+        (SELECT count(*) FROM exams WHERE id=$1)::int AS exam,
+        (SELECT count(*) FROM exam_versions WHERE exam_id=$1)::int AS versions,
+        (SELECT count(*) FROM exam_attempts WHERE exam_id=$1)::int AS attempts,
+        (SELECT count(*) FROM exam_attempt_notes WHERE attempt_id=$2)::int AS notes,
+        (SELECT count(*) FROM exam_documents WHERE exam_id=$1)::int AS files`, [exam.id, active.id])).rows[0];
+      assert.deepEqual(await records(), {exam:1, versions:2, attempts:2, notes:1, files:3});
+      assert.deepEqual(await call(teacher, examPath, "DELETE"), {deleted:true});
+      assert.deepEqual(await records(), {exam:0, versions:0, attempts:0, notes:0, files:0});
+      await fails(() => call(teacher, examPath + "/results"), 404);
     });
 
     await t.test("teachers take their class's exams like a student, outside the students' results", async () => {
@@ -1410,6 +1495,33 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
             assert.equal(submitted.attempt.status, "graded");
             assert.deepEqual(submitted.attempt.grades.proof, {score:3.5, feedback:"식은 맞았지만 조건을 빠뜨렸어요.", ai:true});
             assert.equal(asked.length, before + 1);
+          } finally {
+            holdGrade = null;
+            hold.release.resolve();
+            await Promise.allSettled([check]);
+          }
+        });
+
+        await aiCases.test("an in-flight AI check cannot reveal or save feedback after unpublishing", async () => {
+          const { exam } = await call(teacher, "", "POST", {...input, title:"채점 중 게시 취소"});
+          const examPath = "/" + exam.id;
+          await call(teacher, examPath + "/publish", "POST");
+          const path = await beginOneByOne(student, examPath);
+          const answers = {proof:"직각삼각형에서 a²+b²=c²입니다."};
+          const hold = {started:Promise.withResolvers(), release:Promise.withResolvers()};
+          holdGrade = hold;
+          const check = call(student, path + "/check", "POST", {questionId:"proof", answers});
+          try {
+            await Promise.race([hold.started.promise, check.then(() => assert.fail("checking should wait for the provider"))]);
+            assert.equal((await call(teacher, examPath + "/unpublish", "POST")).exam.status, "draft");
+            const invisible = assert.rejects(check, {status:404});
+            hold.release.resolve();
+            await invisible;
+            const view = await call(teacher, path);
+            assert.equal(view.attempt.status, "active");
+            assert.deepEqual(view.attempt.answers, answers);
+            assert.deepEqual(view.attempt.checked, {});
+            assert.deepEqual(view.attempt.grades, {});
           } finally {
             holdGrade = null;
             hold.release.resolve();

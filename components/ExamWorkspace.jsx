@@ -1,6 +1,6 @@
 "use client";
 
-import {useCallback, useEffect, useRef, useState} from "react";
+import {useCallback, useEffect, useId, useRef, useState} from "react";
 import {ArrowLeft, ArrowRight, CalendarDays, CircleAlert, ClipboardList, Clock3, Copy, Download, FileText, ListChecks, NotebookPen, Plus, RefreshCw, RotateCcw, Search, Sparkles, Trash2} from "lucide-react";
 import ExamAttempt, {AttemptReview, GradedQuestionNumber, ReviewedQuestion} from "./ExamAttempt";
 import ExamAiGradingStatus from "./ExamAiGradingStatus.jsx";
@@ -227,27 +227,36 @@ function ManualGrade({exam, attempt: initialAttempt, api, endpoint, onSaved, onB
   </form>;
 }
 
-function DeleteAttemptDialog({attempt, busy, error, onCancel, onDelete}) {
+function ExamConfirmationDialog({title, children, confirmLabel, busyLabel, danger = false, busy, error, onCancel, onConfirm}) {
   const dialog = useRef(null);
+  const id = useId();
   useEffect(() => {
     const node = dialog.current;
     node.showModal();
     return () => node.close();
   }, []);
 
-  return <dialog ref={dialog} className="qb-exam-panel qb-delete-dialog qb-exam-delete-dialog" role="alertdialog"
-    aria-labelledby="qb-exam-delete-title" aria-describedby="qb-exam-delete-record qb-exam-delete-warning"
+  return <dialog ref={dialog} className="qb-exam-panel qb-delete-dialog qb-exam-confirm-dialog" role="alertdialog"
+    aria-labelledby={id + "-title"} aria-describedby={id + "-description"}
     onCancel={event => {event.preventDefault(); if (!busy) onCancel();}}>
-    <h3 id="qb-exam-delete-title">응시 기록을 삭제할까요?</h3>
-    <p id="qb-exam-delete-record"><strong>{attemptStudent(attempt)}</strong> · <time dateTime={attempt.startedAt}>{dateText(attempt.startedAt)}</time>
-      {attempt.round != null && ` · ${attempt.round}회차`}</p>
-    <p id="qb-exam-delete-warning">답안과 채점 기록이 함께 삭제되며 복구할 수 없어요.{attempt.status === "active" && " 진행 중인 응시도 종료돼요."}</p>
+    <h3 id={id + "-title"}>{title}</h3>
+    <div id={id + "-description"} className="qb-exam-confirm-description">{children}</div>
     {error && <p role="alert" className="qb-exam-error">{error}</p>}
     <div className="qb-exam-inline-actions">
       <button type="button" className="qb-exam-button" onClick={onCancel} disabled={busy} autoFocus>취소</button>
-      <button type="button" className="qb-exam-button qb-exam-danger" onClick={onDelete} disabled={busy}>{busy ? "삭제 중…" : "기록 삭제"}</button>
+      <button type="button" className={`qb-exam-button ${danger ? "qb-exam-danger" : "qb-exam-primary"}`}
+        onClick={onConfirm} disabled={busy}>{busy ? busyLabel : confirmLabel}</button>
     </div>
   </dialog>;
+}
+
+function DeleteAttemptDialog({attempt, busy, error, onCancel, onDelete}) {
+  return <ExamConfirmationDialog title="응시 기록을 삭제할까요?" confirmLabel="기록 삭제" busyLabel="삭제 중…"
+    danger busy={busy} error={error} onCancel={onCancel} onConfirm={onDelete}>
+    <p><strong>{attemptStudent(attempt)}</strong> · <time dateTime={attempt.startedAt}>{dateText(attempt.startedAt)}</time>
+      {attempt.round != null && ` · ${attempt.round}회차`}</p>
+    <p>답안과 채점 기록이 함께 삭제되며 복구할 수 없어요.{attempt.status === "active" && " 진행 중인 응시도 종료돼요."}</p>
+  </ExamConfirmationDialog>;
 }
 
 function Results({exam, api, endpoint, notify}) {
@@ -405,8 +414,12 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
   const [preview, setPreview] = useState(false);
   const [pending, setPending] = useState("");
   const [error, setError] = useState("");
+  const [examAction, setExamAction] = useState("");
+  const [examActionError, setExamActionError] = useState("");
   const [state, stateLabel] = examState(exam);
   const canManage = classroom.canManage;
+  const hasResultsTab = canManage && Boolean(exam.publishedAt || detail.attemptCount > 0);
+  const tab = hasResultsTab ? active : "info";
   const practice = isPractice(exam.settings);
   const running = attempts.find(attempt => attempt.status === "active");
   // Teachers may try a published exam at any time and as often as they like.
@@ -422,7 +435,8 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
   const [oneByOne, setOneByOne] = useState(false);
   const confirmHeading = useRef(null);
   const startButton = useRef(null);
-  useGradePolling(endpoint, active === "info" && finished.some(hasPendingGrading),
+  const examActionTrigger = useRef(null);
+  useGradePolling(endpoint, tab === "info" && finished.some(hasPendingGrading),
     signal => api(endpoint, {signal}), result => setFreshAttempts(result.attempts));
   useEffect(() => {
     if (confirming) confirmHeading.current?.focus();
@@ -432,16 +446,16 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
     startButton.current?.focus();
   }
 
-  async function perform(action, message, callback) {
+  async function perform(action, message, callback, reportError = setError) {
     if (pending) return;
     setPending(action);
-    setError("");
+    reportError("");
     try {
       const result = await callback();
       if (message) notify?.(message);
       return result;
     } catch (failure) {
-      setError(failure.message || "작업을 완료하지 못했습니다.");
+      reportError(failure.message || "작업을 완료하지 못했습니다.");
     } finally {
       setPending("");
     }
@@ -452,13 +466,29 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
     if (result) onOpen(result.exam.id);
   }
 
-  async function remove() {
-    if (!window.confirm(`'${exam.title}' 초안을 삭제할까요?`)) return;
-    const result = await perform("delete", "시험 초안을 삭제했습니다.", async () => {
+  function askExamAction(event, action) {
+    examActionTrigger.current = event.currentTarget;
+    setExamActionError("");
+    setExamAction(action);
+  }
+
+  function cancelExamAction() {
+    setExamAction("");
+    requestAnimationFrame(() => examActionTrigger.current?.focus());
+  }
+
+  async function confirmExamAction() {
+    const remove = examAction === "delete";
+    const message = remove ? "시험을 삭제했습니다." : "시험 게시를 취소했습니다.";
+    const result = await perform(examAction, message, async () => {
+      if (!remove) return api(`${endpoint}/unpublish`, method("POST"));
       await api(endpoint, method("DELETE"));
       return true;
-    });
-    if (result) onRemoved();
+    }, setExamActionError);
+    if (!result) return;
+    setExamAction("");
+    if (remove) onRemoved();
+    else onOpen(result.exam.id, {updatedExam: result.exam});
   }
 
   // 응시하기 and 한 문제씩 풀기 start from the beginning; with an attempt in progress, that one is
@@ -471,6 +501,7 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
     else setConfirming(true);
   }
   const confirmsStart = !(practice && !exam.settings.durationMinutes) || Boolean(running);
+  const deletingExam = examAction === "delete";
 
   return <div className="qb-exam-workspace">
     <header className="qb-exam-page-heading">
@@ -491,6 +522,16 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
           title="풀던 응시를 그대로 이어서 풀어요">이어서 하기 <ArrowRight size={16} /></button>}
       </div>
     </header>
+    {examAction && <ExamConfirmationDialog
+      title={deletingExam ? "시험을 영구 삭제할까요?" : "시험 게시를 취소할까요?"}
+      confirmLabel={deletingExam ? "시험 삭제" : "게시 취소"} busyLabel={deletingExam ? "삭제 중…" : "게시 취소 중…"}
+      danger={deletingExam} busy={Boolean(pending)} error={examActionError} onCancel={cancelExamAction} onConfirm={confirmExamAction}>
+      <p><strong>{exam.title}</strong></p>
+      {deletingExam ? <p>학생과 선생님의 응시 기록, 답안, 채점 결과와 첨부 PDF가 함께 삭제돼요. 삭제한 시험은 복구할 수 없어요.</p> : <>
+        <p>시험이 학생 목록에서 숨겨져요. 진행 중인 학생도 다시 게시할 때까지 이어서 풀 수 없어요.</p>
+        <p>저장된 답안과 결과는 보관돼요. 제한 시간이 있는 응시의 타이머는 계속 흘러요.</p>
+      </>}
+    </ExamConfirmationDialog>}
     {confirming && startable && <section id="qb-exam-start-confirm" className="qb-exam-panel qb-exam-start-confirm qb-reveal" aria-labelledby="qb-exam-start-title" onKeyDown={event => event.key === "Escape" && cancelStart()}>
       <h3 id="qb-exam-start-title" ref={confirmHeading} tabIndex={-1}>{running ? oneByOne ? "처음부터 한 문제씩 풀까요?" : "처음부터 새로 응시할까요?" : oneByOne ? "한 문제씩 풀기를 시작할까요?" : practice ? "모의시험을 시작할까요?" : "시험을 시작할까요?"}</h3>
       {running && <p className="qb-exam-start-warning" role="note"><CircleAlert size={16} aria-hidden="true" /><span>풀던 응시는 지금까지 쓴 답으로 제출하고 끝나요. 이어서 풀려면 <b>이어서 하기</b>를 눌러 주세요.</span></p>}
@@ -510,12 +551,12 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
       </div>
     </section>}
     {error && <p className="qb-exam-error" role="alert">{error}</p>}
-    {exam.publishedAt && canManage && <nav className="qb-exam-tabs" aria-label="시험 관리">
-      <button type="button" aria-pressed={active === "info"} onClick={() => setActive("info")}>시험 정보</button>
-      <button type="button" aria-pressed={active === "results"} onClick={() => setActive("results")}>응시 결과</button>
+    {hasResultsTab && <nav className="qb-exam-tabs" aria-label="시험 관리">
+      <button type="button" aria-pressed={tab === "info"} onClick={() => setActive("info")}>시험 정보</button>
+      <button type="button" aria-pressed={tab === "results"} onClick={() => setActive("results")}>응시 결과</button>
     </nav>}
-    {active === "results" && canManage && <Results exam={exam} api={api} endpoint={endpoint} notify={notify} />}
-    {active === "info" && <>
+    {tab === "results" && <Results exam={exam} api={api} endpoint={endpoint} notify={notify} />}
+    {tab === "info" && <>
       <section className="qb-exam-panel qb-exam-stack">
         <div className="qb-exam-subhead"><h3>시험 정보</h3>{(canManage || (state === "open" && running)) && <PdfLinks endpoint={endpoint} exam={exam} teacher={canManage} attemptId={canManage ? undefined : running.id} />}</div>
         {practice && <p className="qb-exam-practice-note"><NotebookPen size={16} aria-hidden="true" /> 모의시험은 횟수 제한 없이 언제든 다시 풀 수 있고, 제출하면 점수·정답·해설을 확인할 수 있어요. <b>한 문제씩 풀기</b>를 고르면 문항마다 채점해 줘요.</p>}
@@ -538,10 +579,10 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
         <h3>시험 관리</h3>
         <div className="qb-exam-inline-actions">
           {!exam.publishedAt && <button type="button" className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} onClick={() => update("publish", "시험을 게시했습니다.")}>시험 게시</button>}
-          {exam.publishedAt && detail.attemptCount === 0 && <button type="button" className="qb-exam-button" disabled={Boolean(pending)} onClick={() => update("unpublish", "시험을 초안으로 되돌렸습니다.")}>게시 취소</button>}
+          {exam.publishedAt && <button type="button" className="qb-exam-button" disabled={Boolean(pending)} onClick={event => askExamAction(event, "unpublish")}>게시 취소</button>}
           {exam.publishedAt && exam.settings.release === "manual" && <button type="button" className="qb-exam-button" disabled={Boolean(pending) || Boolean(exam.releasedAt)} onClick={() => window.confirm("시험을 제출한 학생에게 정답과 해설을 공개할까요?") && update("release", "정답과 해설을 공개했습니다.")}>{exam.releasedAt ? "정답·해설 공개됨" : "정답과 해설 공개"}</button>}
           <button type="button" disabled={Boolean(pending)} className="qb-exam-button" onClick={() => update("duplicate", "새 시험 초안으로 복제했습니다.")}><Copy size={15} /> 시험 복제</button>
-          {!exam.publishedAt && <button type="button" disabled={Boolean(pending)} className="qb-exam-button qb-exam-text-danger" onClick={remove}><Trash2 size={15} /> 초안 삭제</button>}
+          <button type="button" disabled={Boolean(pending)} className="qb-exam-button qb-exam-text-danger" onClick={event => askExamAction(event, "delete")}><Trash2 size={15} aria-hidden="true" /> 시험 삭제</button>
         </div>
       </section>}
       {/* Teachers can take a published exam like a student; their attempts stay out of the results. */}
@@ -595,7 +636,7 @@ function ClassExams({classroom, api, notify}) {
       setStudentCount(result.studentCount ?? 0);
     });
 
-  const open = useCallback(async (id, {record = true} = {}) => {
+  const open = useCallback(async (id, {record = true, updatedExam} = {}) => {
     setError("");
     setDetailsLoading(id);
     try {
@@ -604,7 +645,11 @@ function ClassExams({classroom, api, notify}) {
       if (record) writeRoute({exam: id, attempt: null});
     } catch (failure) {
       setError(failure.message || "시험을 불러오지 못했습니다.");
-      fallBackToIndex();
+      if (updatedExam) {
+        // The write has already succeeded. Keep its publication state even if details fail to refresh.
+        setView(current => current.name === "detail" && current.detail.exam.id === id
+          ? {...current, detail: {...current.detail, exam: updatedExam}} : current);
+      } else fallBackToIndex();
     } finally {
       setDetailsLoading(false);
     }
@@ -680,7 +725,7 @@ function ClassExams({classroom, api, notify}) {
       view.name === "index" ? <ExamIndex teacher={classroom.canManage} exams={exams} studentCount={studentCount} loading={loading} opening={detailsLoading} refresh={refresh} onOpen={open} onCreate={() => setView({name: "edit"})} /> :
         view.name === "edit" ? <ExamEditor key={view.exam?.id ?? "new"} base={base} exam={view.exam} api={api} onBack={view.exam?.id ? () => open(view.exam.id) : back} onSaved={saved} /> :
           view.name === "detail" ? <Details key={view.detail.exam.id} detail={view.detail} classroom={classroom} api={api} endpoint={`${base}/${view.detail.exam.id}`} notify={notify} onBack={back} onEdit={() => setView({name: "edit", exam: view.detail.exam})} onOpen={open} onRemoved={back} onBegin={options => loadAttempt(view.detail.exam.id, null, options)} onView={id => loadAttempt(view.detail.exam.id, id)} /> :
-            view.attempt.status === "active" ? <ExamAttempt key={`${view.attempt.id}:${view.restarts ?? 0}`} exam={view.exam} attempt={view.attempt} api={api} endpoint={`${base}/${view.exam.id}`} onBack={next => leaveAttempt(view.exam.id, next)}
+            view.attempt.status === "active" ? <ExamAttempt key={`${view.attempt.id}:${view.restarts ?? 0}`} exam={view.exam} attempt={view.attempt} api={api} endpoint={`${base}/${view.exam.id}`} onBack={next => leaveAttempt(view.exam.id, next)} onUnavailable={back}
               onReset={result => {
                 // 새로 응시하기 starts another attempt: the address follows, without a new history entry.
                 if (result.attempt.id !== view.attempt.id) writeRoute({exam: view.exam.id, attempt: result.attempt.id}, {push: false});

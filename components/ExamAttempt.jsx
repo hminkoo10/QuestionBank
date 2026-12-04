@@ -329,7 +329,7 @@ function readSplit() {
 const AUTOSAVE_KEY = "qb:exam-autosave";
 const NOTES_SYNC_MS = 5000;
 
-export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, onBack, onReset}) {
+export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, onBack, onReset, onUnavailable}) {
   // 한 문제씩 풀기 (a practice attempt): each question is graded, with its key and explanation,
   // when the student presses 다음, and its answer is final from then on.
   const oneByOne = Boolean(attempt.oneByOne);
@@ -859,9 +859,9 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   }
 
   if (unavailable) return <section className="qb-exam-panel qb-exam-empty">
-    <h2 role="alert">응시 기록을 찾을 수 없습니다</h2>
-    <p>시험 상세에서 다시 응시할 수 있는지 확인해 주세요.</p>
-    <button type="button" className="qb-exam-button" onClick={() => onBack()}>시험 상세로 돌아가기</button>
+    <h2 role="alert">응시 화면을 열 수 없습니다</h2>
+    <p>시험이 비공개로 바뀌었거나 응시 기록이 삭제됐을 수 있어요.</p>
+    <button type="button" className="qb-exam-button" onClick={onUnavailable}>시험 목록으로 돌아가기</button>
   </section>;
   if (review) return <AttemptReview exam={review.exam} attempt={review.attempt} endpoint={endpoint} onBack={onBack} />;
   if (!question) return <div className="qb-exam-panel"><p>시험에 문항이 없습니다.</p><button type="button" className="qb-exam-button" onClick={onBack}>시험 상세로 돌아가기</button></div>;
