@@ -273,10 +273,10 @@ html[data-motion=reduce] .qb-ai-spin { animation: none; }
 .qb-ai-warn-badge.qb-ai-warn-blocked { background: #fbe3e4; color: #9b2f33; }
 
 /* AI 사용 기록 (관리) */
-.qb-ai-log { margin-top: 14px; }
-.qb-ai-log > header h2 { display: inline-flex; align-items: center; gap: 8px; }
-.qb-ai-log > header h2 svg { color: var(--accent); }
-.qb-ai-log > header .qb-button { gap: 6px; }
+.qb-ai-log-panel { margin-top: 14px; }
+.qb-ai-log-panel > header h2 { display: inline-flex; align-items: center; gap: 8px; }
+.qb-ai-log-panel > header h2 svg { color: var(--accent); }
+.qb-ai-log-panel > header .qb-button { gap: 6px; }
 .qb-ai-log-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 0 0 12px; }
 .qb-ai-log-tiles > div { min-width: 0; padding: 11px 13px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
 .qb-ai-log-tiles dt { color: var(--muted); font-size: 12.5px; font-weight: 600; }

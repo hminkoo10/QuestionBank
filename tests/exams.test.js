@@ -1049,24 +1049,45 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
             [id, classId, type, fields.title, fields.content ?? "", JSON.stringify(fields.cards ?? []), fields.published ?? true, fields.points ?? 100]);
           return id;
         };
-        const askMaterial = async (id, viewer = student, messages = [{role:"user", content:"이 자료를 정리해 주세요"}]) => {
+        const askMaterial = async (id, viewer = student, messages = [{role:"user", content:"이 자료를 정리해 주세요"}], context = {}) => {
           const path = ["classes", classId, "materials", id, "assistant"];
           const answered = await materialRoutes({request:new Request("https://test.example/api/" + path.join("/"), {method:"POST", headers:{cookie:viewer.cookie},
-            body:JSON.stringify({messages})})}, path);
+            body:JSON.stringify({messages, ...context})})}, path);
           const sent = (await answered.text()).split("\n\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6)));
           return {system: streamed.at(-1)[0].content, done: sent.find((event) => event.type === "done")};
         };
-        const deck = await material("cards", {title:"영어 1단원", cards:[{id:randomUUID(), front:"apple", back:"사과", example:"I ate an apple."}]});
+        const apple = {id:randomUUID(), front:"apple", back:"사과", example:"I ate an apple.", pronunciation:"/ˈæpəl/"};
+        const pear = {id:randomUUID(), front:"pear", back:"배"};
+        const deck = await material("cards", {title:"영어 1단원", cards:[apple, pear]});
         const deckAnswer = await askMaterial(deck);
         assert.match(deckAnswer.system, /\[학습 자료\]\n자료: 영어 1단원 · 암기카드/);
         assert.match(deckAnswer.system, /1\. apple → 사과 \(예문: I ate an apple\.\)/);
         assert.match(deckAnswer.system, /이 자료와 다른 문제·과제·기능의 코드는 쓰지 않습니다/);
         assert.ok(deckAnswer.done.turn, "the answer is signed for this material");
+
+        const originQuestion = {role:"user", content:"이 단어의 어원이 뭐예요?"};
+        const cardAnswer = await askMaterial(deck, student, [originQuestion], {cardId:apple.id, card:{front:"forged term"}});
+        assert.match(cardAnswer.system, /\[현재 암기카드\]\n자료: 영어 1단원 · 암기카드/);
+        assert.match(cardAnswer.system, /\[앞면\]\napple\n\n\[뒷면\]\n사과\n\n\[예문\]\nI ate an apple\.\n\n\[발음 표기\]\n\/ˈæpəl\//);
+        assert.match(cardAnswer.system, /확실하지 않은 어원은 불확실하다고 말하고/);
+        assert.doesNotMatch(cardAnswer.system, /pear|forged term/);
+        assert.ok(cardAnswer.done.turn, "the answer is signed for this card");
+        const cardFollowUp = [originQuestion, {role:"assistant", content:"좋은 질문이에요.", sig:cardAnswer.done.turn}, {role:"user", content:"어떻게 외우면 좋을까요?"}];
+        await askMaterial(deck, student, cardFollowUp, {cardId:apple.id});
+        assert.deepEqual(streamed.at(-1).slice(1), cardFollowUp.map(({role, content}) => ({role, content})));
+        for (const context of [{cardId:pear.id}, {}]) {
+          await askMaterial(deck, student, cardFollowUp, context);
+          assert.deepEqual(streamed.at(-1).slice(1), [cardFollowUp.at(-1)]);
+        }
+        await assert.rejects(() => askMaterial(deck, student, [originQuestion], {cardId:"invalid-id"}), {status:400});
+        await assert.rejects(() => askMaterial(deck, student, [originQuestion], {cardId:randomUUID()}), {status:404});
+
         const homework = await material("assignment", {title:"독후감", content:"책을 읽고 느낀 점을 쓰세요.", points:10});
         await query("INSERT INTO assignment_submissions (material_id, student_id, content, score, feedback, graded_at) VALUES ($1,$2,$3,8,'근거를 더 쓰세요',now())", [homework, student.id, "재미있었다."]);
         const reviewed = (await askMaterial(homework)).system;
         assert.match(reviewed, /\[과제 안내\]\n책을 읽고 느낀 점을 쓰세요\.[\s\S]*\[학생 제출물\]\n재미있었다\.\n\n\[채점\]\n8점 \/ 10점\n\n\[선생님 피드백\]\n근거를 더 쓰세요/);
         assert.match(reviewed, /제출할 답·글·코드를 대신 써 주지 않습니다/);
+        await assert.rejects(() => askMaterial(homework, student, [originQuestion], {cardId:apple.id}), {status:404});
         const handout = await material("pdf", {title:"유인물"});
         await query("INSERT INTO material_files (material_id, name, body) VALUES ($1, '유인물.pdf', $2)", [handout, Buffer.from("%PDF-1.7\n%%EOF")]);
         assert.match((await askMaterial(handout)).system, /유인물\.pdf: 지금 쓰는 AI는 PDF 파일을 읽지 못해/);

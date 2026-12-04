@@ -5,6 +5,7 @@ import { ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, CircleHelp, Cl
 import './flashcard-study.css'
 import { reducedMotion } from './motion.js'
 import MotionSetting from './MotionSetting.jsx'
+import { MaterialAiAssistant } from './AiAssistant.jsx'
 import { answerMatches, exampleParts, firstAnswer } from '../lib/card-answers.js'
 
 // Study modes. Three of them feed the per-family completion rates shown on the deck:
@@ -135,7 +136,7 @@ function KeyHint({ mode, star, onOpen }) {
     <button type="button" className="qb-link" onClick={onOpen}><kbd>?</kbd> 모든 단축키</button>
   </p>
 }
-const AUTO_ADVANCE_MS = 750
+const AUTO_ADVANCE_MS = 1800
 const LIST_PREVIEW = 30
 
 const dateFormat = new Intl.DateTimeFormat('ko-KR', {timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'short'})
@@ -731,6 +732,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
   const [picked, setPicked] = useState([])
   const [matchPool, setMatchPool] = useState(null)
   const [busy, setBusy] = useState(false)
+  const [autoAdvancePending, setAutoAdvancePending] = useState(false)
   const [minutes, setMinutes] = useState(5)
   const [testRun, setTestRun] = useState(null)
   const [testRemaining, setTestRemaining] = useState(null)
@@ -759,6 +761,8 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
   const quizMode = QUIZ_MODES.has(mode)
   const running = Boolean(mode && mode !== 'test-setup' && mode !== 'match')
   const finished = running && (index >= queue.length || Boolean(mode === 'test' && testFinishedAt))
+  const canUseCardHelp = Boolean(current && !finished && !busy
+    && (mode === 'flip' || (mode === 'review' && flipped) || (quizMode && draftAnswer)))
   const visibleSide = flipped ? otherSide(side) : side
   const activeMode = MODES[mode]
   const selectedSet = useMemo(() => new Set(selectedIds ?? []), [selectedIds])
@@ -929,7 +933,14 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
     }
   }
 
+  function stopAutoAdvance() {
+    window.clearTimeout(autoAdvance.current)
+    autoAdvance.current = null
+    setAutoAdvancePending(false)
+  }
+
   function prepareCard(card, currentMode, askSide = side) {
+    stopAutoAdvance()
     setInput('')
     setDraftAnswer(null)
     setFlipped(false)
@@ -1028,7 +1039,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
   async function confirmCard(result, answer = draftAnswer, motion = null) {
     const submittedAt = Date.now()
     if (!current || progressLock.current || currentResult || (mode === 'test' && submittedAt >= testRun.deadline)) return false
-    window.clearTimeout(autoAdvance.current)
+    stopAutoAdvance()
     progressLock.current = true
     setBusy(true)
     try {
@@ -1072,6 +1083,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
     if (correct) {
       setStreak(streak + 1)
       setBestStreak(Math.max(bestStreak, streak + 1))
+      setAutoAdvancePending(true)
       autoAdvance.current = window.setTimeout(() => confirmCard('good', feedback), AUTO_ADVANCE_MS)
     } else {
       setStreak(0)
@@ -1108,7 +1120,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
       const command = event.altKey && !event.shiftKey ? {KeyS: 'star', KeyA: 'speak'}[event.code] : null
       if (event.altKey && !command) return
       const target = event.target
-      if (target.closest?.('dialog, [role="dialog"]')) return
+      if (target.closest?.('dialog, [role="dialog"]') || studyRoot.current?.querySelector('.qb-ai-panel:not([hidden])')) return
       const inStudy = target === document.body || target === document.documentElement || target.closest?.('.qb-study')
       if (!inStudy) return
       const typing = Boolean(target.matches?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])'))
@@ -1207,7 +1219,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
   function exit() {
     if (mode === 'test' && !finished && !window.confirm('테스트를 중단할까요? 중단하면 테스트 점수는 기록되지 않습니다.')) return
     if ('speechSynthesis' in window) window.speechSynthesis.cancel()
-    window.clearTimeout(autoAdvance.current)
+    stopAutoAdvance()
     transitionMode(null)
   }
 
@@ -1364,6 +1376,8 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
         </button>
         {preview && <span className="qb-small-tag">교사 미리보기</span>}
         <button type="button" className="qb-action qb-fs-keys-button" onClick={openKeys} aria-keyshortcuts="?"><Keyboard size={16} /> 단축키</button>
+        {route && (flipMode || quizMode) && <MaterialAiAssistant
+          material={material} route={route} card={current} enabled={canUseCardHelp} onOpen={stopAutoAdvance} />}
       </div>
       <ShortcutDialog dialog={keysDialog} mode={mode} star={Boolean(personalApi)} />
       <div className="qb-fs-scene" ref={modeStage} key={mode}>
@@ -1388,7 +1402,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
         ) : (
           <>
             <div className="qb-study-progress">
-              <div>
+              <div className="qb-fs-progress-heading">
                 <strong>{activeMode?.label}{mode === 'flip' && round > 1 && <span className="qb-fs-round">{round}라운드</span>}</strong>
                 <div className="qb-fs-top-actions">
                   {PRESENT_MODES.has(mode) && !finished && <select className="qb-input qb-fs-present-select" aria-label="학습 방법" value={present} disabled={busy} onChange={(event) => changePresent(event.target.value)}>
@@ -1505,7 +1519,8 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
                   {!draftAnswer && <KeyHint mode={mode} star={Boolean(personalApi)} onOpen={openKeys} />}
                   {draftAnswer && <div className="qb-study-feedback" data-correct={draftAnswer.correct} aria-live="polite">
                     <p>{draftAnswer.correct ? <><Check size={16} /> 정답입니다.{mode !== 'multiple' && normalize(draftAnswer.value) !== normalize(draftAnswer.expected) && <span className="qb-fs-exact"> 카드 표기 · {draftAnswer.expected}</span>}</> : <><X size={16} /> 정답 · {draftAnswer.expected}</>}</p>
-                    <button type="button" ref={nextAnswer} className="qb-action qb-primary" data-auto={draftAnswer.correct || undefined} onClick={() => confirmCard(draftAnswer.correct ? 'good' : 'again')} disabled={busy}>
+                    <button type="button" ref={nextAnswer} className="qb-action qb-primary" data-auto={autoAdvancePending || undefined}
+                      style={{'--qb-fs-auto-delay': AUTO_ADVANCE_MS + 'ms'}} onClick={() => confirmCard(draftAnswer.correct ? 'good' : 'again')} disabled={busy}>
                       {!draftAnswer.correct && preferences.retry && (answersByCard.get(current.id)?.length ?? 0) < 2 ? '나중에 다시' : index + 1 === queue.length ? '결과 보기' : '다음 카드'} <ArrowRight size={15} />
                     </button>
                   </div>}

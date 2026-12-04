@@ -58,7 +58,7 @@ export default function AiLogPanel({ api }) {
   const set = key => event => setFilters(current => ({ ...current, [key]: event.target.value }));
   const filtered = Boolean(filters.kind || filters.status || filters.q.trim());
 
-  return <section className="qb-panel qb-people-panel qb-ai-log" aria-labelledby={`${id}-title`}>
+  return <section className="qb-panel qb-people-panel qb-ai-log-panel" aria-labelledby={`${id}-title`}>
     <header>
       <h2 id={`${id}-title`}><History size={19} aria-hidden="true" /> AI 사용 기록</h2>
       <a className="qb-button small" href={`/api/admin/ai/log.csv${query(filters)}`} download>

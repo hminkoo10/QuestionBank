@@ -263,14 +263,23 @@ const materialHelp = {
   notice: {suggestions: ["공지 내용을 짧게 정리해 주세요", "제가 준비할 것을 알려 주세요"]},
 };
 
-// The helper on a study material (cards, passages, PDFs, links, assignments, notices): a button
-// that opens one chat about it. Nothing shows while the helper is off.
-export function MaterialAiAssistant({material, route}) {
+const cardHelp = {
+  welcome: "이 카드의 ==어원, 뜻의 차이, 예문==을 물어보세요. 기억하기 쉬운 방법도 함께 찾아볼 수 있어요.",
+  suggestions: ["이 단어의 어원을 알려 주세요", "뜻과 쓰임을 예문으로 설명해 주세요", "이 카드를 쉽게 외우는 방법을 알려 주세요"],
+};
+
+// Opens a chat about the material or the current study card when one is supplied.
+export function MaterialAiAssistant({material, route, card = null, enabled = true, onOpen}) {
   const [status, setStatus] = useAssistantStatus(true);
   const chats = useChats(setStatus);
   const panel = usePanel();
-  if (!status?.available) return null;
-  const help = materialHelp[material.type] ?? materialHelp.passage;
+  useEffect(() => {
+    if (!enabled && panel.open) panel.close();
+  }, [enabled, panel.open, panel.close]);
+  if (!enabled || !status?.available) return null;
+  const help = card ? cardHelp : materialHelp[material.type] ?? materialHelp.passage;
+  const chatId = card ? `${material.id}:${card.id}` : material.id;
+  const subject = card?.front ?? material.title;
   const notes = [
     material.type === "pdf" && material.fileName && (status.readsPdf
       ? "AI가 PDF 파일을 함께 읽고 답해요. 아주 긴 파일은 읽지 못해요."
@@ -278,18 +287,21 @@ export function MaterialAiAssistant({material, route}) {
     material.type === "link" && "AI는 링크 속 페이지를 열어 보지 못해요. 궁금한 내용을 같이 적어 주세요.",
   ].filter(Boolean);
   return <>
-    <button ref={panel.launcher} type="button" className="qb-action qb-ai-open" aria-expanded={panel.open} onClick={event => panel.show(event.currentTarget)}>
+    <button ref={panel.launcher} type="button" className="qb-action qb-ai-open" aria-expanded={panel.open} onClick={event => {
+      onOpen?.();
+      panel.show(event.currentTarget);
+    }}>
       <Sparkles size={15} aria-hidden="true" /> AI 도우미
     </button>
     {panel.shown && <ChatPanel
-      open={panel.open} chatId={material.id} chats={chats} status={status} onClose={panel.close}
-      picker={<p className="qb-ai-subject" title={material.title}>{material.title}</p>}
-      topic="이 자료"
-      welcome={`**이 자료**에서 궁금한 점을 물어보세요.\n${help.welcome ?? "자료 내용을 바탕으로 ==쉽고 짧게== 풀어 드릴게요."}`}
+      key={chatId} open={panel.open} chatId={chatId} chats={chats} status={status} onClose={panel.close}
+      picker={<p className="qb-ai-subject" title={subject}>{subject}</p>}
+      topic={card ? "이 카드" : "이 자료"}
+      welcome={card ? help.welcome : `**이 자료**에서 궁금한 점을 물어보세요.\n${help.welcome ?? "자료 내용을 바탕으로 ==쉽고 짧게== 풀어 드릴게요."}`}
       notes={notes}
-      scope="자료와 교과 공부"
+      scope={card ? "이 카드와 관련 공부" : "자료와 교과 공부"}
       suggestions={help.suggestions}
-      onSend={text => chats.send(material.id, text, `${route}/assistant`)}
+      onSend={text => chats.send(chatId, text, `${route}/assistant`, card ? {cardId: card.id} : undefined)}
     />}
   </>;
 }
