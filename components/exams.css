@@ -563,6 +563,14 @@
 .qb-exam-table-editor td { padding: 3px; }
 .qb-exam-table-editor td > input { min-width: 55px; }
 .qb-exam-results { display: grid; gap: 12px; }
+.qb-exam-result-actions { display: flex; align-items: center; gap: 6px; }
+.qb-exam-result-actions .qb-exam-button { min-height: 33px; padding: 5px 9px; }
+.qb-exam-attempt-delete { color: var(--exam-red); }
+.qb-exam-attempt-delete:hover:not(:disabled) { background: #fbefec; border-color: #ead1cb; }
+.qb-exam-delete-dialog { color: var(--exam-ink); }
+.qb-exam-delete-dialog[open] { display: grid; gap: 10px; }
+.qb-exam-delete-dialog p { font-size: 14px; }
+.qb-exam-delete-dialog .qb-exam-inline-actions { justify-content: flex-end; margin-top: 4px; }
 .qb-exam-analysis-row { display: grid; grid-template-columns: auto minmax(0, 1fr) clamp(55px, 10vw, 130px) auto; align-items: center; gap: 7px; font-size: 13px; }
 .qb-exam-analysis-row > span:nth-child(2) { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .qb-exam-analysis-row > strong { min-width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; }

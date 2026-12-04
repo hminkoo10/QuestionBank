@@ -339,6 +339,7 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   const [submitting, setSubmitting] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [review, setReview] = useState(null);
+  const [unavailable, setUnavailable] = useState(false);
   const [seconds, setSeconds] = useState(null);
   const [flags, setFlags] = useState(opened.flags);
   const [savingNow, setSavingNow] = useState(false);
@@ -395,7 +396,15 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   const rightCount = exam.questions.filter(item => Number.isFinite(checked[item.id]?.score) && checked[item.id].score >= item.points).length;
   const feedbackHeading = useRef(null);
   const nearDeadline = seconds !== null && seconds <= 3;
-  useUnsavedWarning("아직 저장되지 않은 답안이 있습니다. 시험 화면을 나갈까요?", !review && status !== "저장 완료");
+  const closed = Boolean(review || unavailable);
+  useUnsavedWarning("아직 저장되지 않은 답안이 있습니다. 시험 화면을 나갈까요?", !closed && status !== "저장 완료");
+
+  const markUnavailable = useCallback(failure => {
+    if (failure.status !== 404) return false;
+    finalizing.current = true;
+    setUnavailable(true);
+    return true;
+  }, []);
 
   useEffect(() => {
     try {
@@ -420,13 +429,13 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
         }
         savedRevision.current = version;
         setStatus(savedRevision.current === revision.current ? "저장 완료" : "저장 대기");
-      } catch {
-        setStatus("저장 실패");
+      } catch (failure) {
+        if (!markUnavailable(failure)) setStatus("저장 실패");
       }
     };
     saving.current = saving.current.then(save);
     return saving.current;
-  }, [answerEndpoint, api]);
+  }, [answerEndpoint, api, markUnavailable]);
 
   useEffect(() => {
     flagsRef.current = flags;
@@ -453,13 +462,14 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
         workspaceSent.current = text;
         try { markSynced(localStorage, attempt.id, result.savedAt); } catch {}
         return true;
-      } catch {
+      } catch (failure) {
+        markUnavailable(failure);
         return false;
       }
     };
     syncing.current = syncing.current.then(sync);
     return syncing.current;
-  }, [answerEndpoint, api, attempt.id]);
+  }, [answerEndpoint, api, attempt.id, markUnavailable]);
 
   // 임시저장: the answers and everything else on the screen go to the account at once, to go on
   // later or from another device.
@@ -485,10 +495,10 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   // The notes also go up on their own every few seconds (only when they changed), so little is
   // lost if the tab closes.
   useEffect(() => {
-    if (review || !autosave) return undefined;
+    if (closed || !autosave) return undefined;
     const handle = window.setInterval(syncNotes, NOTES_SYNC_MS);
     return () => window.clearInterval(handle);
-  }, [review, syncNotes, autosave]);
+  }, [closed, syncNotes, autosave]);
 
   // 초기화: answers, notes and flags go and the attempt starts over; the time limit keeps running.
   async function reset() {
@@ -509,8 +519,10 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
       setStatus("저장 완료");
       onReset(result);
     } catch (failure) {
-      finalizing.current = false;
-      setError(failure.message || "초기화하지 못했어요. 다시 시도해 주세요.");
+      if (!markUnavailable(failure)) {
+        finalizing.current = false;
+        setError(failure.message || "초기화하지 못했어요. 다시 시도해 주세요.");
+      }
       setResetting(false);
     }
   }
@@ -533,8 +545,10 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
       savedRevision.current = revision.current;
       onReset(result);
     } catch (failure) {
-      finalizing.current = false;
-      setError(failure.message || "새로 응시하지 못했어요. 다시 시도해 주세요.");
+      if (!markUnavailable(failure)) {
+        finalizing.current = false;
+        setError(failure.message || "새로 응시하지 못했어요. 다시 시도해 주세요.");
+      }
       setRestarting(false);
     }
   }
@@ -560,12 +574,14 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
       setReview(result);
       setConfirm(false);
     } catch (failure) {
-      setError(failure.message || "제출에 실패했습니다. 다시 시도해 주세요.");
-      finalizing.current = false;
+      if (!markUnavailable(failure)) {
+        setError(failure.message || "제출에 실패했습니다. 다시 시도해 주세요.");
+        finalizing.current = false;
+      }
     } finally {
       setSubmitting(false);
     }
-  }, [answerEndpoint, api]);
+  }, [answerEndpoint, api, markUnavailable]);
 
   async function check() {
     if (finalizing.current || checking || !question || isChecked) return;
@@ -605,7 +621,7 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
     } catch (failure) {
       if (question.type === "code" && failure.status === 503) {
         setCodeRetry({id: question.id, message: failure.message});
-      } else {
+      } else if (!markUnavailable(failure)) {
         setError(failure.message || "채점하지 못했어요. 다시 시도해 주세요.");
       }
     } finally {
@@ -621,10 +637,10 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   }
 
   useEffect(() => {
-    if (savedRevision.current === revision.current || review || (!autosave && !nearDeadline)) return;
+    if (savedRevision.current === revision.current || closed || (!autosave && !nearDeadline)) return;
     const handle = window.setTimeout(persist, nearDeadline ? 0 : 650);
     return () => window.clearTimeout(handle);
-  }, [answers, persist, review, nearDeadline, autosave]);
+  }, [answers, persist, closed, nearDeadline, autosave]);
 
   useEffect(() => {
     try {
@@ -656,35 +672,35 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   // Focus mode: while answering, the app chrome (sidebar, class header, tabs) steps
   // aside so the questions, timer and submit button own the whole screen.
   useEffect(() => {
-    if (review) return;
+    if (closed) return;
     const root = document.documentElement;
     root.dataset.qbFocus = "exam";
     window.scrollTo(0, 0);
     return () => { delete root.dataset.qbFocus; };
-  }, [review]);
+  }, [closed]);
 
   // The note tools stick under the attempt bar, whose height changes with the screen width.
   useEffect(() => {
     const node = bar.current;
-    if (review || !node) return;
+    if (closed || !node) return;
     const root = node.parentElement;
     const observer = new ResizeObserver(() => root.style.setProperty("--qb-attempt-bar", `${node.offsetHeight}px`));
     observer.observe(node);
     return () => observer.disconnect();
-  }, [review]);
+  }, [closed]);
 
   // 지문 나란히 보기: the passage sticks under the note tools, whose height changes too.
   useEffect(() => {
     const tools = sheetBody.current?.querySelector(".qb-note-toolbar");
     const root = bar.current?.parentElement;
-    if (!split || !tools || !root) return;
+    if (closed || !split || !tools || !root) return;
     const observer = new ResizeObserver(() => root.style.setProperty("--qb-note-toolbar", `${tools.offsetHeight}px`));
     observer.observe(tools);
     return () => observer.disconnect();
-  }, [split, current]);
+  }, [closed, split, current]);
 
   useEffect(() => {
-    if (!attempt.expiresAt || review) return;
+    if (!attempt.expiresAt || closed) return;
     const expiresAt = new Date(attempt.expiresAt).getTime();
     const offset = attempt.serverNow ? new Date(attempt.serverNow).getTime() - Date.now() : 0;
     function tick() {
@@ -699,10 +715,10 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
     tick();
     const id = window.setInterval(tick, 250);
     return () => window.clearInterval(id);
-  }, [attempt.expiresAt, attempt.serverNow, review, submit]);
+  }, [attempt.expiresAt, attempt.serverNow, closed, submit]);
 
   useEffect(() => {
-    if (review || !autosave) return;
+    if (closed || !autosave) return;
     function onVisibility() {
       if (document.visibilityState === "hidden") {
         persist();
@@ -713,7 +729,7 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [persist, syncNotes, review, autosave]);
+  }, [persist, syncNotes, closed, autosave]);
 
   useEffect(() => {
     if (resetConfirm) resetHeading.current?.focus();
@@ -803,11 +819,11 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   });
 
   useEffect(() => {
-    if (review) return;
+    if (closed) return;
     const listener = event => keyboard(event);
     window.addEventListener("keydown", listener);
     return () => window.removeEventListener("keydown", listener);
-  }, [review]);
+  }, [closed]);
 
   async function back() {
     await persist();
@@ -815,6 +831,11 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
     if (savedRevision.current === revision.current || window.confirm("저장되지 않은 답안이 있습니다. 시험 화면을 나갈까요?")) onBack();
   }
 
+  if (unavailable) return <section className="qb-exam-panel qb-exam-empty">
+    <h2 role="alert">응시 기록을 찾을 수 없습니다</h2>
+    <p>시험 상세에서 다시 응시할 수 있는지 확인해 주세요.</p>
+    <button type="button" className="qb-exam-button" onClick={() => onBack()}>시험 상세로 돌아가기</button>
+  </section>;
   if (review) return <AttemptReview exam={review.exam} attempt={review.attempt} endpoint={endpoint} onBack={onBack} />;
   if (!question) return <div className="qb-exam-panel"><p>시험에 문항이 없습니다.</p><button type="button" className="qb-exam-button" onClick={onBack}>시험 상세로 돌아가기</button></div>;
 

@@ -570,6 +570,73 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       await fails(() => call(teacher, ownPath), 404);
     });
 
+    await t.test("class teachers can delete active and finished student attempts in their exam", async () => {
+      const assistantTeacher = await fixture("teacher", "teacher");
+      const otherOwner = await fixture("teacher");
+      const otherClassId = randomUUID();
+      await query("INSERT INTO classes(id,name,visibility) VALUES ($1,'다른 클래스','private')", [otherClassId]);
+      await query("INSERT INTO class_members(class_id,user_id,role) VALUES ($1,$2,'owner')", [otherClassId, otherOwner.id]);
+      const input = {
+        title:"삭제 테스트 시험", subject:"영어", settings:{mode:"exam", maxAttempts:1, release:"immediate"},
+        questions:[{id:"word", type:"short", prompt:"영어 단어를 쓰세요.", points:3, correct:["tree"]}],
+      };
+      const { exam } = await call(teacher, "", "POST", input);
+      const { exam: otherExam } = await call(teacher, "", "POST", {...input, title:"다른 시험"});
+      const examPath = "/" + exam.id;
+      await call(teacher, examPath + "/publish", "POST");
+
+      const start = async (viewer) => (await call(viewer, examPath + "/attempts", "POST")).attempt;
+      const attemptPath = (id) => `${examPath}/attempts/${id}`;
+      const remove = (viewer, attemptId, examId = exam.id, targetClass = classId) => {
+        const parts = ["classes", targetClass, "exams", examId, "attempts", attemptId];
+        return routes({request:new Request("https://test.example/api/" + parts.join("/"), {method:"DELETE", headers:{cookie:viewer.cookie}})}, parts);
+      };
+
+      const target = await start(student);
+      const retained = await start(classmate);
+      const staff = await start(teacher);
+      await call(student, attemptPath(target.id) + "/submit", "POST", {answers:{word:"tree"}});
+      await call(classmate, attemptPath(retained.id) + "/submit", "POST", {answers:{word:"leaf"}});
+      await fails(() => start(student), 409);
+      const before = await call(teacher, examPath + "/results");
+      assert.equal(before.attempts.length, 2);
+      assert.deepEqual(before.items.map(({gradedCount, correctCount, averageScore}) => [gradedCount, correctCount, averageScore]), [[2, 1, 1.5]]);
+      const beforeCsv = await call(teacher, examPath + "/results.csv");
+      assert.match(beforeCsv, /"graded","3","3"/);
+
+      await fails(() => remove(student, target.id), 403);
+      await fails(() => remove(otherOwner, target.id), 404);
+      await fails(() => remove(otherOwner, target.id, exam.id, otherClassId), 404);
+      await fails(() => remove(teacher, target.id, otherExam.id), 404);
+      await fails(() => remove(teacher, "not-a-uuid"), 404);
+      await fails(() => remove(assistantTeacher, staff.id), 404);
+      assert.equal((await call(teacher, attemptPath(staff.id))).attempt.id, staff.id);
+
+      const deleted = await remove(assistantTeacher, target.id);
+      assert.equal(deleted.status, 204);
+      assert.equal(await deleted.text(), "");
+      await fails(() => remove(assistantTeacher, target.id), 404);
+      await fails(() => call(student, attemptPath(target.id)), 404);
+      const after = await call(teacher, examPath + "/results");
+      assert.deepEqual(after.attempts.map(({id, score}) => [id, score]), [[retained.id, 0]]);
+      assert.deepEqual(after.items.map(({gradedCount, correctCount, averageScore}) => [gradedCount, correctCount, averageScore]), [[1, 0, 0]]);
+      const afterCsv = await call(teacher, examPath + "/results.csv");
+      assert.doesNotMatch(afterCsv, /"graded","3","3"/);
+      assert.match(afterCsv, /"graded","0","3"/);
+
+      const replacement = await start(student);
+      assert.notEqual(replacement.id, target.id);
+      const replacementPath = attemptPath(replacement.id);
+      await call(student, replacementPath + "/notes", "PUT", {notes:{[`qb:exam-memo:${replacement.id}:word`]:"메모"}});
+      const savedNotes = () => query("SELECT attempt_id FROM exam_attempt_notes WHERE attempt_id=$1", [replacement.id]);
+      assert.equal((await savedNotes()).rowCount, 1);
+      assert.equal((await remove(teacher, replacement.id)).status, 204);
+      assert.equal((await savedNotes()).rowCount, 0);
+      await fails(() => call(student, replacementPath, "PUT", {answers:{word:"tree"}}), 404);
+      await fails(() => call(student, replacementPath + "/submit", "POST", {answers:{word:"tree"}}), 404);
+      assert.equal((await call(classmate, attemptPath(retained.id))).attempt.score, 0);
+    });
+
     await t.test("practice exams allow retakes beyond maxAttempts with immediate results, first-try analytics and a capped total", async () => {
       const practiceInput = {
         ...examInput, title:"연습용 모의시험", passages:[],

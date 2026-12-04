@@ -14,6 +14,7 @@ import {gradingStatus, hasReportedScore, hasPendingGrading, useGradePolling} fro
 import "./exams.css";
 
 const classBase = classroom => `/api/classes/${classroom.id}/exams`;
+const attemptStudent = attempt => attempt.studentName || attempt.userName || attempt.name || attempt.username || "응시자";
 
 function examState(exam) {
   if (!exam.publishedAt) return ["draft", "초안"];
@@ -188,7 +189,7 @@ function ManualGrade({exam, attempt: initialAttempt, api, endpoint, onSaved, onB
     }
   }
   return <form className="qb-exam-stack" onSubmit={save}>
-    <div className="qb-exam-subhead qb-exam-editor-bar"><div><button type="button" className="qb-exam-back" onClick={onBack}><ArrowLeft size={16} /> 응시 결과</button><h3>{attempt.studentName || attempt.userName || attempt.name || attempt.username || "응시자"} 답안 채점</h3></div>
+    <div className="qb-exam-subhead qb-exam-editor-bar"><div><button type="button" className="qb-exam-back" onClick={onBack}><ArrowLeft size={16} /> 응시 결과</button><h3>{attemptStudent(attempt)} 답안 채점</h3></div>
       <div className="qb-exam-inline-actions">
         {exam.format === "pdf" && exam.documents && <PdfLinks exam={exam} teacher endpoint={endpoint} attemptId={attempt.id} />}
         {gradable.length > 0 && <button type="button" className="qb-exam-button qb-exam-ai-grade-all" disabled={aiBusy !== null || saving} onClick={() => suggest()}>
@@ -226,35 +227,110 @@ function ManualGrade({exam, attempt: initialAttempt, api, endpoint, onSaved, onB
   </form>;
 }
 
+function DeleteAttemptDialog({attempt, busy, error, onCancel, onDelete}) {
+  const dialog = useRef(null);
+  useEffect(() => {
+    const node = dialog.current;
+    node.showModal();
+    return () => node.close();
+  }, []);
+
+  return <dialog ref={dialog} className="qb-exam-panel qb-delete-dialog qb-exam-delete-dialog" role="alertdialog"
+    aria-labelledby="qb-exam-delete-title" aria-describedby="qb-exam-delete-record qb-exam-delete-warning"
+    onCancel={event => {event.preventDefault(); if (!busy) onCancel();}}>
+    <h3 id="qb-exam-delete-title">응시 기록을 삭제할까요?</h3>
+    <p id="qb-exam-delete-record"><strong>{attemptStudent(attempt)}</strong> · <time dateTime={attempt.startedAt}>{dateText(attempt.startedAt)}</time>
+      {attempt.round != null && ` · ${attempt.round}회차`}</p>
+    <p id="qb-exam-delete-warning">답안과 채점 기록이 함께 삭제되며 복구할 수 없어요.{attempt.status === "active" && " 진행 중인 응시도 종료돼요."}</p>
+    {error && <p role="alert" className="qb-exam-error">{error}</p>}
+    <div className="qb-exam-inline-actions">
+      <button type="button" className="qb-exam-button" onClick={onCancel} disabled={busy} autoFocus>취소</button>
+      <button type="button" className="qb-exam-button qb-exam-danger" onClick={onDelete} disabled={busy}>{busy ? "삭제 중…" : "기록 삭제"}</button>
+    </div>
+  </dialog>;
+}
+
 function Results({exam, api, endpoint, notify}) {
   const [data, setData] = useState(null);
   const [grading, setGrading] = useState(null);
+  const [openingGrade, setOpeningGrade] = useState(null);
+  const [deletion, setDeletion] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
+  const snapshot = useRef(0);
+  const heading = useRef(null);
+  const deleteTrigger = useRef(null);
   const path = `${endpoint}/results`;
+  const loadResults = useCallback(async signal => {
+    const generation = snapshot.current;
+    try {
+      const result = await api(path, {signal});
+      return generation === snapshot.current ? result : null;
+    } catch (failure) {
+      if (generation === snapshot.current) throw failure;
+      return null;
+    }
+  }, [api, path]);
   useEffect(() => {
-    let active = true;
-    api(path).then(result => {
-      if (active) {
+    const request = new AbortController();
+    loadResults(request.signal).then(result => {
+      if (!request.signal.aborted && result) {
         setData(result);
         setError("");
       }
     }).catch(failure => {
-      if (active) setError(failure.message || "응시 결과를 불러오지 못했습니다.");
+      if (!request.signal.aborted) setError(failure.message || "응시 결과를 불러오지 못했습니다.");
     });
-    return () => {active = false;};
-  }, [api, path, revision]);
-  useGradePolling(path, !grading && Boolean(data?.attempts.some(hasPendingGrading)),
-    signal => api(path, {signal}), result => {setData(result); setError("");});
+    return () => request.abort();
+  }, [loadResults, revision]);
+  useGradePolling(path, !grading && !deletion && Boolean(data?.attempts.some(hasPendingGrading)),
+    loadResults, result => {setData(result); setError("");});
 
   async function grade(attempt) {
+    if (openingGrade || deletion) return;
+    setOpeningGrade(attempt.id);
     try {
       setError("");
       const result = await api(`${endpoint}/attempts/${attempt.id}`);
       setGrading({attempt: {...attempt, ...result.attempt}, exam: result.exam || exam});
     } catch (failure) {
       setError(failure.message || "학생 답안을 불러오지 못했습니다.");
+    } finally {
+      setOpeningGrade(null);
     }
+  }
+
+  function cancelDeletion() {
+    setDeletion(null);
+    requestAnimationFrame(() => deleteTrigger.current?.focus());
+  }
+
+  async function deleteAttempt() {
+    if (!deletion || deleting) return;
+    setDeleting(true);
+    setDeleteError("");
+    let message = "응시 기록을 삭제했습니다.";
+    try {
+      await api(`${endpoint}/attempts/${deletion.id}`, method("DELETE"));
+    } catch (failure) {
+      if (failure.status !== 404) {
+        setDeleteError(failure.message || "응시 기록을 삭제하지 못했습니다. 다시 시도해 주세요.");
+        return;
+      }
+      message = "응시 기록을 찾을 수 없어 결과 목록을 다시 불러옵니다.";
+    } finally {
+      setDeleting(false);
+    }
+    // A read started before the delete may still contain the row and old aggregate scores.
+    snapshot.current += 1;
+    setDeletion(null);
+    setData(null);
+    setError("");
+    setRevision(current => current + 1);
+    notify?.(message);
+    requestAnimationFrame(() => heading.current?.focus());
   }
 
   if (grading) return <ManualGrade exam={grading.exam} attempt={grading.attempt} api={api} endpoint={endpoint} onBack={() => {
@@ -268,7 +344,8 @@ function Results({exam, api, endpoint, notify}) {
   const practice = Boolean(data?.students);
   const gradingCode = Boolean(data?.attempts.some(attempt => attempt.codeGrading));
   return <div className="qb-exam-stack">
-    <div className="qb-exam-subhead"><h3>응시 결과</h3><a className="qb-exam-button" href={`${endpoint}/results.csv`} download><Download size={16} /> 점수 CSV</a></div>
+    <div className="qb-exam-subhead"><h3 ref={heading} tabIndex={-1}>응시 결과</h3><a className="qb-exam-button" href={`${endpoint}/results.csv`} download><Download size={16} /> 점수 CSV</a></div>
+    {deletion && <DeleteAttemptDialog attempt={deletion} busy={deleting} error={deleteError} onCancel={cancelDeletion} onDelete={deleteAttempt} />}
     {error && <p role="alert" className="qb-exam-error">{error} <button type="button" className="qb-exam-back" onClick={() => setRevision(current => current + 1)}>다시 확인</button></p>}
     {!data && !error && <p role="status">응시 결과를 불러오는 중입니다.</p>}
     {data && <>
@@ -286,13 +363,22 @@ function Results({exam, api, endpoint, notify}) {
       <section className="qb-exam-panel qb-exam-results">
         <h4>{practice ? "전체 풀이 기록" : "학생별 점수"}</h4>
         {!data.attempts.length ? <p className="qb-exam-muted">응시 기록이 없습니다.</p> :
-          <div className="qb-exam-table-wrap"><table><thead><tr><th>학생</th>{practice && <th>회차</th>}<th>시작</th><th>상태</th><th>점수</th><th>답안</th></tr></thead>
+          <div className="qb-exam-table-wrap"><table><thead><tr><th>학생</th>{practice && <th>회차</th>}<th>시작</th><th>상태</th><th>점수</th><th>관리</th></tr></thead>
             <tbody>{data.attempts.map(attempt => <tr key={attempt.id}>
-              <td>{attempt.studentName || attempt.userName || attempt.name || attempt.username || "응시자"}</td>
+              <td>{attemptStudent(attempt)}</td>
               {practice && <td>{attempt.round}회차</td>}
               <td>{dateText(attempt.startedAt)}</td><td>{gradingStatus(attempt) || (attempt.status === "active" ? "응시 중" : attempt.status === "graded" ? "채점 완료" : practice ? "서술형 미채점" : "채점 대기")}</td>
               <td>{hasReportedScore(attempt) ? `${attempt.score} / ${attempt.maxScore}` : "—"}</td>
-              <td>{attempt.status !== "active" && <button type="button" className="qb-exam-button" onClick={() => grade(attempt)}>검토·채점</button>}</td>
+              <td><div className="qb-exam-result-actions">
+                {attempt.status !== "active" && <button type="button" className="qb-exam-button" disabled={openingGrade !== null} onClick={() => grade(attempt)}>
+                  {openingGrade === attempt.id ? "불러오는 중…" : "검토·채점"}
+                </button>}
+                <button type="button" className="qb-exam-button qb-exam-attempt-delete" disabled={openingGrade !== null}
+                  aria-label={`${attemptStudent(attempt)} ${dateText(attempt.startedAt)} 응시 기록 삭제`}
+                  onClick={event => {deleteTrigger.current = event.currentTarget; setDeleteError(""); setDeletion(attempt);}}>
+                  <Trash2 size={14} aria-hidden="true" /> 삭제
+                </button>
+              </div></td>
             </tr>)}</tbody>
           </table></div>}
       </section>
@@ -428,7 +514,7 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
       <button type="button" aria-pressed={active === "info"} onClick={() => setActive("info")}>시험 정보</button>
       <button type="button" aria-pressed={active === "results"} onClick={() => setActive("results")}>응시 결과</button>
     </nav>}
-    {active === "results" && <Results exam={exam} api={api} endpoint={endpoint} notify={notify} />}
+    {active === "results" && canManage && <Results exam={exam} api={api} endpoint={endpoint} notify={notify} />}
     {active === "info" && <>
       <section className="qb-exam-panel qb-exam-stack">
         <div className="qb-exam-subhead"><h3>시험 정보</h3>{(canManage || (state === "open" && running)) && <PdfLinks endpoint={endpoint} exam={exam} teacher={canManage} attemptId={canManage ? undefined : running.id} />}</div>
