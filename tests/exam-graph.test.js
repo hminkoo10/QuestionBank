@@ -179,3 +179,30 @@ test("inline math is set in display style, with the TeX kept as written for sear
   assert.match(renderExamMath("\\sum_{k=1}^{n} k", { output: "mathml" }), /<annotation encoding="application\/x-tex">\\sum_\{k=1\}\^\{n\} k<\/annotation>/);
   assert.match(renderExamMath("\\sum_{k=1}^{n} k", { output: "mathml" }), /displaystyle="true"/);
 });
+
+test("KaTeX displays copied Unicode subscripts together but keeps the source as written", () => {
+  const source = "C₆H₁\u200B₂ O₆";
+  const compact = "C₆H₁₂O₆";
+  const removeAnnotation = (html) => html.replace(/<annotation encoding="application\/x-tex">[\s\S]*?<\/annotation>/, "");
+  for (const options of [{}, { large: false }, { display: true }, { display: true, output: "mathml" }, { output: "html" }]) {
+    const html = renderExamMath(source, options);
+    assert.equal(removeAnnotation(html), removeAnnotation(renderExamMath(compact, options)));
+    if (options.output !== "html") {
+      assert.ok(html.includes(`<annotation encoding="application/x-tex">${source}</annotation>`));
+      assert.match(html, /<msub><mi>H<\/mi><mn>12<\/mn><\/msub>/);
+    }
+  }
+
+  const text = renderExamMath(`\\text{${source}}`, { output: "mathml", strict: "ignore" });
+  assert.ok(text.includes(`<mtext>${compact}</mtext>`));
+  assert.ok(text.includes(`<annotation encoding="application/x-tex">\\text{${source}}</annotation>`));
+});
+
+test("KaTeX fallbacks display escaped original TeX for an invalid copied formula", () => {
+  const source = "\\frac{H₁ ₂ <x> &";
+  for (const options of [{}, { large: false }, { display: true, output: "mathml" }, { output: "html" }]) {
+    assert.throws(() => renderExamMath(source, options), /KaTeX parse error/);
+    const html = renderExamMath(source, { ...options, throwOnError: false });
+    assert.match(html, /^<span class="katex-error"[^>]*>\\frac\{H₁ ₂ &lt;x&gt; &amp;<\/span>$/);
+  }
+});

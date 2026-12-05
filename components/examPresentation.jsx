@@ -4,12 +4,13 @@ import {Fragment, createContext, useContext, useEffect, useMemo, useState} from 
 // The 명조 face exam papers are set in. Split by unicode range, so a page loads only the
 // letters it shows; imported here so it comes with the exam screens, not the whole app.
 import "@fontsource-variable/noto-serif-kr";
+import "@fontsource/stix-two-math/latin-400.css";
 // The code face; Korean in strings and comments falls back to the site's Noto Sans KR.
 import "@fontsource-variable/jetbrains-mono";
 import {codeBlockInfo, codeLines} from "../lib/code-highlight.js";
 import ReadingPassage, {InkSurface} from "./ReadingPassage.jsx";
 import {reducedMotion} from "./motion.js";
-import {CHOICE_MARKS, choiceColumns, isBlock, parseExamMarkup, plainExamText} from "../lib/exam-markup.js";
+import {CHOICE_MARKS, choiceColumns, isBlock, parseExamMarkup, plainExamText, subscriptGap} from "../lib/exam-markup.js";
 import {renderExamMath} from "../lib/exam-math.js";
 import {graphSvg} from "../lib/exam-graph.js";
 
@@ -74,6 +75,8 @@ function CodeBlock({info, value}) {
 }
 
 const subscriptStyle = {display: "inline-block", whiteSpace: "nowrap", textIndent: 0};
+const subscriptDigitsStyle = {fontFamily: '"STIX Two Math", serif'};
+const subscriptParts = new RegExp(`([₀-₉]+|${subscriptGap}+)`, "u");
 
 // `paras` sets the lines inside a [A] region as the passage's own paragraphs.
 function markupNode(token, key, paras = false) {
@@ -91,11 +94,13 @@ function markupNode(token, key, paras = false) {
     case "inlinebox": return <span className={"qb-exam-inline-box" + (token.blank ? " qb-exam-inline-blank" : "")} key={key}>{markupNodes(token.children)}</span>;
     case "dots": return <em className="qb-exam-dots" key={key}>{markupNodes(token.children)}</em>;
     case "math": return <MathText key={key} value={token.value} displayMode={token.display} />;
-    // Retain hidden spaces in textContent and Range offsets for saved highlights.
-    case "subscript": return <span className="qb-exam-subscript" style={subscriptStyle} key={key}>{token.value === token.compact ? token.value
-      : token.value.split(/([\t\p{Zs}]+)/u).map((part, index) => index % 2
-        ? <span hidden key={index}>{part}</span>
-        : part)}</span>;
+    case "subscript": return <span className="qb-exam-subscript" style={subscriptStyle} key={key}>
+      {token.value.split(subscriptParts).map((part, index) => {
+        if (index % 2 === 0) return part;
+        // Bundle one face for every subscript digit; retain hidden gaps for saved highlight offsets.
+        return /^[₀-₉]/u.test(part) ? <span className="qb-exam-subscript-digits" style={subscriptDigitsStyle} key={index}>{part}</span> : <span hidden key={index}>{part}</span>;
+      })}
+    </span>;
     case "code": return <code key={key}>{token.value}</code>;
     case "underline": return <u key={key}>{markupNodes(token.children)}</u>;
     case "bold": return <strong key={key}>{markupNodes(token.children)}</strong>;

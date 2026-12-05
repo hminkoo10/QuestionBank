@@ -9,6 +9,7 @@ import { gradeCode } from "../lib/exam-code.js";
 import { examHtml, examPdf } from "../lib/exam-pdf.js";
 import { examPdfLimit, hasPdfSignature, parsePdfRange, readExamUpload } from "../lib/exam-documents.js";
 import { choiceColumns, countChoiceMarks, parseExamMarkup, plainExamText } from "../lib/exam-markup.js";
+import { renderExamMath } from "../lib/exam-math.js";
 import { codeBlockInfo, codeLines } from "../lib/code-highlight.js";
 import { PRACTICE_ATTEMPT_LIMIT, attemptLimit } from "../lib/exam-modes.js";
 
@@ -102,12 +103,45 @@ test("subscript runs repair pasted gaps inside compounds on reaction lines", () 
   ].join("\n"));
 });
 
+test("subscript runs preserve pasted format controls and recognize math reaction arrows", () => {
+  const pasted = "C\u200B₆H₁\u2060₂O\uFEFF₆";
+  const text = `두 기체 H₂ O₂와 ${pasted}의 차이를 설명하세요.`;
+  const tokens = parseExamMarkup(text);
+  assert.equal(tokens.map(token => token.value).join(""), text);
+  assert.deepEqual(tokens.filter(token => token.type === "subscript").map(token => token.compact), ["H₂", "O₂", "C₆H₁₂O₆"]);
+  assert.equal(plainExamText(text), "두 기체 H₂ O₂와 C₆H₁₂O₆의 차이를 설명하세요.");
+
+  const reaction = `H₂\u200B O $\\rightarrow$ Fe₂ O₃\n그 밖의 기체는 H₂ O₂입니다.`;
+  const equation = parseExamMarkup(reaction);
+  assert.deepEqual(equation.filter(token => token.type === "subscript").map(token => token.compact), ["H₂O", "Fe₂O₃", "H₂", "O₂"]);
+  assert.deepEqual(equation.find(token => token.type === "math"), {type:"math", value:"\\rightarrow", display:false});
+  assert.equal(parseExamMarkup(`\`${pasted}\``)[0].value, pasted, "literal code keeps the copied format controls");
+});
+
+test("visible exam math cleans copied subscripts while its source annotation stays exact", () => {
+  const raw = "\\text{C\u200B₆H₁\u2060₂O\uFEFF₆} + \\frac{x_1}{y_2}";
+  const plain = "\\text{C₆H₁₂O₆} + \\frac{x_1}{y_2}";
+  const options = {output:"mathml", strict:"ignore"};
+  const rendering = renderExamMath(raw, options);
+  const annotation = /(<annotation encoding="application\/x-tex">)[\s\S]*?(<\/annotation>)/;
+  assert.ok(rendering.includes(`<annotation encoding="application/x-tex">${raw}</annotation>`));
+  assert.equal(rendering.replace(annotation, ""), renderExamMath(plain, options).replace(annotation, ""));
+});
+
 test("generated papers keep chemical subscripts together without combining separate compounds", () => {
-  const paper = examHtml({...exam, subject:"과학", passages:[], questions:[{
-    ...exam.questions[0], passageId:null, prompt:"C₆H₁ ₂O₆의 식과 H₂ O₂를 비교하세요.",
+  const text = "C₆H₁ ₂O₆의 식과 H₂ O₂를 비교하세요.";
+  const render = (prompt) => examHtml({...exam, subject:"과학", passages:[], questions:[{
+    ...exam.questions[0], passageId:null, prompt,
   }]}, "question");
-  assert.match(paper, /<span class="subscript-run">C₆H₁₂O₆<\/span>의/);
-  assert.match(paper, /<span class="subscript-run">H₂<\/span> <span class="subscript-run">O₂<\/span>를/);
+  const paper = render(text);
+  assert.match(paper, /\.subscript-digits\s*\{[^}]*font-family:\s*"QB Math"/);
+  assert.match(paper, /<span class="subscript-digits">₁₂<\/span>/);
+  const compact = paper.replace(/<span class="subscript-digits">([₀-₉]+)<\/span>/gu, "$1");
+  assert.match(compact, /<span class="subscript-run">C₆H₁₂O₆<\/span>의/);
+  assert.match(compact, /<span class="subscript-run">H₂<\/span> <span class="subscript-run">O₂<\/span>를/);
+  const embeddedMath = /@font-face\s*\{\s*font-family:\s*"QB Math"/g;
+  assert.equal(paper.match(embeddedMath)?.length, 1);
+  assert.equal(render(`${text} $x_1$`).match(embeddedMath)?.length, 1, "formulas share one embedded math font");
 });
 
 test("practice exams ignore the attempt limit, default to no time limit and show results right after submission", () => {
