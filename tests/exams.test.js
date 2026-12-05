@@ -70,6 +70,46 @@ test("manual and deadline disclosure depend on the submitted attempt", () => {
   assert.throws(() => normalizeExam({...examInput, settings:{release:"deadline"}}, true), {status:400});
 });
 
+test("subscript runs keep source characters and compact only gaps between subscript digits", () => {
+  const text = "광합성으로 C₆H₁ ₂O₆과 O₂가 생성됩니다.\n두 기체 H₂ O₂와 CO₂는 따로 씁니다.";
+  const tokens = parseExamMarkup(text);
+  assert.equal(tokens.map(token => token.value).join(""), text);
+  assert.deepEqual(tokens.filter(token => token.type === "subscript").map(({value, compact}) => [value, compact]), [
+    ["C₆H₁ ₂O₆", "C₆H₁₂O₆"], ["O₂", "O₂"], ["H₂", "H₂"], ["O₂", "O₂"], ["CO₂", "CO₂"],
+  ]);
+  assert.ok(tokens.some(token => token.type === "text" && token.value === " "), "separate compounds retain their intervening space");
+  assert.equal(plainExamText("C₆H₁ ₂O₆과 H₂ O₂"), "C₆H₁₂O₆과 H₂ O₂");
+
+  const marked = parseExamMarkup("`C₆H₁ ₂O₆` $H_2O$\n```python\nprint('CO₂')\n```");
+  assert.deepEqual(marked.filter(token => token.type !== "text"), [
+    {type:"code", value:"C₆H₁ ₂O₆"}, {type:"math", value:"H_2O", display:false},
+    {type:"pre", info:"python", value:"print('CO₂')"},
+  ]);
+});
+
+test("subscript runs repair pasted gaps inside compounds on reaction lines", () => {
+  const text = [
+    "(가) 광합성: 6CO₂  + 6H₂  O → C₆H₁  ₂  O₆ + 6O₂",
+    "(나) 메테인의 연소: CH₄  + 2O₂　→ CO₂　+ 2H₂  O",
+    "(다) 철의 제련: Fe₂  O₃　+ 3CO → 2Fe + 3CO₂",
+  ].join("\n");
+  const tokens = parseExamMarkup(text);
+  assert.equal(tokens.map(token => token.value).join(""), text);
+  assert.equal(tokens.map(token => token.compact ?? token.value).join(""), [
+    "(가) 광합성: 6CO₂  + 6H₂O → C₆H₁₂O₆ + 6O₂",
+    "(나) 메테인의 연소: CH₄  + 2O₂　→ CO₂　+ 2H₂O",
+    "(다) 철의 제련: Fe₂O₃　+ 3CO → 2Fe + 3CO₂",
+  ].join("\n"));
+});
+
+test("generated papers keep chemical subscripts together without combining separate compounds", () => {
+  const paper = examHtml({...exam, subject:"과학", passages:[], questions:[{
+    ...exam.questions[0], passageId:null, prompt:"C₆H₁ ₂O₆의 식과 H₂ O₂를 비교하세요.",
+  }]}, "question");
+  assert.match(paper, /<span class="subscript-run">C₆H₁₂O₆<\/span>의/);
+  assert.match(paper, /<span class="subscript-run">H₂<\/span> <span class="subscript-run">O₂<\/span>를/);
+});
+
 test("practice exams ignore the attempt limit, default to no time limit and show results right after submission", () => {
   const practice = normalizeExam({...examInput, settings:{mode:"practice", release:"manual", maxAttempts:2}}, true);
   assert.equal(practice.settings.mode, "practice");

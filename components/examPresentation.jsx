@@ -73,6 +73,8 @@ function CodeBlock({info, value}) {
   </pre>;
 }
 
+const subscriptStyle = {display: "inline-block", whiteSpace: "nowrap", textIndent: 0};
+
 // `paras` sets the lines inside a [A] region as the passage's own paragraphs.
 function markupNode(token, key, paras = false) {
   switch (token.type) {
@@ -89,6 +91,11 @@ function markupNode(token, key, paras = false) {
     case "inlinebox": return <span className={"qb-exam-inline-box" + (token.blank ? " qb-exam-inline-blank" : "")} key={key}>{markupNodes(token.children)}</span>;
     case "dots": return <em className="qb-exam-dots" key={key}>{markupNodes(token.children)}</em>;
     case "math": return <MathText key={key} value={token.value} displayMode={token.display} />;
+    // Retain hidden spaces in textContent and Range offsets for saved highlights.
+    case "subscript": return <span className="qb-exam-subscript" style={subscriptStyle} key={key}>{token.value === token.compact ? token.value
+      : token.value.split(/([\t\p{Zs}]+)/u).map((part, index) => index % 2
+        ? <span hidden key={index}>{part}</span>
+        : part)}</span>;
     case "code": return <code key={key}>{token.value}</code>;
     case "underline": return <u key={key}>{markupNodes(token.children)}</u>;
     case "bold": return <strong key={key}>{markupNodes(token.children)}</strong>;
