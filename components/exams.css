@@ -1074,9 +1074,9 @@ html[data-motion=reduce] .qb-exam-grade-mark path { animation: none; stroke-dash
 .qb-exam-split > .qb-reading-passage {
   position: sticky;
   top: calc(var(--qb-attempt-bar, 0px) + var(--qb-note-toolbar, 52px) + 14px);
-  max-height: calc(100dvh - var(--qb-attempt-bar, 0px) - var(--qb-note-toolbar, 52px) - 28px);
+  max-height: calc(100dvh - var(--qb-attempt-bar, 0px) - var(--qb-note-toolbar, 52px) - var(--qb-passage-bottom, 0px) - 28px);
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
   scrollbar-gutter: stable;
 }
 .qb-exam-split .qb-reading-content { width: 100%; }
@@ -1172,6 +1172,7 @@ html[data-motion=reduce] .qb-exam-grade-mark path { animation: none; stroke-dash
   html[data-qb-focus] :is(.qb-exam-save-button, .qb-exam-reset-button) .qb-exam-save-label, .qb-exam-omr-toggle > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 @media (pointer: coarse) and (min-width: 900px) {
+  .qb-exam-split { --qb-passage-bottom: var(--qb-attempt-nav-height, 65px); }
   .qb-exam-attempt-layout.qb-exam-pdf-layout { grid-template-columns: minmax(0, 1fr) minmax(280px, 340px); }
   .qb-exam-pdf-layout .qb-exam-pdf-responses { position: sticky; top: calc(var(--qb-attempt-bar, 0px) + 12px); }
 }

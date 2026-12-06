@@ -3,7 +3,7 @@
 import {memo, useEffect, useRef, useState} from "react";
 import {strokeColorValue} from "./inkColors.js";
 import {INK_UNIT, appendInkPoint, eraseAlong, eraseMarksAlong, inkBudget, inkPath, inkPoint, inkWidths} from "./passageInk.js";
-import {fingerScrolls, isTap, noteStylus, scrollBox, scrollBoxBy, tapThrough} from "./touchInk.js";
+import {fingerScrolls, isTap, noteStylus, scrollBox, scrollBoxBy, stylusErases, tapThrough} from "./touchInk.js";
 
 const strokeId = () => globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2);
 
@@ -118,7 +118,7 @@ export default function PassageInkLayer({strokes, marks = [], markBoxes, size, t
         return;
       }
     }
-    const barrelEraser = event.pointerType === "pen" && (event.button === 5 || (event.buttons & 32) !== 0);
+    const barrelEraser = stylusErases(event);
     if (active.current || tool === "select" || !event.isPrimary || (event.button !== 0 && !barrelEraser)) return;
     const bounds = event.currentTarget.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
@@ -157,7 +157,7 @@ export default function PassageInkLayer({strokes, marks = [], markBoxes, size, t
       const point = middle();
       const {start} = pan.current;
       start.travel = Math.max(start.travel, Math.hypot(event.clientX - start.x, event.clientY - start.y));
-      scrollBoxBy(pan.current.box, pan.current.x - point.x, pan.current.y - point.y);
+      scrollBoxBy(pan.current.box, pan.current.x - point.x, pan.current.y - point.y, {chainVertical: true});
       Object.assign(pan.current, point);
       return;
     }

@@ -5,6 +5,7 @@ import {
   inkWidthChanged, readPassageInk, writePassageInk,
 } from "../components/passageInk.js";
 import {attemptShortcut, isTypingTarget} from "../components/examShortcuts.js";
+import {scrollBoxBy} from "../components/touchInk.js";
 import {
   DEFAULT_HIGHLIGHT_COLOR, DEFAULT_PEN_COLOR, HIGHLIGHT_COLORS, PEN_COLORS, highlightColorValue, penColorValue, readSavedHighlightColor, readSavedPenColor,
   saveHighlightColor, savePenColor, strokeColorValue,
@@ -14,6 +15,34 @@ const memoryStorage = () => {
   const data = new Map();
   return {data, getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, String(value)), removeItem: key => data.delete(key)};
 };
+
+test("passage touch scrolling continues on the page with only the movement beyond the pane", (t) => {
+  const page = [];
+  const previous = globalThis.window;
+  globalThis.window = {scrollBy: (x, y) => page.push([x, y])};
+  t.after(() => {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  });
+  const box = {
+    scrollTop: 200,
+    scrollHeight: 400,
+    clientHeight: 100,
+    scrollBy(_, y) { this.scrollTop = Math.min(300, Math.max(0, this.scrollTop + y)); },
+  };
+  scrollBoxBy(box, 0, 60, {chainVertical: true});
+  assert.equal(box.scrollTop, 260);
+  assert.deepEqual(page, []);
+  scrollBoxBy(box, 8, 60, {chainVertical: true});
+  assert.equal(box.scrollTop, 300);
+  assert.deepEqual(page, [[0, 20]]);
+  box.scrollTop = 10;
+  scrollBoxBy(box, 0, -44, {chainVertical: true});
+  assert.equal(box.scrollTop, 0);
+  assert.deepEqual(page, [[0, 20], [0, -34]]);
+  scrollBoxBy(box, 0, -30);
+  assert.deepEqual(page, [[0, 20], [0, -34]], "contained viewers keep their scroll behavior");
+});
 
 test("passage ink is stored in em, so it stays on the same words at every text size", () => {
   const small = inkPoint({clientX: 108, clientY: 236}, {left: 20, top: 20, width: 608, height: 900}, 16);

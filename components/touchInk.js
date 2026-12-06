@@ -45,6 +45,10 @@ export function fingerScrolls(event) {
   return event.pointerType === "touch" && !fingerInk();
 }
 
+export function stylusErases(event) {
+  return event.pointerType === "pen" && (event.button === 5 || (event.buttons & 32) !== 0);
+}
+
 // The box a pan moves: the nearest ancestor that scrolls, or the page.
 export function scrollBox(element) {
   for (let node = element?.parentElement; node && node !== document.body; node = node.parentElement) {
@@ -54,9 +58,21 @@ export function scrollBox(element) {
   return null;
 }
 
-export function scrollBoxBy(box, dx, dy) {
-  if (box) box.scrollBy(dx, dy);
-  else window.scrollBy(dx, dy);
+export function scrollBoxBy(box, dx, dy, {chainVertical = false} = {}) {
+  if (!box) {
+    window.scrollBy(dx, dy);
+    return;
+  }
+  const before = chainVertical ? box.scrollTop : 0;
+  box.scrollBy(dx, dy);
+  if (!chainVertical || !dy) return;
+  // Ink captures touch input, so pass any movement beyond the pane to the page.
+  const limit = Math.max(0, box.scrollHeight - box.clientHeight);
+  const edge = dy > 0 ? limit : 0;
+  if (Math.abs(box.scrollTop - edge) > 1) return;
+  const intended = Math.min(limit, Math.max(0, before)) + dy;
+  const leftover = dy > 0 ? Math.max(0, intended - limit) : Math.min(0, intended);
+  if (leftover) window.scrollBy(0, leftover);
 }
 
 // What a tap still reaches while a drawing tool is on: answers, buttons, links and fields.

@@ -287,13 +287,16 @@ export function passageInstruction(questions, passageId) {
 // shared passage keeps its own ink, shown with each of its questions, and the rest of the question,
 // choices included, is one more surface. The tools sit in the NoteToolbar above.
 // `split` sets a shared passage beside its question (지문 나란히 보기 on the attempt screen).
-export function QuestionBody({question, passage, annotationKey, number, instruction, split = false, children}) {
+export function QuestionBody({question, passage, inlinePassageId, annotationKey, number, instruction, split = false, children}) {
   const points = number != null && <>{" "}<span className="qb-exam-points">[{question.points}점]</span></>;
   const shared = passage && <ReadingPassage key={passage.id} title={passage.title || "공통 지문"} showTitle={Boolean(passage.title)} instruction={instruction}
     storageKey={annotationKey && `${annotationKey}:${passage.id}`}>
     <ExamText passage>{passage.content}</ExamText>
   </ReadingPassage>;
-  const own = question.passage && <ReadingPassage key={question.id} title="지문" className="qb-reading-own" toolbar={!annotationKey}>
+  // Inline passages repeated verbatim have their own sheet. Keep the old question-wide sheet too:
+  // it also holds the stem, choices and scratch work, and existing ink can cross those boundaries.
+  const own = question.passage && <ReadingPassage key={question.id} title="지문" className="qb-reading-own" toolbar={!annotationKey}
+    storageKey={annotationKey && inlinePassageId ? `${annotationKey}:inline:${inlinePassageId}` : undefined}>
     <ExamText passage>{question.passage}</ExamText>
   </ReadingPassage>;
   if (annotationKey) {

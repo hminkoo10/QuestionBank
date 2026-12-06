@@ -7,8 +7,8 @@ import PassageInkLayer from './PassageInkLayer.jsx';
 import PenColorPicker from './PenColorPicker.jsx';
 import FingerInkToggle from './FingerInkToggle.jsx';
 import { DEFAULT_HIGHLIGHT_COLOR, HIGHLIGHT_COLORS, isHighlightColor, readSavedHighlightColor, readSavedPenColor, saveHighlightColor, savePenColor } from './inkColors.js';
-import { INK_UNIT, READING_SIZES, createPassageTools, inkBoxWidth, inkStorageKey, inkWidthChanged, readPassageInk, writePassageInk } from './passageInk.js';
-import { holdStylus, notePen, startOn, stylusStarts } from './touchInk.js';
+import { INK_UNIT, READING_SIZES, createPassageTools, eraseMarksAlong, inkBoxWidth, inkHits, inkPoint, inkStorageKey, inkWidthChanged, readPassageInk, writePassageInk } from './passageInk.js';
+import { fingerScrolls, holdStylus, notePen, startOn, stylusErases, stylusStarts } from './touchInk.js';
 import './reading-passage.css';
 
 // The attempt screen provides one controller so every note surface on it shares the tool, the
@@ -68,21 +68,22 @@ function ReadingSizeControl({ tools, size, noun }) {
 }
 
 const elementOf = node => node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+const inkOwner = node => elementOf(node)?.closest('.qb-ink-surface');
 
 // True while the page selection lies inside one note surface.
 function selectionInSurface() {
   const selection = window.getSelection();
   if (!selection?.rangeCount || selection.isCollapsed) return false;
   const range = selection.getRangeAt(0);
-  const surface = elementOf(range.startContainer)?.closest('.qb-ink-surface');
-  return Boolean(surface) && surface.contains(range.endContainer);
+  const surface = inkOwner(range.startContainer);
+  return Boolean(surface) && inkOwner(range.endContainer) === surface;
 }
 
 function selectedOffsets(root) {
   const selection = window.getSelection();
   if (!root || !selection?.rangeCount || selection.isCollapsed) return null;
   const selected = selection.getRangeAt(0);
-  if (!root.contains(selected.startContainer) || !root.contains(selected.endContainer)) return null;
+  if (inkOwner(selected.startContainer) !== root || inkOwner(selected.endContainer) !== root) return null;
   const prefix = root.ownerDocument.createRange();
   prefix.selectNodeContents(root);
   prefix.setEnd(selected.startContainer, selected.startOffset);
@@ -363,7 +364,31 @@ export function InkSurface({ storageKey, className, label = '지문', scratch = 
     return () => node.removeEventListener('touchstart', holdStylus);
   }, []);
 
+  // Ink saved before an inline passage had its own layer still belongs to the question.
+  // Starting the eraser directly on one of those marks lets the question layer remove it.
+  function eraseQuestionInk(event) {
+    const currentTool = tools.tool();
+    const barrelEraser = stylusErases(event);
+    if ((currentTool !== 'erase' && (!barrelEraser || currentTool === 'select')) ||
+      !event.isPrimary || (event.button !== 0 && !barrelEraser) || fingerScrolls(event)) return;
+    const { marks, strokes } = sheetRef.current;
+    if (!marks.length && !strokes.length) return;
+    const layer = content.current?.querySelector(':scope > .qb-reading-ink');
+    if (!layer) return;
+    const bounds = layer.getBoundingClientRect();
+    const point = inkPoint(event, bounds, size);
+    if (!strokes.some(stroke => inkHits(stroke, point)) &&
+      (!marks.length || eraseMarksAlong(marks, markBoxes(bounds), point, point) === marks)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    startOn(layer, event.nativeEvent);
+  }
+
   function stylusDown(event) {
+    if (inkOwner(event.target) !== content.current) {
+      eraseQuestionInk(event);
+      return;
+    }
     notePen(event);
     if (tools.tool() !== 'select' || !stylusStarts(event)) return;
     const layer = content.current?.querySelector(':scope > .qb-reading-ink');

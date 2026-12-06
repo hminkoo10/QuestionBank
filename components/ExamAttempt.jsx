@@ -368,6 +368,7 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   const fullscreen = useFullscreen();
   const drawerClose = useRef(null);
   const sheetBody = useRef(null);
+  const attemptNav = useRef(null);
   const resetHeading = useRef(null);
   // The notes, flags and question last sent to the account, to send them only when they change.
   const workspaceSent = useRef(workspaceText(attempt.workspace ?? {}));
@@ -391,6 +392,9 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   const answerEndpoint = `${endpoint}/attempts/${attempt.id}`;
   const question = exam.questions[current];
   const sharedPassage = exam.format === "pdf" || !question ? null : exam.passages.find(passage => passage.id === question.passageId) ?? null;
+  const inlinePassageMatches = exam.format !== "pdf" && question?.passage?.trim()
+    ? exam.questions.filter(item => item.passage === question.passage) : [];
+  const inlinePassageId = inlinePassageMatches.length > 1 ? inlinePassageMatches[0].id : null;
   // Wide screens set the passage beside the question; a tablet held upright, above it in a box of its own.
   const splitFits = wide || tablet;
   const split = splitFits && (splitChoice ?? touch) && Boolean(sharedPassage);
@@ -701,13 +705,18 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
     return () => observer.disconnect();
   }, [closed]);
 
-  // 지문 나란히 보기: the passage sticks under the note tools, whose height changes too.
+  // The separated passage stays between the tool bar and the tablet's fixed navigation controls.
   useEffect(() => {
     const tools = sheetBody.current?.querySelector(".qb-note-toolbar");
+    const navigation = attemptNav.current;
     const root = bar.current?.parentElement;
-    if (closed || !split || !tools || !root) return;
-    const observer = new ResizeObserver(() => root.style.setProperty("--qb-note-toolbar", `${tools.offsetHeight}px`));
+    if (closed || !split || !tools || !navigation || !root) return;
+    const observer = new ResizeObserver(() => {
+      root.style.setProperty("--qb-note-toolbar", `${tools.offsetHeight}px`);
+      root.style.setProperty("--qb-attempt-nav-height", `${navigation.offsetHeight}px`);
+    });
     observer.observe(tools);
+    observer.observe(navigation);
     return () => observer.disconnect();
   }, [closed, split, current]);
 
@@ -886,10 +895,11 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
           </div>
         </div>
         {/* The text size scales the whole question, so notes stay on their words; a PDF exam keeps its notes on the PDF. */}
-        <div ref={sheetBody} className={`qb-exam-question-body qb-exam-sheet-body${split ? " qb-exam-sheet-split" : ""}`} key={question.id} data-question-id={question.id}
+        <div ref={sheetBody} className={`qb-exam-question-body qb-exam-sheet-body${split ? " qb-exam-sheet-split" : ""}`}
+          key={sharedPassage ? `passage:${sharedPassage.id}` : `question:${question.id}`} data-question-id={question.id}
           style={pdf ? undefined : {"--qb-reading-size": `${readingSize}px`, "--qb-scale": readingSize / BASE_READING_SIZE}}>
-          {!pdf && <NoteToolbar memoKey={`qb:exam-memo:${attempt.id}:${question.id}`} />}
-          <QuestionBody question={question} passage={sharedPassage ?? undefined} annotationKey={pdf ? undefined : attempt.id} split={split}
+          {!pdf && <NoteToolbar key={question.id} memoKey={`qb:exam-memo:${attempt.id}:${question.id}`} />}
+          <QuestionBody question={question} passage={sharedPassage ?? undefined} inlinePassageId={inlinePassageId} annotationKey={pdf ? undefined : attempt.id} split={split}
             number={number} instruction={passageInstruction(exam.questions, question.passageId)}>
             <fieldset className="qb-exam-answer-field" disabled={submitting || checking || resetting || restarting}>
               <AnswerInput question={question} answer={answers[question.id]} setAnswer={setAnswer} pdf={pdf} checked={isChecked} grade={checked[question.id]} />
@@ -900,7 +910,7 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
             {isChecked && <CheckFeedback question={question} answer={answers[question.id]} grade={checked[question.id]} headingRef={feedbackHeading} aiGrading={essayAi} aiDeferred={deferredAi[question.id]} />}
           </QuestionBody>
         </div>
-        <div className="qb-exam-attempt-nav">
+        <div ref={attemptNav} className="qb-exam-attempt-nav">
           <button type="button" className="qb-exam-button" disabled={current === 0 || checkingEssay} onClick={() => navigate(current - 1)}><ChevronLeft size={17} /> 이전 문항</button>
           {oneByOne ? isChecked
             ? <button ref={nextButton} type="button" className="qb-exam-button qb-exam-primary" disabled={nextBlocked}
