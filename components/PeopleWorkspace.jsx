@@ -4,6 +4,7 @@ import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react
 import { Copy, Link2, Pencil, Plus, Search, Share2, Trash2, UserRoundCheck, X } from 'lucide-react';
 import { VisibilityField } from './classVisibility.jsx';
 import { ClassThemeFields } from './ClassTheme.jsx';
+import AiLogPanel from './AiLogPanel.jsx';
 
 const roles = { admin: '관리자', user: '일반', owner: '소유자', teacher: '선생님', student: '학생' };
 const statuses = { active: '승인됨', pending: '승인 대기', rejected: '반려됨', disabled: '사용 중지' };
@@ -570,6 +571,7 @@ export function ClassPeople({ classroom, user, api, notify }) {
           </div></td></tr>}</Fragment>)}</tbody>
         </table></div> : loaded ? <p>구성원이 없습니다.</p> : pending}
       </Panel>
+      <AiLogPanel api={api} classroom={classroom} members={members} />
     </div>
   );
 }
