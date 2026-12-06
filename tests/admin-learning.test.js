@@ -74,19 +74,20 @@ test('admin learning history reports one learner’s records across activity typ
     const gradedExam = randomUUID();
     const pendingExam = randomUUID();
     const original = JSON.stringify({ title: '시험의 이전 판', questions: [{ id: 'q1', points: 2.5 }, { id: 'q2', points: 5 }] });
-    const revised = JSON.stringify({ title: '시험의 새 판', questions: [{ id: 'q1', points: 2.5 }] });
+    const revised = JSON.stringify({ title: '시험의 새 판', questions: [{ id: 'q1', points: 2.5 }, { id: 'q3', points: 4 }] });
     await query('INSERT INTO exams (id, class_id, author_id, draft, current_version, published_at) VALUES ($1,$2,$3,$4,2,now())',
       [examId, currentClass, teacher.id, revised]);
     await query('INSERT INTO exam_versions (exam_id, version, content) VALUES ($1,1,$2),($1,2,$3)', [examId, original, revised]);
     await query(`INSERT INTO exam_attempts (id, exam_id, exam_version, user_id, started_at, submitted_at, status, layout, answers, grades)
       VALUES ($1,$3,1,$4,'2026-11-09T09:00:00Z','2026-11-09T10:00:00Z','graded','{}','{"q1":"private exam answer"}','{"q1":{"score":0},"q2":{"score":0}}'),
              ($2,$3,2,$4,'2026-11-08T09:00:00Z','2026-11-08T10:00:00Z','submitted','{}','{}','{"q1":{"score":0}}'),
-             (gen_random_uuid(),$3,2,$5,'2026-11-11T09:00:00Z','2026-11-11T10:00:00Z','graded','{}','{}','{"q1":{"score":2.5}}')`,
+             (gen_random_uuid(),$3,2,$5,'2026-11-11T09:00:00Z','2026-11-11T10:00:00Z','graded','{}','{}','{"q1":{"score":2.5},"q3":{"score":4}}')`,
     [gradedExam, pendingExam, examId, learner.id, classmate.id]);
 
     const deck = randomUUID();
     const firstCard = randomUUID();
     const secondCard = randomUUID();
+    const removedCard = randomUUID();
     const gradedAssignment = randomUUID();
     const pendingAssignment = randomUUID();
     await query(`INSERT INTO class_materials (id, class_id, type, title, cards, points, published) VALUES
@@ -99,12 +100,12 @@ test('admin learning history reports one learner’s records across activity typ
     ])]);
     await query(`INSERT INTO card_progress (material_id, student_id, card_id, repetitions, correct, streak, last_reviewed_at)
       VALUES ($1,$2,$4,4,3,3,'2026-11-07T10:00:00Z'), ($1,$2,$5,2,1,1,'2026-11-06T10:00:00Z'),
-             ($1,$3,$4,20,20,20,'2026-11-12T10:00:00Z')`,
-    [deck, learner.id, classmate.id, firstCard, secondCard]);
+             ($1,$3,$4,20,20,20,'2026-11-12T10:00:00Z'), ($1,$2,$6,20,20,20,'2026-11-12T10:00:00Z')`,
+    [deck, learner.id, classmate.id, firstCard, secondCard, removedCard]);
     await query(`INSERT INTO card_mode_results (material_id, student_id, card_id, mode, passed) VALUES
       ($1,$2,$4,'memorize',true), ($1,$2,$4,'recall',true), ($1,$2,$5,'recall',false),
-      ($1,$2,$4,'spell',false), ($1,$3,$4,'spell',true), ($1,$3,$5,'recall',true)`,
-    [deck, learner.id, classmate.id, firstCard, secondCard]);
+      ($1,$2,$4,'spell',false), ($1,$3,$4,'spell',true), ($1,$3,$5,'recall',true), ($1,$2,$6,'spell',true)`,
+    [deck, learner.id, classmate.id, firstCard, secondCard, removedCard]);
 
     const testSession = randomUUID();
     const matchSession = randomUUID();
