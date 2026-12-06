@@ -158,11 +158,9 @@ function ExplanationRow({question, label = "해설"}) {
   </dd></div>;
 }
 
-// A teacher's red-pencil mark over a graded question's number: a circle when it got full marks,
-// a cross otherwise (the same questions the mistakes tab lists).
-function GradeMark({correct}) {
+function PencilMark({className, label, children}) {
   const id = useId().replace(/[^\w-]/g, "");
-  return <svg className={`qb-exam-grade-mark ${correct ? "qb-exam-grade-correct" : "qb-exam-grade-wrong"}`} viewBox="0 0 64 64" role="img" aria-label={correct ? "맞음" : "틀림"}>
+  return <svg className={`qb-exam-pencil-mark ${className}`} viewBox="0 0 64 64" role="img" aria-label={label}>
     <defs>
       {/* A pencil line is a little uneven and grainy, not a clean vector stroke. */}
       <filter id={`${id}-pencil`} x="-15%" y="-15%" width="130%" height="130%">
@@ -173,22 +171,32 @@ function GradeMark({correct}) {
         <feComposite in="line" in2="paper" operator="in" />
       </filter>
     </defs>
-    <g filter={`url(#${id}-pencil)`}>
-      {correct ?
-        <path pathLength="1" d="M41 10.5C27 7 10.5 14.5 9.5 31C8.5 47.5 21 55.5 33 55C46.5 54.5 55.5 44 55 30.5C54.5 17.5 44.5 9 29 9.5" /> :
-        <>
-          <path pathLength="1" d="M15 13C26 24 38 37.5 51 52" />
-          <path pathLength="1" d="M50 12.5C38.5 25.5 27 39 13.5 52.5" />
-        </>}
-    </g>
+    <g filter={`url(#${id}-pencil)`}>{children}</g>
   </svg>;
 }
 
-export function GradedQuestionNumber({number, score, points}) {
+// A circle for full marks and a cross for a missed question, drawn over the number.
+function GradeMark({correct}) {
+  return <PencilMark className={`qb-exam-grade-mark ${correct ? "qb-exam-grade-correct" : "qb-exam-grade-wrong"}`} label={correct ? "맞음" : "틀림"}>
+    {correct ?
+      <path pathLength="1" d="M41 10.5C27 7 10.5 14.5 9.5 31C8.5 47.5 21 55.5 33 55C46.5 54.5 55.5 44 55 30.5C54.5 17.5 44.5 9 29 9.5" /> :
+      <>
+        <path pathLength="1" d="M15 13C26 24 38 37.5 51 52" />
+        <path pathLength="1" d="M50 12.5C38.5 25.5 27 39 13.5 52.5" />
+      </>}
+  </PencilMark>;
+}
+
+export function GradedQuestionNumber({number, score, points, flagged = false}) {
   const value = typeof score === "string" && score.trim() ? Number(score) : score;
   const graded = Number.isFinite(value) && value >= 0 && value <= points;
   const correct = value === points;
-  return <span className="qb-exam-review-number">{number}{graded && <GradeMark key={correct ? "correct" : "wrong"} correct={correct} />}</span>;
+  const markedNumber = <span className="qb-exam-review-number">{number}{graded && <GradeMark key={correct ? "correct" : "wrong"} correct={correct} />}</span>;
+  return flagged ? <span className="qb-exam-review-flagged">{markedNumber}
+    <PencilMark className="qb-exam-review-star" label="다시 볼 문항">
+      <path pathLength="1" d="M30.5 7.5L38.5 24L56 26L42 37.5L46.5 55L31 45.5L15.5 55.5L19 37.8L6.5 26L24 23.8L31 7" />
+    </PencilMark>
+  </span> : markedNumber;
 }
 
 export function ReviewedQuestion({question, answer, answerLabel = "내 답안", grade, number, passage, instruction, pdf, reviewNotes, inlinePassageId}) {
@@ -250,6 +258,7 @@ function ReviewScreen({exam, attempt, endpoint, onBack}) {
   const [retrying, setRetrying] = useState(false);
   const reviewNotes = useReviewNotes(attempt);
   const grades = attempt.grades ?? {};
+  const flags = new Set(attempt.workspace?.flags);
   const visible = attempt.resultsVisible;
   const practice = exam.settings?.mode === "practice";
   const isMissed = question => Number.isFinite(grades[question.id]?.score) && grades[question.id].score < question.points;
@@ -300,7 +309,7 @@ function ReviewScreen({exam, attempt, endpoint, onBack}) {
           // As on the paper, a shared passage is printed once, over the first of its questions in a row.
           const passage = shown[position - 1]?.question.passageId === question.passageId ? null : exam.passages.find(item => item.id === question.passageId);
           return <article className="qb-exam-panel qb-exam-review qb-exam-sheet" key={question.id} data-question-id={question.id}>
-            <div className="qb-exam-subhead"><h3>문항 <GradedQuestionNumber number={questionNumber(question, index)} score={grade?.score} points={question.points} /></h3><span className="qb-exam-review-tags">
+            <div className="qb-exam-subhead"><h3>문항 <GradedQuestionNumber number={questionNumber(question, index)} score={grade?.score} points={question.points} flagged={flags.has(question.id)} /></h3><span className="qb-exam-review-tags">
               {grade?.ai && <span className="qb-exam-tag qb-exam-ai-tag" title="AI가 채점 기준에 맞춰 매긴 점수예요. 선생님이 바꿀 수 있어요.">AI 채점</span>}
               <span className={isMissed(question) ? "qb-exam-tag qb-exam-tag-danger" : "qb-exam-tag"}>{completed ? `${grade.score} / ${question.points}점` : attempt.aiGrading && question.type === "essay" ? "AI 채점 중" : "채점 대기"}</span>
             </span></div>

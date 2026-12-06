@@ -1859,6 +1859,25 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
         assert.ok(csv[index + 1].includes(`"${entry.prompt}"`));
       }
     });
+
+    await t.test("AI history handles a question ID shared with Object.prototype", async () => {
+      const { logAi } = await import("../lib/ai-log.js");
+      const itemId = "toString";
+      const question = {...examInput.questions[2], id:itemId};
+      const created = (await call(teacher, "", "POST", {...examInput, questions:[question]})).exam;
+      const examPath = "/" + created.id;
+      await call(teacher, examPath + "/publish", "POST");
+      const { attempt } = await call(student, examPath + "/attempts", "POST");
+      const attemptPath = examPath + "/attempts/" + attempt.id;
+      await call(student, attemptPath + "/submit", "POST", {answers:{[itemId]:"Bar Baz"}});
+      await logAi({kind:"chat", status:"ok", userId:student.id, classId, attemptId:attempt.id, itemId, prompt:"질문", reply:"답변"});
+      assert.deepEqual((await call(student, attemptPath + "/assistant")).threads, {});
+      await call(teacher, examPath + "/release", "POST");
+      const { threads } = await call(student, attemptPath + "/assistant");
+      assert.deepEqual(Object.keys(threads), [itemId]);
+      assert.equal(threads[itemId][0].answer, "답변");
+      assert.deepEqual((await call(teacher, attemptPath + "/assistant")).threads, {});
+    });
   } finally {
     await getPool().end();
     await setup.query("DROP SCHEMA " + schema + " CASCADE");

@@ -54,6 +54,21 @@ test("highlighter marks skip code and need text right inside them", () => {
   assert.deepEqual(splitMarks("==**굵은 핵심**=="), [{mark: true, text: "**굵은 핵심**"}]);
 });
 
+test("deeply nested saved answers keep their text with bounded quote nesting", () => {
+  const answer = "이 문장은 계속 읽을 수 있어요.";
+  const [first, next] = answerBlocks(`${"> ".repeat(80)}${answer}\n\n다음 설명`);
+  let block = first;
+  let depth = 0;
+  while (block.type === "quote") {
+    depth += 1;
+    [block] = block.children;
+  }
+  assert(depth > 0 && depth < 80);
+  assert.equal(block.type, "paragraph");
+  assert(block.text.endsWith(answer));
+  assert.deepEqual(next, {type: "paragraph", text: "다음 설명"});
+});
+
 test("the helper's events are read from a server-sent event stream split anywhere", async () => {
   const text = ": start\n\ndata: {\"type\":\"text\",\"text\":\"안녕\"}\n\n: wait\n\ndata: {\"type\":\"done\",\"remaining\":4}\n\n";
   const bytes = new TextEncoder().encode(text);

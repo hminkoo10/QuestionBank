@@ -22,14 +22,20 @@ class Failure extends Error {}
 // Earlier conversations come back from the server, each day under its date.
 const dayFormat = new Intl.DateTimeFormat("ko-KR", {month: "long", day: "numeric", weekday: "short", timeZone: "Asia/Seoul"});
 const offTopicNote = "공부와 관계없는 질문이라 답하지 않았어요.";
+const newChatMap = source => Object.assign(Object.create(null), source);
+const setChatValue = (source, id, value) => Object.assign(newChatMap(source), {[id]: value});
 
 function historyMessages(turns) {
   const messages = [];
   let day = "";
   for (const turn of turns) {
-    const date = dayFormat.format(new Date(turn.at));
-    if (date !== day) messages.push({role: "day", content: date, restored: true});
-    day = date;
+    if (typeof turn?.question !== "string" || (turn.status !== "off_topic" && typeof turn.answer !== "string")) continue;
+    const at = typeof turn.at === "string" ? Date.parse(turn.at) : NaN;
+    if (Number.isFinite(at)) {
+      const date = dayFormat.format(at);
+      if (date !== day) messages.push({role: "day", content: date, restored: true});
+      day = date;
+    }
     if (turn.status === "off_topic") {
       messages.push({role: "user", content: turn.question, offTopic: true, restored: true}, {role: "warning", content: offTopicNote, restored: true});
     } else {
@@ -46,7 +52,7 @@ function useHistory(url, restore) {
     const request = new AbortController();
     fetch(url, {credentials: "same-origin", signal: request.signal})
       .then(response => response.ok ? response.json() : null)
-      .then(result => result?.threads && restore(result.threads))
+      .then(result => !request.signal.aborted && result?.threads && restore(result.threads))
       .catch(() => {});
     return () => request.abort();
   }, [url, restore]);
@@ -69,8 +75,8 @@ function useAssistantStatus(visible) {
 
 // The conversations, one for each question or material, and sending them to the server.
 function useChats(setStatus) {
-  const [threads, setThreads] = useState({});
-  const [drafts, setDrafts] = useState({});
+  const [threads, setThreads] = useState(newChatMap);
+  const [drafts, setDrafts] = useState(newChatMap);
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState(null);
   const controller = useRef(null);
@@ -86,13 +92,13 @@ function useChats(setStatus) {
     const messages = [...history.slice(1 - MAX_HISTORY_MESSAGES)
       .map(message => ({role: message.role, content: message.content.slice(0, HISTORY_ANSWER_LENGTH), ...(message.sig ? {sig: message.sig} : {})})),
     {role: "user", content}];
-    const update = change => setThreads(all => ({...all, [id]: change(all[id] ?? [])}));
+    const update = change => setThreads(all => setChatValue(all, id, change(all[id] ?? [])));
     // After an earlier day's conversation, today's questions go under today's date.
     const today = dayFormat.format(new Date());
     const lastDay = (threads[id] ?? []).findLast(message => message.role === "day")?.content;
     const opening = [...(lastDay && lastDay !== today ? [{role: "day", content: today}] : []), ...(notice ? [{role: "notice", content: notice}] : [])];
     update(thread => [...thread, ...opening, {role: "user", content}, {role: "assistant", content: ""}]);
-    setDrafts(all => ({...all, [id]: ""}));
+    setDrafts(all => setChatValue(all, id, ""));
     setError(null);
     setBusy(id);
     const request = new AbortController();
@@ -140,7 +146,7 @@ function useChats(setStatus) {
       if (!answer) {
         // Nothing came back: the question goes back into the box to send again.
         update(thread => thread.slice(0, -2 - opening.length));
-        setDrafts(all => ({...all, [id]: all[id] || content}));
+        setDrafts(all => setChatValue(all, id, all[id] || content));
       }
       if (!stopped) setError({id, message: failure instanceof Failure ? failure.message : "AI 도우미에 연결하지 못했어요. 인터넷 연결을 확인해 주세요."});
     } finally {
@@ -151,14 +157,18 @@ function useChats(setStatus) {
 
   // Earlier conversations from the server, for the chats with nothing in them yet.
   const restore = useCallback(saved => setThreads(all => {
-    const next = {...all};
-    for (const [id, turns] of Object.entries(saved)) if (!next[id]?.length && turns.length) next[id] = historyMessages(turns);
+    const next = newChatMap(all);
+    for (const [id, turns] of Object.entries(saved)) {
+      if (Object.hasOwn(all, id) || !Array.isArray(turns)) continue;
+      const messages = historyMessages(turns);
+      if (messages.length) next[id] = messages;
+    }
     return next;
   }), []);
 
   // Clearing a chat also takes it out of the earlier conversations shown next time (`url`).
   async function clear(id, url) {
-    setThreads(all => ({...all, [id]: []}));
+    setThreads(all => setChatValue(all, id, []));
     setError(null);
     try {
       const response = await fetch(url, {method: "DELETE", credentials: "same-origin"});
@@ -171,7 +181,7 @@ function useChats(setStatus) {
   return {
     threads, drafts, busy, error, setError, send, restore, clear,
     stop: () => controller.current?.abort(),
-    setDraft: (id, text) => setDrafts(all => ({...all, [id]: text})),
+    setDraft: (id, text) => setDrafts(all => setChatValue(all, id, text)),
   };
 }
 
@@ -224,6 +234,7 @@ export function AiAssistantProvider({exam, attempt, endpoint, children, askable 
   const panel = usePanel();
   const {show} = panel;
   const [questionId, setQuestionId] = useState(null);
+  const followPage = useRef(true);
 
   const available = visible && Boolean(status?.available);
   const route = `${endpoint}/attempts/${attempt.id}/assistant`;
@@ -238,20 +249,23 @@ export function AiAssistantProvider({exam, attempt, endpoint, children, askable 
 
   // The launcher opens the chat on the question being looked at; a button, on its own question.
   const ask = useCallback((id, from) => {
+    followPage.current = id == null;
     const chosen = id ?? questionInView(canAsk);
     if (chosen) setQuestionId(chosen);
     setError(null);
     show(from);
   }, [canAsk, setError, show]);
 
-  // Until a conversation starts, the chat follows the page as the student scrolls to another question.
-  const fresh = Boolean(current) && !chats.threads[current.id]?.some(message => !message.restored) && !chats.drafts[current.id] && !chats.busy;
+  // An empty chat opened from the launcher can follow the paper until its question is chosen.
+  const fresh = Boolean(current) && !chats.threads[current.id]?.length && !chats.drafts[current.id] && !chats.busy;
   useEffect(() => {
     if (!panel.open || !fresh) return undefined;
     let frame = 0;
-    const follow = () => {
+    const follow = event => {
+      if (!followPage.current || event.target.closest?.(".qb-ai-panel")) return;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
+        if (!followPage.current) return;
         const id = questionInView(canAsk);
         if (id) setQuestionId(id);
       });
@@ -279,6 +293,7 @@ export function AiAssistantProvider({exam, attempt, endpoint, children, askable 
       return;
     }
     chats.setDraft(current.id, "");
+    followPage.current = false;
     setQuestionId(target.id);
     chats.send(target.id, text, route, {questionId: target.id}, `${targetNumber}번 문항으로 바꿔서 물어볼게요.`);
   }
@@ -294,7 +309,11 @@ export function AiAssistantProvider({exam, attempt, endpoint, children, askable 
       onClear={() => chats.clear(current.id, `${route}?question=${encodeURIComponent(current.id)}`)}
       picker={<label className="qb-ai-question">
         <span className="qb-visually-hidden">물어볼 문항</span>
-        <select value={current.id} onChange={event => { setQuestionId(event.target.value); setError(null); }}>
+        <select value={current.id} onChange={event => {
+          followPage.current = false;
+          setQuestionId(event.target.value);
+          setError(null);
+        }}>
           {questions.map(item => <option key={item.id} value={item.id}>
             {questionNumber(item, exam.questions.indexOf(item))}번 문항{chats.threads[item.id]?.some(message => message.role === "user") ? " · 대화 있음" : ""}
           </option>)}
@@ -396,12 +415,13 @@ function ChatPanel({open, chatId, chats, status, picker, topic, welcome, notes, 
 
   // On a phone the keyboard would cover the answers, so the box is focused only with a mouse or pen.
   useEffect(() => {
-    if (!open) return;
-    if (window.matchMedia?.("(pointer: coarse)").matches) panel.current?.focus();
-    else input.current?.focus();
+    if (!open || panel.current?.contains(document.activeElement)) return;
+    if (window.matchMedia?.("(pointer: coarse)").matches) panel.current?.focus({preventScroll: true});
+    else input.current?.focus({preventScroll: true});
   }, [open, chatId]);
 
   // Follows the answer as it streams, unless the student has scrolled up to read.
+  useEffect(() => { pinned.current = true; }, [chatId]);
   useEffect(() => {
     const box = log.current;
     if (box && pinned.current) box.scrollTop = box.scrollHeight;

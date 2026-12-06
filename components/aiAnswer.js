@@ -10,6 +10,7 @@ const tableRow = line => /^\s*\|/.test(line);
 const quoteLine = line => /^\s{0,3}>/.test(line);
 const indentOf = line => /^\s*/.exec(line)[0].replace(/\t/g, "    ").length;
 const ordered = marker => /\d/.test(marker);
+const maxBlockDepth = 24;
 
 // GPT-style models put math in \( \) and \[ \]; the exam markup reads $ and $$.
 export function normalizeAnswer(text) {
@@ -25,7 +26,7 @@ function dedent(lines) {
   return lines.map(line => line.replace(/\t/g, "    ").slice(Number.isFinite(indent) ? indent : 0));
 }
 
-function readList(lines, start) {
+function readList(lines, start, depth) {
   const first = itemPattern.exec(lines[start]);
   const indent = indentOf(lines[start]);
   const list = {type: "list", ordered: ordered(first[2]), start: Number.parseInt(first[2], 10) || 1, items: []};
@@ -54,14 +55,16 @@ function readList(lines, start) {
       index += 1;
     } else break;
   }
-  for (const item of list.items) item.children = item.rest.length ? parseBlocks(dedent(item.rest)) : [];
+  for (const item of list.items) item.children = item.rest.length ? parseBlocks(dedent(item.rest), depth + 1) : [];
   return [list, index];
 }
 
 const cells = line => line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(cell => cell.trim());
 const separator = row => row.length > 0 && row.every(cell => /^:?-{2,}:?$/.test(cell));
 
-export function parseBlocks(lines) {
+export function parseBlocks(lines, depth = 0) {
+  // Keep deeply nested content readable without exhausting the stack when a saved answer opens.
+  if (depth >= maxBlockDepth) return [{type: "paragraph", text: lines.join("\n")}];
   const blocks = [];
   let index = 0;
   while (index < lines.length) {
@@ -100,11 +103,11 @@ export function parseBlocks(lines) {
     if (quoteLine(line)) {
       const body = [];
       while (index < lines.length && quoteLine(lines[index])) body.push(lines[index++].replace(/^\s{0,3}>\s?/, ""));
-      blocks.push({type: "quote", children: parseBlocks(body)});
+      blocks.push({type: "quote", children: parseBlocks(body, depth + 1)});
       continue;
     }
     if (itemPattern.test(line)) {
-      const [list, next] = readList(lines, index);
+      const [list, next] = readList(lines, index, depth);
       blocks.push(list);
       index = next;
       continue;
