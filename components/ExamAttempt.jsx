@@ -199,7 +199,8 @@ export function GradedQuestionNumber({number, score, points, flagged = false}) {
   </span> : markedNumber;
 }
 
-export function ReviewedQuestion({question, answer, answerLabel = "내 답안", grade, number, passage, instruction, pdf, reviewNotes, inlinePassageId}) {
+export function ReviewedQuestion({question, answer: submitted, answerLabel = "내 답안", grade, number, passage, instruction, pdf, reviewNotes, inlinePassageId}) {
+  const answer = typeof submitted === "string" || Array.isArray(submitted) ? submitted : undefined;
   const questionInk = !pdf && reviewNotes ? readReviewedInk(reviewNotes.storage, `${reviewNotes.attemptId}:sheet:${question.id}`) : null;
   const memo = reviewNotes?.storage.getItem(`qb:exam-memo:${reviewNotes.attemptId}:${question.id}`)?.slice(0, 6000);
   const choice = ["single", "multiple"].includes(question.type) && question.choices?.length > 0;
