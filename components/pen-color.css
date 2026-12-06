@@ -13,6 +13,9 @@
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
+  right: auto;
+  bottom: auto;
+  margin: 0;
   z-index: 20;
   display: flex;
   flex-wrap: wrap;
@@ -23,8 +26,9 @@
   border-radius: 10px;
   background: var(--paper);
   box-shadow: 0 10px 26px -10px rgb(20 24 31 / .35);
+  overflow-y: auto;
 }
-.qb-pen-color-list[data-above] { top: auto; bottom: calc(100% + 6px); }
+.qb-pen-color-list[data-top-layer] { position: fixed; }
 .qb-pen-color-option {
   display: grid;
   place-items: center;
@@ -36,8 +40,17 @@
   border-radius: 8px;
   background: transparent;
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
 }
-.qb-pen-color-option:hover { background: var(--canvas); }
+.qb-pen-color-option .qb-pen-swatch { pointer-events: none; }
+@media (hover: hover) {
+  .qb-pen-color-option:hover { background: var(--canvas); }
+}
+@media (any-pointer: coarse) {
+  .qb-pen-color-option { width: 44px; height: 44px; }
+}
 .qb-pen-color-option:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .qb-pen-color-option .qb-pen-swatch { width: 22px; height: 22px; }
 .qb-pen-color-option[aria-pressed="true"] .qb-pen-swatch { box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--qb-pen); }

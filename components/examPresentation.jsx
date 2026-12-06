@@ -79,11 +79,14 @@ const subscriptStyle = {display: "inline-block", whiteSpace: "nowrap", textInden
 const subscriptDigitsStyle = {fontFamily: '"STIX Two Math", serif'};
 const subscriptParts = new RegExp(`([₀-₉]+|${subscriptGap}+)`, "u");
 const conjoiningHangul = /[\u1100-\u11ff\u302e-\u302f\ua960-\ua97c\ud7b0-\ud7c6\ud7cb-\ud7fb]/u;
+const hanRuns = /((?:\p{Script=Han}[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]*)+)/gu;
 
 // A precomposed syllable can take an archaic final or tone mark, so the whole text run
 // must be able to use one face. Keep the text itself intact for copying and saved highlights.
 function textRun(value, key, leading = null) {
-  return <span key={key} className={conjoiningHangul.test(value) ? "qb-exam-old-hangul" : undefined}>{leading}{value}</span>;
+  const parts = value.split(hanRuns);
+  return <span key={key} className={conjoiningHangul.test(value) ? "qb-exam-old-hangul" : undefined}>{leading}{parts.map((part, index) =>
+    index % 2 ? <span className="qb-exam-han" key={index}>{part}</span> : part)}</span>;
 }
 
 // `paras` sets the lines inside a [A] region as the passage's own paragraphs.

@@ -846,6 +846,11 @@ html[data-motion=reduce] :is(.qb-exam-retry-feedback h4 svg, .qb-exam-retry-meda
   letter-spacing: -.022em;
 }
 :is(.qb-exam-stem, .qb-reading-content, .qb-exam-attempt-choices label, .qb-exam-preview-choices li) .qb-exam-text.qb-exam-latin { text-justify: inter-word; letter-spacing: 0; }
+/* Justification can spread adjacent Han characters across a short line. Keep their natural
+   spacing and let unspaced Han text wrap without changing where Korean words break. */
+:is(.qb-exam-stem, .qb-reading-content, .qb-exam-attempt-choices label, .qb-exam-preview-choices li)
+  :is(.qb-exam-text:not(.qb-exam-paras), .qb-exam-para, .qb-exam-box > div):has(.qb-exam-han) { text-align: start; }
+.qb-exam-text .qb-exam-han { word-break: normal; }
 .qb-reading-content .qb-exam-para { text-wrap: pretty; }
 :is(.qb-exam-stem, .qb-reading-content, .qb-exam-attempt-choices, .qb-exam-preview-choices, .qb-exam-sheet-body dd, .qb-exam-retry-feedback dd) strong {
   font-family: var(--exam-sans);
