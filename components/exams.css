@@ -1060,9 +1060,16 @@ html[data-motion=reduce] .qb-exam-ai-writing { animation: none; }
 .qb-exam-rubric { display: grid; gap: 4px; padding: 10px 12px; border-left: 3px solid var(--exam-practice-border); background: var(--exam-canvas); border-radius: 0 8px 8px 0; font-size: 14px; white-space: pre-wrap; }
 .qb-exam-rubric strong { font-size: 12.5px; color: var(--exam-practice); }
 
-/* Graded results: a red-pencil circle or cross over the question number, as a teacher marks a paper. */
+/* Graded results: a red-pencil circle or cross with a handwritten reminder beside flagged questions. */
+@font-face {
+  font-family: 'QB Pencil Note';
+  src: url('./fonts/qb-pencil-note.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
 .qb-exam-review-number { position: relative; display: inline-block; }
-.qb-exam-pencil-mark { color: #e02b22; mix-blend-mode: multiply; pointer-events: none; }
+.qb-exam-pencil-mark, .qb-exam-review-star-label { color: #e02b22; mix-blend-mode: multiply; }
+.qb-exam-pencil-mark { pointer-events: none; }
 .qb-exam-grade-mark {
   position: absolute; top: 50%; left: 50%; width: 3.8em; height: 3.8em; overflow: visible;
   transform: translate(-50%, -50%) rotate(-6deg);
@@ -1071,6 +1078,12 @@ html[data-motion=reduce] .qb-exam-ai-writing { animation: none; }
 .qb-exam-review-star {
   display: inline-block; width: 1.6em; height: 1.6em; margin-inline-start: .26em; vertical-align: -.37em;
   transform: rotate(7deg);
+}
+.qb-exam-review-star-label {
+  display: inline-block; margin-inline-start: .12em; vertical-align: -.03em;
+  font: 400 1.26em/1.15 'QB Pencil Note', var(--exam-sans);
+  text-shadow: .25px .25px .3px rgb(224 43 34 / .28);
+  transform: rotate(-4deg);
 }
 .qb-exam-review-number:has(.qb-exam-grade-mark) + .qb-exam-review-star { margin-inline-start: 1.3em; }
 .qb-exam-pencil-mark path { fill: none; stroke: currentColor; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round;

@@ -160,7 +160,8 @@ function ExplanationRow({question, label = "해설"}) {
 
 function PencilMark({className, label, children}) {
   const id = useId().replace(/[^\w-]/g, "");
-  return <svg className={`qb-exam-pencil-mark ${className}`} viewBox="0 0 64 64" role="img" aria-label={label}>
+  return <svg className={`qb-exam-pencil-mark ${className}`} viewBox="0 0 64 64"
+    role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
     <defs>
       {/* A pencil line is a little uneven and grainy, not a clean vector stroke. */}
       <filter id={`${id}-pencil`} x="-15%" y="-15%" width="130%" height="130%">
@@ -193,9 +194,10 @@ export function GradedQuestionNumber({number, score, points, flagged = false}) {
   const correct = value === points;
   const markedNumber = <span className="qb-exam-review-number">{number}{graded && <GradeMark key={correct ? "correct" : "wrong"} correct={correct} />}</span>;
   return flagged ? <span className="qb-exam-review-flagged">{markedNumber}
-    <PencilMark className="qb-exam-review-star" label="다시 볼 문항">
+    <PencilMark className="qb-exam-review-star">
       <path pathLength="1" d="M30.5 7.5L38.5 24L56 26L42 37.5L46.5 55L31 45.5L15.5 55.5L19 37.8L6.5 26L24 23.8L31 7" />
     </PencilMark>
+    <span className="qb-exam-review-star-label">다시 볼 문항</span>
   </span> : markedNumber;
 }
 
