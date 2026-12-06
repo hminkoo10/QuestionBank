@@ -7,6 +7,7 @@ import "@fontsource-variable/noto-serif-kr";
 import "@fontsource/stix-two-math/latin-400.css";
 // The code face; Korean in strings and comments falls back to the site's Noto Sans KR.
 import "@fontsource-variable/jetbrains-mono";
+import "./old-hangul.css";
 import {codeBlockInfo, codeLines} from "../lib/code-highlight.js";
 import ReadingPassage, {InkSurface, ReviewInkSurface, readReviewedInk} from "./ReadingPassage.jsx";
 import {reducedMotion} from "./motion.js";
@@ -77,6 +78,13 @@ function CodeBlock({info, value}) {
 const subscriptStyle = {display: "inline-block", whiteSpace: "nowrap", textIndent: 0};
 const subscriptDigitsStyle = {fontFamily: '"STIX Two Math", serif'};
 const subscriptParts = new RegExp(`([₀-₉]+|${subscriptGap}+)`, "u");
+const conjoiningHangul = /[\u1100-\u11ff\u302e-\u302f\ua960-\ua97c\ud7b0-\ud7c6\ud7cb-\ud7fb]/u;
+
+// A precomposed syllable can take an archaic final or tone mark, so the whole text run
+// must be able to use one face. Keep the text itself intact for copying and saved highlights.
+function textRun(value, key, leading = null) {
+  return <span key={key} className={conjoiningHangul.test(value) ? "qb-exam-old-hangul" : undefined}>{leading}{value}</span>;
+}
 
 // `paras` sets the lines inside a [A] region as the passage's own paragraphs.
 function markupNode(token, key, paras = false) {
@@ -104,7 +112,7 @@ function markupNode(token, key, paras = false) {
     case "code": return <code key={key}>{token.value}</code>;
     case "underline": return <u key={key}>{markupNodes(token.children)}</u>;
     case "bold": return <strong key={key}>{markupNodes(token.children)}</strong>;
-    default: return <span key={key}>{token.value}</span>;
+    default: return textRun(token.value, key);
   }
 }
 
@@ -115,7 +123,7 @@ const hiddenBreak = <span className="qb-exam-math-break">{"\n"}</span>;
 
 function markupNodes(tokens, offset = 0) {
   return tokens.map((token, index) => breakAfterMath(token, tokens[index - 1])
-    ? <span key={offset + index}>{hiddenBreak}{token.value.slice(1)}</span>
+    ? textRun(token.value.slice(1), offset + index, hiddenBreak)
     : markupNode(token, offset + index));
 }
 
@@ -157,7 +165,7 @@ function paragraphNodes(tokens) {
         if (!part) return;
         // A line the author started with spaces keeps them instead of the indent.
         if (!line.length && /^[\s\u3000]/.test(part)) flush = true;
-        line.push(<span key={key++}>{part}</span>);
+        line.push(textRun(part, key++));
       });
     } else if (isBlock(token)) {
       close(true);
