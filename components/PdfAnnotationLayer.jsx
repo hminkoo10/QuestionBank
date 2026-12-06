@@ -19,6 +19,14 @@ const Note = memo(function Note({stroke, height}) {
   />;
 });
 
+export function PdfAnnotationDisplay({aspect, strokes}) {
+  if (!strokes.length) return null;
+  const height = viewWidth * aspect;
+  return <svg className="qb-exam-pdf-notes" aria-hidden="true" data-tool="pan" viewBox={`0 0 ${viewWidth} ${height}`} preserveAspectRatio="none">
+    {strokes.map(stroke => <Note key={stroke.id} stroke={stroke} height={height} />)}
+  </svg>;
+}
+
 // A new pen stroke takes the pen colour `color`, a highlighter stroke `highlightColor`. Two fingers
 // scroll the PDF while a tool is on; once a stylus has written, one finger scrolls too (see touchInk.js).
 export default function PdfAnnotationLayer({noteKey, history, aspect, tool, color, highlightColor, loading, undoRef, onUndo, onStored}) {

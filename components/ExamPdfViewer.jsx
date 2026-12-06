@@ -3,10 +3,10 @@
 import { Fragment, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { ChevronLeft, ChevronRight, Download, Eraser, FileText, Hand, Highlighter, Minus, PenLine, Plus, Redo2, Undo2 } from 'lucide-react';
-import PdfAnnotationLayer from './PdfAnnotationLayer.jsx';
+import PdfAnnotationLayer, { PdfAnnotationDisplay } from './PdfAnnotationLayer.jsx';
 import PenColorPicker from './PenColorPicker.jsx';
 import { DEFAULT_HIGHLIGHT_COLOR, DEFAULT_PEN_COLOR, HIGHLIGHT_COLORS, readSavedHighlightColor, readSavedPenColor, saveHighlightColor, savePenColor } from './inkColors.js';
-import { annotationStorageKey } from './pdfAnnotations.js';
+import { annotationStorageKey, readPageNotes } from './pdfAnnotations.js';
 import { attemptShortcut, isTypingTarget } from './examShortcuts.js';
 import FingerInkToggle from './FingerInkToggle.jsx';
 import { holdStylus, notePen, startOn, stylusStarts } from './touchInk.js';
@@ -22,7 +22,7 @@ const noteOptions = [
 ];
 
 // controlRef lets the attempt screen drive the note tools with its window-wide shortcuts.
-export default function ExamPdfViewer({ url, requestedPage, jumpKey, title = '문제지 PDF', annotationKey, controlRef }) {
+export default function ExamPdfViewer({ url, requestedPage, jumpKey, title = '문제지 PDF', annotationKey, reviewNotes, controlRef }) {
   const [pdfDocument, setDocument] = useState(null);
   const [page, setPage] = useState(1);
   const [pageInput, setPageInput] = useState('1');
@@ -49,6 +49,7 @@ export default function ExamPdfViewer({ url, requestedPage, jumpKey, title = '�
   const sheet = useRef(null);
   const pages = pdfDocument?.numPages ?? 0;
   const noteKey = annotationKey && rendered ? annotationStorageKey(annotationKey, rendered.page) : null;
+  const reviewStrokes = reviewNotes && rendered ? readPageNotes(reviewNotes.storage, annotationStorageKey(reviewNotes.attemptId, rendered.page)) : null;
   const canUndo = noteKey && undoState?.key === noteKey && undoState.enabled;
   const canRedo = noteKey && undoState?.key === noteKey && undoState.redo;
   const notesReady = Boolean(noteKey) && !loadingPage;
@@ -208,13 +209,13 @@ export default function ExamPdfViewer({ url, requestedPage, jumpKey, title = '�
   // A stylus dragging over the page writes instead of scrolling it.
   useEffect(() => {
     const node = sheet.current;
-    if (!node) return;
+    if (!annotationKey || !node) return;
     node.addEventListener('touchstart', holdStylus, { passive: false });
     return () => node.removeEventListener('touchstart', holdStylus);
-  }, []);
+  }, [annotationKey]);
 
   function beginPan(event) {
-    notePen(event);
+    if (annotationKey) notePen(event);
     // A stylus put down while the move tool is on switches to the pen and writes at once.
     if (tool === 'pan' && notesReady && stylusStarts(event)) {
       const layer = event.currentTarget.querySelector(':scope > .qb-exam-pdf-notes');
@@ -326,6 +327,7 @@ export default function ExamPdfViewer({ url, requestedPage, jumpKey, title = '�
             <div ref={canvasMount} />
             {noteKey && <PdfAnnotationLayer key={noteKey} noteKey={noteKey} history={notesHistory} aspect={rendered.aspect}
               tool={tool} color={penColor} highlightColor={highlightColor} loading={loadingPage} undoRef={undoNotes} onUndo={setUndoState} onStored={setStorageState} />}
+            {reviewStrokes && <PdfAnnotationDisplay aspect={rendered.aspect} strokes={reviewStrokes} />}
           </div>
         </div>
       </div>

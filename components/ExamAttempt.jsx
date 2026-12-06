@@ -1,14 +1,14 @@
 "use client";
 
-import {useCallback, useEffect, useEffectEvent, useId, useRef, useState, useSyncExternalStore} from "react";
+import {useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import {ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, CircleCheck, CircleX, ClipboardList, Clock3, Columns2, Eye, Flag, ListRestart, Maximize, Minimize, RotateCcw, Rows2, Save, X} from "lucide-react";
 import {useUnsavedWarning} from "./workspaceNavigation.js";
 import ExamPdfViewer from "./ExamPdfViewer.jsx";
 import ExamAiGradingStatus from "./ExamAiGradingStatus.jsx";
-import {NoteToolbar, PassageToolsContext} from "./ReadingPassage.jsx";
+import {NoteToolbar, PassageToolsContext, readReviewedInk} from "./ReadingPassage.jsx";
 import {BASE_READING_SIZE, createPassageTools} from "./passageInk.js";
 import {attemptShortcut, isTypingTarget} from "./examShortcuts.js";
-import {AnswerText, ChoiceLegend, KeyText, CountUp, ExamText, NUMBERS, PdfLinks, QuestionBody, TYPES, choiceLayout, choiceText, examPdfUrl, method, passageInstruction, questionNumber} from "./examPresentation";
+import {AnswerText, ChoiceLegend, KeyText, CountUp, ExamText, NUMBERS, PdfLinks, QuestionBody, TYPES, choiceLayout, choiceText, examPdfUrl, method, passageInstruction, questionNumber, repeatedInlinePassageId} from "./examPresentation";
 import ExamRetry, {PracticeRestartButton, RetryLauncher} from "./ExamRetry.jsx";
 import {AiAssistantProvider, AskAiButton, useAiAssistant} from "./AiAssistant.jsx";
 import {clearNotes, collectNotes, flagsKey, markSynced, restoreWorkspace, workspaceText} from "./attemptWorkspace.js";
@@ -191,14 +191,20 @@ export function GradedQuestionNumber({number, score, points}) {
   return <span className="qb-exam-review-number">{number}{graded && <GradeMark key={correct ? "correct" : "wrong"} correct={correct} />}</span>;
 }
 
-export function ReviewedQuestion({question, answer, answerLabel = "내 답안", grade, number, passage, instruction, pdf}) {
+export function ReviewedQuestion({question, answer, answerLabel = "내 답안", grade, number, passage, instruction, pdf, reviewNotes, inlinePassageId}) {
+  const questionInk = !pdf && reviewNotes ? readReviewedInk(reviewNotes.storage, `${reviewNotes.attemptId}:sheet:${question.id}`) : null;
+  const memo = reviewNotes?.storage.getItem(`qb:exam-memo:${reviewNotes.attemptId}:${question.id}`)?.slice(0, 6000);
+  const choice = ["single", "multiple"].includes(question.type) && question.choices?.length > 0;
   return <div className="qb-exam-sheet-body">
-    <QuestionBody question={question} passage={passage} number={number} instruction={instruction}>
-      {["single", "multiple"].includes(question.type) && question.choices?.length > 0 &&
+    <QuestionBody question={question} passage={passage} number={number} instruction={instruction} reviewNotes={reviewNotes} inlinePassageId={inlinePassageId} questionInk={questionInk}>
+      {questionInk ? <fieldset className="qb-exam-answer-field" disabled>
+        <AnswerInput question={question} answer={answer} checked />
+      </fieldset> : choice &&
         <ChoiceInput question={question} answer={answer} setAnswer={() => {}} pdf={pdf} checked />}
     </QuestionBody>
     <dl>
       <div><dt>{answerLabel}</dt><dd><AnswerText question={question} answer={answer} /></dd></div>
+      {memo && <div><dt>내 메모</dt><dd>{memo}</dd></div>}
       {question.correct?.length > 0 && <div><dt>정답</dt><dd><KeyText question={question} /></dd></div>}
       {grade?.feedback && <div><dt>{grade.ai ? "AI 피드백" : "피드백"}</dt><dd><ExamText>{grade.feedback}</ExamText></dd></div>}
       <ExplanationRow question={question} label={question.type === "essay" ? "모범 답안" : "해설"} />
@@ -211,20 +217,38 @@ export function AttemptReview(props) {
   const [fresh, setFresh] = useState(null);
   const current = fresh?.attempt.id === props.attempt.id ? fresh : props;
   const {attempt, exam} = current;
-  const path = props.endpoint && `${props.endpoint}/attempts/${attempt.id}`;
+  const hasWorkspace = Object.hasOwn(attempt, "workspace");
+  const path = props.endpoint && `${props.endpoint}/attempts/${attempt.id}${hasWorkspace ? "?workspace=0" : ""}`;
   useGradePolling(path, hasPendingGrading(attempt), async signal => {
     const response = await fetch(path, {credentials: "same-origin", cache: "no-store", signal});
     return response.ok ? response.json() : null;
   }, result => {
-    if (result.attempt && result.exam) setFresh(result);
+    if (!result.attempt || !result.exam) return;
+    const nextAttempt = hasWorkspace && !Object.hasOwn(result.attempt, "workspace")
+      ? {...result.attempt, workspace: attempt.workspace} : result.attempt;
+    setFresh({...result, attempt: nextAttempt});
   });
   return <AiAssistantProvider exam={exam} attempt={attempt} endpoint={props.endpoint}><ReviewScreen {...props} exam={exam} attempt={attempt} /></AiAssistantProvider>;
+}
+
+function useReviewNotes(attempt) {
+  const own = Object.hasOwn(attempt, "workspace");
+  const saved = attempt.workspace;
+  const id = attempt.id;
+  const [legacy, setLegacy] = useState(null);
+  useEffect(() => {
+    if (!own || saved) return;
+    try { setLegacy({id, notes: collectNotes(window.localStorage, id)}); } catch {}
+  }, [own, saved, id]);
+  const notes = own ? saved?.notes ?? (!saved && legacy?.id === id ? legacy.notes : null) : null;
+  return useMemo(() => notes && ({attemptId: id, storage: {getItem: key => Object.hasOwn(notes, key) ? notes[key] : null}}), [notes, id]);
 }
 
 function ReviewScreen({exam, attempt, endpoint, onBack}) {
   const [mistakes, setMistakes] = useState(false);
   const [showOriginal, setShowOriginal] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const reviewNotes = useReviewNotes(attempt);
   const grades = attempt.grades ?? {};
   const visible = attempt.resultsVisible;
   const practice = exam.settings?.mode === "practice";
@@ -255,7 +279,7 @@ function ReviewScreen({exam, attempt, endpoint, onBack}) {
       <button type="button" className="qb-exam-button" aria-expanded={showOriginal} onClick={() => setShowOriginal(value => !value)}>
         {showOriginal ? "문제지와 필기 닫기" : "문제지와 필기 보기"}
       </button>
-      {showOriginal && <ExamPdfViewer url={examPdfUrl(endpoint, "question", attempt.id)} annotationKey={attempt.id} />}
+      {showOriginal && <ExamPdfViewer url={examPdfUrl(endpoint, "question", attempt.id)} reviewNotes={reviewNotes} />}
     </>}
     {attempt.codeGrading && <p className="qb-exam-panel qb-exam-code-grading-note" role="status"><Clock3 size={17} aria-hidden="true" /> 코드 답안을 자동으로 채점하고 있어요.{visible && " 채점이 끝나면 여기에 점수가 표시돼요."}</p>}
     <ExamAiGradingStatus active={visible && attempt.aiGrading} detail="채점이 끝나면 서술형 점수와 피드백을 여기에 표시해요." />
@@ -281,7 +305,8 @@ function ReviewScreen({exam, attempt, endpoint, onBack}) {
               <span className={isMissed(question) ? "qb-exam-tag qb-exam-tag-danger" : "qb-exam-tag"}>{completed ? `${grade.score} / ${question.points}점` : attempt.aiGrading && question.type === "essay" ? "AI 채점 중" : "채점 대기"}</span>
             </span></div>
             <ReviewedQuestion question={question} answer={attempt.answers?.[question.id]} grade={grade} number={questionNumber(question, index)}
-              passage={passage} instruction={passage && passageInstruction(exam.questions, question.passageId)} pdf={exam.format === "pdf"} />
+              passage={passage} instruction={passage && passageInstruction(exam.questions, question.passageId)} pdf={exam.format === "pdf"}
+              reviewNotes={reviewNotes} inlinePassageId={reviewNotes && repeatedInlinePassageId(exam.questions, question)} />
           </article>;
         })}
       </section>
@@ -392,9 +417,7 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   const answerEndpoint = `${endpoint}/attempts/${attempt.id}`;
   const question = exam.questions[current];
   const sharedPassage = exam.format === "pdf" || !question ? null : exam.passages.find(passage => passage.id === question.passageId) ?? null;
-  const inlinePassageMatches = exam.format !== "pdf" && question?.passage?.trim()
-    ? exam.questions.filter(item => item.passage === question.passage) : [];
-  const inlinePassageId = inlinePassageMatches.length > 1 ? inlinePassageMatches[0].id : null;
+  const inlinePassageId = exam.format !== "pdf" ? repeatedInlinePassageId(exam.questions, question) : null;
   // Wide screens set the passage beside the question; a tablet held upright, above it in a box of its own.
   const splitFits = wide || tablet;
   const split = splitFits && (splitChoice ?? touch) && Boolean(sharedPassage);
@@ -457,17 +480,29 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
     currentRef.current = current;
   }, [flags, current]);
 
+  const currentWorkspace = useCallback(() => {
+    try {
+      return {notes: collectNotes(localStorage, attempt.id), flags: flagsRef.current, position: currentRef.current};
+    } catch {
+      return null;
+    }
+  }, [attempt.id]);
+
+  const submissionData = useCallback(() => {
+    const workspace = currentWorkspace();
+    // Leave oversized notes in this browser and submit the answers with the last saved copy.
+    const fits = workspace && Object.keys(workspace.notes).length <= 2000 &&
+      new TextEncoder().encode(JSON.stringify(workspace)).byteLength <= 3 * 1024 * 1024;
+    return {answers: answersRef.current, ...(fits ? {workspace} : {})};
+  }, [currentWorkspace]);
+
   // Sends the notes, flags and current question to the account when they changed. Resolves
   // to whether the account has them.
   const syncNotes = useCallback(() => {
     const sync = async () => {
       if (finalizing.current) return true;
-      let workspace;
-      try {
-        workspace = {notes: collectNotes(localStorage, attempt.id), flags: flagsRef.current, position: currentRef.current};
-      } catch {
-        return false;
-      }
+      const workspace = currentWorkspace();
+      if (!workspace) return false;
       const text = workspaceText(workspace);
       if (text === workspaceSent.current) return true;
       try {
@@ -484,7 +519,7 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
     };
     syncing.current = syncing.current.then(sync);
     return syncing.current;
-  }, [answerEndpoint, api, attempt.id, markUnavailable]);
+  }, [answerEndpoint, api, attempt.id, currentWorkspace, markUnavailable]);
 
   // 임시저장: the answers and everything else on the screen go to the account at once, to go on
   // later or from another device.
@@ -515,6 +550,10 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
     return () => window.clearInterval(handle);
   }, [closed, syncNotes, autosave]);
 
+  useEffect(() => {
+    if (!closed && nearDeadline) syncNotes();
+  }, [closed, nearDeadline, syncNotes]);
+
   // 초기화: answers, notes and flags go and the attempt starts over; the time limit keeps running.
   async function reset() {
     if (resetting) return;
@@ -525,6 +564,10 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
       await saving.current;
       await syncing.current;
       const result = await api(`${answerEndpoint}/reset`, method("POST", {}));
+      if (result.attempt.status !== "active") {
+        setReview(result);
+        return;
+      }
       try {
         clearNotes(localStorage, attempt.id);
         sessionStorage.removeItem(flagsKey(attempt.id));
@@ -551,10 +594,8 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
     finalizing.current = true;
     try {
       await saving.current;
-      await syncing.current;
-      const result = await api(`${answerEndpoint}/restart`, method("POST", {answers: answersRef.current}));
+      const result = await api(`${answerEndpoint}/restart`, method("POST", submissionData()));
       try {
-        clearNotes(localStorage, attempt.id);
         sessionStorage.removeItem(flagsKey(attempt.id));
       } catch {}
       savedRevision.current = revision.current;
@@ -584,7 +625,7 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
     setError("");
     try {
       await saving.current;
-      const result = await api(`${answerEndpoint}/submit`, method("POST", {answers: answersRef.current}));
+      const result = await api(`${answerEndpoint}/submit`, method("POST", submissionData()));
       savedRevision.current = revision.current;
       setReview(result);
       setConfirm(false);
@@ -596,7 +637,7 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
     } finally {
       setSubmitting(false);
     }
-  }, [answerEndpoint, api, markUnavailable]);
+  }, [answerEndpoint, api, markUnavailable, submissionData]);
 
   async function check() {
     if (finalizing.current || checking || !question || isChecked) return;

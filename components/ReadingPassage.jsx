@@ -3,11 +3,11 @@
 import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { Eraser, Highlighter, Minus, MousePointer2, NotebookPen, PenLine, Plus, Redo2, TextSelect, Undo2 } from 'lucide-react';
-import PassageInkLayer from './PassageInkLayer.jsx';
+import PassageInkLayer, { PassageInkDisplay } from './PassageInkLayer.jsx';
 import PenColorPicker from './PenColorPicker.jsx';
 import FingerInkToggle from './FingerInkToggle.jsx';
 import { DEFAULT_HIGHLIGHT_COLOR, HIGHLIGHT_COLORS, isHighlightColor, readSavedHighlightColor, readSavedPenColor, saveHighlightColor, savePenColor } from './inkColors.js';
-import { INK_UNIT, READING_SIZES, createPassageTools, eraseMarksAlong, inkBoxWidth, inkHits, inkPoint, inkStorageKey, inkWidthChanged, readPassageInk, writePassageInk } from './passageInk.js';
+import { BASE_READING_SIZE, INK_UNIT, READING_SIZES, createPassageTools, eraseMarksAlong, inkBoxWidth, inkHits, inkPoint, inkStorageKey, inkWidthChanged, readPassageInk, writePassageInk } from './passageInk.js';
 import { fingerScrolls, holdStylus, notePen, startOn, stylusErases, stylusStarts } from './touchInk.js';
 import './reading-passage.css';
 
@@ -112,9 +112,9 @@ function highlightRanges(root, offsets) {
   });
 }
 
-function readSaved(key) {
+function readSaved(storage, key) {
   try {
-    const state = JSON.parse(localStorage.getItem(key));
+    const state = JSON.parse(storage.getItem(key));
     const marks = Array.isArray(state?.marks) ? state.marks.filter(mark =>
       Number.isSafeInteger(mark?.start) && Number.isSafeInteger(mark?.end) && mark.start >= 0 && mark.end > mark.start
     ).slice(0, markLimit).map(({ start, end, color }) => isHighlightColor(color) ? { start, end, color } : { start, end }) : [];
@@ -122,6 +122,27 @@ function readSaved(key) {
   } catch {
     return { note: '', marks: [] };
   }
+}
+
+export function readReviewedInk(storage, key) {
+  if (!storage || !key) return null;
+  const name = 'qb:exam-passage:' + key;
+  const { marks } = readSaved(storage, name);
+  const strokes = readPassageInk(storage, inkStorageKey(name));
+  return marks.length || strokes.length ? { marks, strokes } : null;
+}
+
+function useHighlightPaint(content, marks) {
+  useEffect(() => {
+    const owner = content.current;
+    if (!owner || !marks.length || !supportsHighlights()) return;
+    highlightRangesBySurface.set(owner, marks.flatMap(mark => highlightRanges(owner, [mark]).map(range => ({ color: markColor(mark), range }))));
+    paintHighlights();
+    return () => {
+      highlightRangesBySurface.delete(owner);
+      paintHighlights();
+    };
+  }, [content, marks]);
 }
 
 // The note tools of the attempt screen: one strip at the top of the question that works on every
@@ -237,6 +258,34 @@ function contentBottom(surface) {
 
 const scratchSize = { open: 240, room: 160, max: 4000 };
 
+export function ReviewInkSurface({ ink, className, scratch = false, children }) {
+  const content = useRef(null);
+  const [bottom, setBottom] = useState(0);
+  const size = BASE_READING_SIZE;
+  useHighlightPaint(content, ink.marks);
+  useLayoutEffect(() => {
+    const node = content.current;
+    if (!scratch || !node || !ink.strokes.length) return;
+    const measure = () => setBottom(contentBottom(node));
+    const resize = new ResizeObserver(measure);
+    measure();
+    for (const child of node.children) {
+      if (!child.matches('.qb-reading-ink, .qb-exam-scratch')) resize.observe(child);
+    }
+    return () => resize.disconnect();
+  }, [scratch, ink.strokes]);
+  const written = lowestInk(ink.strokes) * size / INK_UNIT - bottom;
+  const scratchHeight = scratch && written > 4 ? Math.min(scratchSize.max, Math.ceil(written + 24)) : 0;
+  const width = ink.strokes.at(-1)?.w;
+  const surface = <div ref={content} className={`qb-ink-surface qb-review-ink-surface ${className}`}
+    style={width ? { width: width * size / INK_UNIT, maxWidth: 'none' } : undefined}>
+    {children}
+    {scratchHeight > 0 && <div className="qb-exam-scratch" style={{ height: scratchHeight }}><span>풀이 공간</span></div>}
+    {ink.strokes.length > 0 && <PassageInkDisplay strokes={ink.strokes} size={size} />}
+  </div>;
+  return width ? <div className="qb-review-ink-scroll">{surface}</div> : surface;
+}
+
 // A box that takes pen and highlighter strokes and text marks, saved in this browser under
 // `storageKey`. Its contents scale with the shared text size, so strokes (stored in units of
 // that size) stay on their words; `label` names it in notices.
@@ -301,7 +350,7 @@ export function InkSurface({ storageKey, className, label = '지문', scratch = 
   }
 
   useEffect(() => {
-    const saved = readSaved(storage);
+    const saved = readSaved(window.localStorage, storage);
     noteRef.current = saved.note;
     let strokes = [];
     try { strokes = readPassageInk(window.localStorage, inkKey); } catch {}
@@ -321,16 +370,7 @@ export function InkSurface({ storageKey, className, label = '지문', scratch = 
   }, [supportsHighlight]);
 
   const shownMarks = erasingMarks ?? sheet.marks;
-  useEffect(() => {
-    if (!content.current || !supportsHighlight) return;
-    const owner = content.current;
-    highlightRangesBySurface.set(owner, shownMarks.flatMap(mark => highlightRanges(owner, [mark]).map(range => ({ color: markColor(mark), range }))));
-    paintHighlights();
-    return () => {
-      highlightRangesBySurface.delete(owner);
-      paintHighlights();
-    };
-  }, [supportsHighlight, shownMarks]);
+  useHighlightPaint(content, shownMarks);
 
   // Where each mark's text lies inside the ink layer's box `bounds`, in ink units.
   function markBoxes(bounds) {
@@ -431,22 +471,23 @@ export function InkSurface({ storageKey, className, label = '지문', scratch = 
 // With `storageKey` (the attempt screen) the text takes notes; the tools sit in the NoteToolbar
 // at the top of the question. Elsewhere (results, editor preview) only a text-size control shows,
 // unless `toolbar` is off.
-export default function ReadingPassage({ title, showTitle = false, instruction, className, storageKey, toolbar = true, children }) {
+export default function ReadingPassage({ title, showTitle = false, instruction, className, storageKey, reviewedInk, fixedSize = Boolean(reviewedInk), toolbar = true, children }) {
   const { tools, shared } = useTools();
-  const size = useSyncExternalStore(tools.subscribe, tools.size, tools.size);
-  useSavedReadingSize(tools, !shared);
+  const chosenSize = useSyncExternalStore(tools.subscribe, tools.size, tools.size);
+  const size = fixedSize ? BASE_READING_SIZE : chosenSize;
+  useSavedReadingSize(tools, !shared && !fixedSize);
   // The reading size is set on the whole passage so its title scales with the text.
   return (
     <aside className={'qb-exam-passage qb-reading-passage' + (className ? ' ' + className : '')} aria-label={title} style={{ '--qb-reading-size': size + 'px' }}>
       {instruction && <p className="qb-reading-instruction">{instruction}</p>}
       {!showTitle && <h4 className="qb-visually-hidden">{title}</h4>}
-      {toolbar && !storageKey && <div className="qb-reading-toolbar">
+      {toolbar && !storageKey && !fixedSize && <div className="qb-reading-toolbar">
         <div className="qb-exam-inline-actions qb-reading-view" role="group" aria-label="지문 읽기 도구">
           <ReadingSizeControl tools={tools} size={size} noun="지문 글자" />
         </div>
       </div>}
       {showTitle && <h4 className="qb-reading-title">{title}</h4>}
-      {storageKey
+      {reviewedInk ? <ReviewInkSurface ink={reviewedInk} className="qb-reading-content">{children}</ReviewInkSurface> : storageKey
         ? <InkSurface storageKey={storageKey} className="qb-reading-content">{children}</InkSurface>
         : <div className="qb-reading-content">{children}</div>}
     </aside>

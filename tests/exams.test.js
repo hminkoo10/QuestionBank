@@ -613,7 +613,8 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       const active = await start(classmate);
       const attemptPath = (id) => `${examPath}/attempts/${id}`;
       const pdfPath = (type, id) => `${examPath}/pdf?type=${type}&attemptId=${id}`;
-      await call(student, attemptPath(finished.id) + "/submit", "POST", {answers:{word:"tree"}});
+      const submittedNotes = {["qbank-pdf-notes-v1:" + finished.id + ":1"]:"[]"};
+      await call(student, attemptPath(finished.id) + "/submit", "POST", {answers:{word:"tree"}, workspace:{notes:submittedNotes}});
       await call(teacher, examPath + "/release", "POST");
       assert.equal((await call(student, attemptPath(finished.id))).attempt.score, 3);
 
@@ -666,15 +667,16 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       assert.deepEqual(Buffer.from(await (await download(classmate, pdfPath("question", active.id))).arrayBuffer()), originalPdf);
       const review = await call(student, attemptPath(finished.id));
       assert.deepEqual([review.attempt.version, review.attempt.resultsVisible, review.attempt.score], [finished.version, true, 3]);
+      assert.deepEqual(review.attempt.workspace.notes, submittedNotes);
       assert.deepEqual(Buffer.from(await (await download(student, pdfPath("answer", finished.id))).arrayBuffer()), answerPdf);
 
       const records = async () => (await query(`SELECT
         (SELECT count(*) FROM exams WHERE id=$1)::int AS exam,
         (SELECT count(*) FROM exam_versions WHERE exam_id=$1)::int AS versions,
         (SELECT count(*) FROM exam_attempts WHERE exam_id=$1)::int AS attempts,
-        (SELECT count(*) FROM exam_attempt_notes WHERE attempt_id=$2)::int AS notes,
-        (SELECT count(*) FROM exam_documents WHERE exam_id=$1)::int AS files`, [exam.id, active.id])).rows[0];
-      assert.deepEqual(await records(), {exam:1, versions:2, attempts:2, notes:1, files:3});
+        (SELECT count(*) FROM exam_attempt_notes WHERE attempt_id=ANY($2::uuid[]))::int AS notes,
+        (SELECT count(*) FROM exam_documents WHERE exam_id=$1)::int AS files`, [exam.id, [active.id, finished.id]])).rows[0];
+      assert.deepEqual(await records(), {exam:1, versions:2, attempts:2, notes:2, files:3});
       assert.deepEqual(await call(teacher, examPath, "DELETE"), {deleted:true});
       assert.deepEqual(await records(), {exam:0, versions:0, attempts:0, notes:0, files:0});
       await fails(() => call(teacher, examPath + "/results"), 404);
@@ -754,7 +756,10 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       const target = await start(student);
       const retained = await start(classmate);
       const staff = await start(teacher);
-      await call(student, attemptPath(target.id) + "/submit", "POST", {answers:{word:"tree"}});
+      const targetNotes = {["qb:exam-memo:" + target.id + ":word"]:"삭제할 제출 필기"};
+      await call(student, attemptPath(target.id) + "/notes", "PUT", {notes:targetNotes});
+      const done = await call(student, attemptPath(target.id) + "/submit", "POST", {answers:{word:"tree"}});
+      assert.deepEqual(done.attempt.workspace.notes, targetNotes);
       await call(classmate, attemptPath(retained.id) + "/submit", "POST", {answers:{word:"leaf"}});
       await fails(() => start(student), 409);
       const before = await call(teacher, examPath + "/results");
@@ -776,6 +781,7 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       assert.equal(await deleted.text(), "");
       await fails(() => remove(assistantTeacher, target.id), 404);
       await fails(() => call(student, attemptPath(target.id)), 404);
+      assert.equal((await query("SELECT 1 FROM exam_attempt_notes WHERE attempt_id=$1", [target.id])).rowCount, 0);
       const after = await call(teacher, examPath + "/results");
       assert.deepEqual(after.attempts.map(({id, score}) => [id, score]), [[retained.id, 0]]);
       assert.deepEqual(after.items.map(({gradedCount, correctCount, averageScore}) => [gradedCount, correctCount, averageScore]), [[1, 0, 0]]);
@@ -936,18 +942,32 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       await call(teacher, path + "/publish", "POST");
       const begun = await call(student, path + "/attempts", "POST");
       const shown = begun.exam.questions.find((question) => question.id === "pick").choices;
-      await call(student, path + "/attempts/" + begun.attempt.id + "/submit", "POST", {answers:{pick:[shown.indexOf("다")], essay:"내 생각"}});
+      const notes = {["qb:exam-memo:" + begun.attempt.id + ":essay"]:"학생 개인 메모"};
+      await call(student, path + "/attempts/" + begun.attempt.id + "/submit", "POST", {
+        answers:{pick:[shown.indexOf("다")], essay:"내 생각"}, workspace:{notes},
+      });
 
       const results = await use("exams_results", {classId, id:exam.id});
       assert.equal(results.isError, undefined, results.content?.[0]?.text);
       const attemptId = results.structuredContent.attempts.find((attempt) => attempt.studentId === student.id).id;
+      assert.equal(Object.hasOwn(results.structuredContent.attempts[0], "workspace"), false);
       const read = await use("exams_attempt_get", {classId, id:exam.id, attemptId});
       assert.equal(read.structuredContent.attempt.answers.essay, "내 생각");
       assert.equal(read.structuredContent.attempt.grades.pick.score, 2, "a 중복 정답 key accepts either answer");
+      assert.equal(Object.hasOwn(read.structuredContent.attempt, "workspace"), false);
       assert.equal((await use("exams_grade", {classId, id:exam.id, attemptId, grades:{essay:{score:9}}})).isError, true);
       const graded = await use("exams_grade", {classId, id:exam.id, attemptId, grades:{essay:{score:3.5, feedback:"근거가 좋아요"}}});
       assert.deepEqual([graded.structuredContent.attempt.grades.essay.score, graded.structuredContent.attempt.status], [3.5, "graded"]);
+      assert.equal(Object.hasOwn(graded.structuredContent.attempt, "workspace"), false);
       assert.ok((await use("exams_release", {classId, id:exam.id})).structuredContent.exam.releasedAt);
+
+      const own = (await call(teacher, path + "/attempts", "POST")).attempt;
+      const ownPath = path + "/attempts/" + own.id;
+      const ownNotes = {["qb:exam-memo:" + own.id + ":essay"]:"교사 개인 메모"};
+      await call(teacher, ownPath + "/submit", "POST", {workspace:{notes:ownNotes}});
+      assert.deepEqual((await call(teacher, ownPath)).attempt.workspace.notes, ownNotes);
+      const ownMcpRead = await use("exams_attempt_get", {classId, id:exam.id, attemptId:own.id});
+      assert.equal(Object.hasOwn(ownMcpRead.structuredContent.attempt, "workspace"), false);
       assert.match((await use("exams_attempt_get", {classId, id:exam.id, attemptId:"nope"})).content[0].text, /UUID/);
       assert.match((await use("exams_pdf", {classId, id:exam.id, type:"draft"})).content[0].text, /question, answer, explanation/);
 
@@ -1018,7 +1038,8 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       // that mode: the attempt in progress is handed in as it stands (notes and all stay with it).
       const plainPath = practicePath + "/attempts/" + plain.attempt.id;
       await call(student, plainPath, "PUT", {answers:{word:"bar baz"}});
-      await call(student, plainPath + "/notes", "PUT", {notes:{[`qb:exam-memo:${plain.attempt.id}:word`]: "메모"}, flags:["word"], position:2});
+      const plainWorkspace = {notes:{["qb:exam-memo:" + plain.attempt.id + ":word"]:"메모"}, flags:["word"], position:2};
+      const plainSaved = await call(student, plainPath + "/notes", "PUT", plainWorkspace);
       await fails(() => call(classmate, plainPath + "/restart", "POST", {oneByOne:true}), 404);
       await fails(() => call(student, plainPath + "/restart", "POST", {oneByOne:"yes"}), 400);
       await fails(() => call(student, plainPath + "/mode", "POST", {oneByOne:true}), 404, "the attempt no longer switches mode in place");
@@ -1030,6 +1051,7 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       const handedIn = (await call(student, plainPath)).attempt;
       assert.equal(handedIn.status, "graded", "the attempt left is handed in");
       assert.equal(handedIn.answers.word, "bar baz");
+      assert.deepEqual(handedIn.workspace, {...plainWorkspace, savedAt:plainSaved.savedAt});
       const switchedPath = practicePath + "/attempts/" + switched.attempt.id;
       await call(student, switchedPath + "/check", "POST", {questionId:"word", answers:{word:"bar baz"}});
       // Without a mode the new attempt keeps the old one's.
@@ -1094,9 +1116,8 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       assert.equal(reset.attempt.expiresAt, begun.attempt.expiresAt, "the time limit keeps running");
       assert.equal(reset.attempt.status, "active");
 
-      await call(student, path + "/submit", "POST", {answers:{}});
-      const { rows } = await getPool().query("SELECT count(*)::integer AS count FROM exam_attempt_notes WHERE attempt_id = $1", [id]);
-      assert.equal(rows[0].count, 0, "the notes go when the attempt ends");
+      const done = await call(student, path + "/submit", "POST", {answers:{}});
+      assert.deepEqual(done.attempt.workspace, reset.attempt.workspace, "reset notes stay cleared after submission");
 
       // 한 문제씩 풀기 keeps what was already checked.
       const one = await call(student, timedPath + "/attempts", "POST", {oneByOne:true});
@@ -1107,6 +1128,95 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       assert.ok(Object.hasOwn(kept.attempt.checked, "word"));
     });
 
+    await t.test("submitted annotations stay private and survive release, late requests, and the time limit", async () => {
+      const {exam} = await call(teacher, "", "POST", {
+        title:"제출 필기", subject:"영어", settings:{mode:"exam", maxAttempts:2, release:"manual", durationMinutes:30},
+        questions:[
+          {id:"word", type:"short", prompt:"영어 단어를 쓰세요.", points:2, correct:["tree"]},
+          {id:"second", type:"short", prompt:"다른 단어를 쓰세요.", points:2, correct:["leaf"]},
+        ],
+      });
+      const examPath = "/" + exam.id;
+      await call(teacher, examPath + "/publish", "POST");
+      const start = async (viewer) => (await call(viewer, examPath + "/attempts", "POST")).attempt.id;
+      const pathFor = (id) => examPath + "/attempts/" + id;
+      const workspaceFor = (id, memo) => ({
+        notes:{
+          ["qb:exam-memo:" + id + ":word"]:memo,
+          ["qb:exam-passage:" + id + ":sheet:word:ink"]:'{"v":1,"strokes":[{"id":"pen","tool":"pen","w":3000,"points":[100,200]}]}',
+          ["qbank-pdf-notes-v1:" + id + ":1"]:'[{"tool":"highlight"}]',
+        },
+        flags:["second"], position:1,
+      });
+
+      const id = await start(student);
+      const path = pathFor(id);
+      const savedWorkspace = workspaceFor(id, "이전에 저장한 필기");
+      const saved = await call(student, path + "/notes", "PUT", savedWorkspace);
+      const invalid = workspaceFor(randomUUID(), "다른 응시의 필기");
+      await fails(() => call(student, path + "/submit", "POST", {answers:{word:"tree"}, workspace:invalid}), 400);
+      const stillActive = (await call(student, path)).attempt;
+      assert.equal(stillActive.status, "active");
+      assert.deepEqual(stillActive.answers, {});
+      assert.deepEqual(stillActive.workspace, {...savedWorkspace, savedAt:saved.savedAt});
+      assert.deepEqual((await call(student, path + "?workspace=0")).attempt.workspace, stillActive.workspace);
+
+      const finalWorkspace = workspaceFor(id, "제출하기 직전에 쓴 필기");
+      const submitted = await call(student, path + "/submit", "POST", {answers:{word:"tree"}, workspace:finalWorkspace});
+      assert.equal(submitted.attempt.status, "graded");
+      assert.equal(submitted.attempt.resultsVisible, false);
+      assert.equal(submitted.attempt.score, null);
+      assert.equal(Object.hasOwn(submitted.exam.questions[0], "correct"), false);
+      const resultsWorkspace = submitted.attempt.workspace;
+      assert.match(resultsWorkspace.savedAt, /^\d{4}-/);
+      assert.deepEqual(resultsWorkspace, {...finalWorkspace, savedAt:resultsWorkspace.savedAt});
+      assert.deepEqual((await call(student, path)).attempt.workspace, resultsWorkspace);
+      await fails(() => call(classmate, path), 404);
+      await fails(() => call(teacher, path + "/notes", "PUT", finalWorkspace), 404);
+      assert.equal(Object.hasOwn((await call(teacher, path)).attempt, "workspace"), false);
+      assert.equal(Object.hasOwn((await call(teacher, examPath + "/results")).attempts[0], "workspace"), false);
+
+      const stale = await call(student, path + "/submit", "POST", {answers:{word:"leaf"}, workspace:savedWorkspace});
+      const lateNotes = await call(student, path + "/notes", "PUT", savedWorkspace);
+      assert.deepEqual(stale.attempt.workspace, resultsWorkspace);
+      assert.deepEqual(lateNotes.attempt.workspace, resultsWorkspace);
+      assert.deepEqual(stale.attempt.answers, {word:"tree"});
+
+      await call(teacher, examPath + "/release", "POST");
+      const released = await call(student, path);
+      assert.equal(released.attempt.resultsVisible, true);
+      assert.equal(released.attempt.score, 2);
+      assert.deepEqual(released.attempt.workspace, resultsWorkspace);
+      const polled = (await call(student, path + "?workspace=0")).attempt;
+      assert.equal(Object.hasOwn(polled, "workspace"), false);
+      assert.deepEqual(polled.grades, released.attempt.grades);
+      assert.equal(Object.hasOwn((await call(teacher, path)).attempt, "workspace"), false);
+
+      const expire = (attemptId) => query("UPDATE exam_attempts SET expires_at=now()-interval '1 minute' WHERE id=$1", [attemptId]);
+      const timerId = await start(student);
+      const timerPath = pathFor(timerId);
+      const timerWorkspace = workspaceFor(timerId, "시간 종료 직전의 필기");
+      await call(student, timerPath, "PUT", {answers:{word:"tree"}});
+      await expire(timerId);
+      const timed = (await call(student, timerPath + "/submit", "POST", {
+        answers:{word:"leaf"}, workspace:timerWorkspace,
+      })).attempt;
+      assert.equal(timed.status, "graded");
+      assert.deepEqual(timed.answers, {word:"tree"}, "the time limit still applies to answers");
+      assert.deepEqual(timed.workspace, {...timerWorkspace, savedAt:timed.workspace.savedAt});
+      assert.deepEqual((await call(student, timerPath)).attempt.workspace, timed.workspace);
+
+      const autoId = await start(classmate);
+      const autoPath = pathFor(autoId);
+      const autoWorkspace = workspaceFor(autoId, "자동 제출 전에 계정에 저장한 필기");
+      const autoSaved = await call(classmate, autoPath + "/notes", "PUT", autoWorkspace);
+      await expire(autoId);
+      await call(teacher, examPath + "/results");
+      const auto = (await call(classmate, autoPath)).attempt;
+      assert.equal(auto.status, "graded");
+      assert.deepEqual(auto.workspace, {...autoWorkspace, savedAt:autoSaved.savedAt});
+    });
+
     await t.test("처음부터 다시 응시 hands the attempt in and starts a new one, while attempts are left", async () => {
       const twice = (await call(teacher, "", "POST", {...examInput, title:"두 번 응시", settings:{...examInput.settings, maxAttempts:2, durationMinutes:30}})).exam;
       const twicePath = "/" + twice.id;
@@ -1115,11 +1225,13 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       assert.equal(first.attempt.newAttempts, 1, "one more attempt after this one");
       const firstPath = twicePath + "/attempts/" + first.attempt.id;
       await call(student, firstPath, "PUT", {answers:{word:"bar"}});
-      await call(student, firstPath + "/notes", "PUT", {notes:{[`qb:exam-memo:${first.attempt.id}:word`]: "메모"}, flags:[], position:0});
+      const memoKey = "qb:exam-memo:" + first.attempt.id + ":word";
+      await call(student, firstPath + "/notes", "PUT", {notes:{[memoKey]:"메모"}, flags:[], position:0});
       await fails(() => call(classmate, firstPath + "/restart", "POST", {}), 404);
 
-      // The answers on the screen go in with the attempt left behind.
-      const second = await call(student, firstPath + "/restart", "POST", {answers:{word:"bar baz"}});
+      // The latest answers and notes go in with the attempt left behind.
+      const finalWorkspace = {notes:{[memoKey]:"다시 응시하기 전에 쓴 메모"}, flags:["word"], position:2};
+      const second = await call(student, firstPath + "/restart", "POST", {answers:{word:"bar baz"}, workspace:finalWorkspace});
       assert.notEqual(second.attempt.id, first.attempt.id);
       assert.equal(second.attempt.status, "active");
       assert.deepEqual(second.attempt.answers, {});
@@ -1128,17 +1240,19 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       const handedIn = await call(student, firstPath);
       assert.notEqual(handedIn.attempt.status, "active");
       assert.equal(handedIn.attempt.answers.word, "bar baz");
-      const { rows: notesLeft } = await getPool().query("SELECT count(*)::integer AS count FROM exam_attempt_notes WHERE attempt_id = $1", [first.attempt.id]);
-      assert.equal(notesLeft[0].count, 0);
+      assert.match(handedIn.attempt.workspace.savedAt, /^\d{4}-/);
+      assert.deepEqual(handedIn.attempt.workspace, {...finalWorkspace, savedAt:handedIn.attempt.workspace.savedAt});
       await fails(() => call(student, firstPath + "/restart", "POST", {}), 409);
 
       // No attempt left: the one in progress stays as it is.
       const secondPath = twicePath + "/attempts/" + second.attempt.id;
       await call(student, secondPath, "PUT", {answers:{word:"foo"}});
-      await fails(() => call(student, secondPath + "/restart", "POST", {answers:{word:"bar"}}), 409);
+      const refusedWorkspace = {notes:{["qb:exam-memo:" + second.attempt.id + ":word"]:"남은 응시가 없음"}};
+      await fails(() => call(student, secondPath + "/restart", "POST", {answers:{word:"bar"}, workspace:refusedWorkspace}), 409);
       const still = await call(student, secondPath);
       assert.equal(still.attempt.status, "active");
       assert.deepEqual(still.attempt.answers, {word:"foo"});
+      assert.equal(still.attempt.workspace, null);
       assert.equal(still.attempt.newAttempts, 0);
 
       // A teacher trying the exam has no limit.

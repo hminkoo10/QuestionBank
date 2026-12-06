@@ -19,6 +19,21 @@ const Stroke = memo(function Stroke({stroke}) {
   />;
 });
 
+function InkPaths({strokes, live}) {
+  return <>
+    {strokes.filter(stroke => stroke.tool === "highlight").map(stroke => <Stroke key={stroke.id} stroke={stroke} />)}
+    {live?.stroke?.tool === "highlight" && <Stroke stroke={live.stroke} />}
+    {strokes.filter(stroke => stroke.tool === "pen").map(stroke => <Stroke key={stroke.id} stroke={stroke} />)}
+    {live?.stroke?.tool === "pen" && <Stroke stroke={live.stroke} />}
+  </>;
+}
+
+export function PassageInkDisplay({strokes, size}) {
+  return <svg className="qb-reading-ink" aria-hidden="true" data-tool="select">
+    <g transform={`scale(${size})`}><InkPaths strokes={strokes} /></g>
+  </svg>;
+}
+
 // Freehand ink over a note surface. Pointer Events cover mouse, touch and stylus; a stylus's
 // barrel button erases. While the tool is "select" the layer lets clicks through so text can be
 // selected, answers picked and the page scrolled. While drawing, two fingers scroll the page,
@@ -214,10 +229,7 @@ export default function PassageInkLayer({strokes, marks = [], markBoxes, size, t
   >
     <g transform={`scale(${size})`}>
       {/* Highlighter under pen, so pen lines keep their colour where the two cross. */}
-      {shown.filter(stroke => stroke.tool === "highlight").map(stroke => <Stroke key={stroke.id} stroke={stroke} />)}
-      {live?.stroke?.tool === "highlight" && <Stroke stroke={live.stroke} />}
-      {shown.filter(stroke => stroke.tool === "pen").map(stroke => <Stroke key={stroke.id} stroke={stroke} />)}
-      {live?.stroke?.tool === "pen" && <Stroke stroke={live.stroke} />}
+      <InkPaths strokes={shown} live={live} />
     </g>
   </svg>;
 }

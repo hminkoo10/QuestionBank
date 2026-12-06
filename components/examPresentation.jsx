@@ -8,7 +8,7 @@ import "@fontsource/stix-two-math/latin-400.css";
 // The code face; Korean in strings and comments falls back to the site's Noto Sans KR.
 import "@fontsource-variable/jetbrains-mono";
 import {codeBlockInfo, codeLines} from "../lib/code-highlight.js";
-import ReadingPassage, {InkSurface} from "./ReadingPassage.jsx";
+import ReadingPassage, {InkSurface, ReviewInkSurface, readReviewedInk} from "./ReadingPassage.jsx";
 import {reducedMotion} from "./motion.js";
 import {CHOICE_MARKS, choiceColumns, isBlock, parseExamMarkup, plainExamText, subscriptGap} from "../lib/exam-markup.js";
 import {renderExamMath} from "../lib/exam-math.js";
@@ -280,23 +280,29 @@ export function passageInstruction(questions, passageId) {
   return `[${runs.map(run => run.length > 1 ? `${run[0]}~${run.at(-1)}` : run[0]).join(", ")}] 다음 글을 읽고 물음에 답하시오.`;
 }
 
+export function repeatedInlinePassageId(questions, question) {
+  if (!question?.passage?.trim()) return null;
+  const matches = questions.filter(item => item.passage === question.passage);
+  return matches.length > 1 ? matches[0].id : null;
+}
+
 // A question as printed: shared passage, then the numbered question sentence with its score,
 // then the question's own passage, figure and table, then `children` (the answer field on the
-// exam screens). `number` is given on the exam screens; without it (editor preview, grading) the
-// sentence stands alone. With `annotationKey` (the attempt screen) everything takes notes: the
-// shared passage keeps its own ink, shown with each of its questions, and the rest of the question,
-// choices included, is one more surface. The tools sit in the NoteToolbar above.
-// `split` sets a shared passage beside its question (지문 나란히 보기 on the attempt screen).
-export function QuestionBody({question, passage, inlinePassageId, annotationKey, number, instruction, split = false, children}) {
+// exam screens). With `annotationKey` the surfaces take notes. The review uses the same layout
+// to display saved notes. `split` sets a shared passage beside its question during the attempt.
+export function QuestionBody({question, passage, inlinePassageId, annotationKey, reviewNotes, questionInk, number, instruction, split = false, children}) {
   const points = number != null && <>{" "}<span className="qb-exam-points">[{question.points}점]</span></>;
   const shared = passage && <ReadingPassage key={passage.id} title={passage.title || "공통 지문"} showTitle={Boolean(passage.title)} instruction={instruction}
-    storageKey={annotationKey && `${annotationKey}:${passage.id}`}>
+    storageKey={annotationKey && `${annotationKey}:${passage.id}`}
+    reviewedInk={reviewNotes && readReviewedInk(reviewNotes.storage, `${reviewNotes.attemptId}:${passage.id}`)}>
     <ExamText passage>{passage.content}</ExamText>
   </ReadingPassage>;
   // Inline passages repeated verbatim have their own sheet. Keep the old question-wide sheet too:
   // it also holds the stem, choices and scratch work, and existing ink can cross those boundaries.
+  const inlineInk = reviewNotes && inlinePassageId && readReviewedInk(reviewNotes.storage, `${reviewNotes.attemptId}:inline:${inlinePassageId}`);
   const own = question.passage && <ReadingPassage key={question.id} title="지문" className="qb-reading-own" toolbar={!annotationKey}
-    storageKey={annotationKey && inlinePassageId ? `${annotationKey}:inline:${inlinePassageId}` : undefined}>
+    storageKey={annotationKey && inlinePassageId ? `${annotationKey}:inline:${inlinePassageId}` : undefined}
+    reviewedInk={inlineInk} fixedSize={Boolean(questionInk || inlineInk)}>
     <ExamText passage>{question.passage}</ExamText>
   </ReadingPassage>;
   if (annotationKey) {
@@ -312,8 +318,13 @@ export function QuestionBody({question, passage, inlinePassageId, annotationKey,
   }
   return <>
     {shared}
-    <QuestionContent question={question} number={number} points={points}>{own}</QuestionContent>
-    {children}
+    {questionInk ? <ReviewInkSurface ink={questionInk} className="qb-exam-question-ink" scratch>
+      <QuestionContent question={question} number={number} points={points}>{own}</QuestionContent>
+      {children}
+    </ReviewInkSurface> : <>
+      <QuestionContent question={question} number={number} points={points}>{own}</QuestionContent>
+      {children}
+    </>}
   </>;
 }
 
