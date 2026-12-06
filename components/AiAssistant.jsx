@@ -384,7 +384,6 @@ function ChatPanel({open, chatId, chats, status, picker, topic, welcome, notes, 
         <AiMarkdown text={welcome} />
         {notes.map(note => <p key={note} className="qb-ai-note">{note}</p>)}
         <p className="qb-ai-note">{scope}에 대한 질문만 받아요. 관계없는 질문은 경고를 받고, 경고가 {warningLimit}번 쌓이면 그날은 AI 도우미를 쓸 수 없어요.</p>
-        <p className="qb-ai-note">질문과 답은 기록되어 클래스 선생님도 볼 수 있어요.</p>
       </div>
       {thread.map((message, position) => message.role === "user"
         ? <div key={position} className={`qb-ai-message qb-ai-message-user${message.offTopic ? " qb-ai-off-topic" : ""}`}><p>{message.content}</p></div>
