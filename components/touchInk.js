@@ -3,6 +3,8 @@
 // switches this on; a student can switch it either way from the note tools. The choice is kept
 // in this browser.
 
+import {reducedMotion} from "./motion.js";
+
 const storageKey = "qb:finger-ink";
 const listeners = new Set();
 let fingerWrites = null;
@@ -75,6 +77,81 @@ export function scrollBoxBy(box, dx, dy, {chainVertical = false} = {}) {
   if (leftover) window.scrollBy(0, leftover);
 }
 
+// The note layers route finger drags themselves so the stylus can still write. Keep fractional
+// movement between events and carry a quick release into a short, decaying scroll.
+let inkGlide = null;
+const glideInputs = ['pointerdown', 'wheel', 'keydown', 'blur', 'resize', 'qb-motion-change'];
+export function stopInkGlide(owner) {
+  if (inkGlide && inkGlide.owner === owner) inkGlide.stop();
+}
+
+export function startInkPan(event, point, fingers, options) {
+  event.preventDefault();
+  try { event.currentTarget.setPointerCapture(event.pointerId); } catch {}
+  const at = performance.now();
+  return {...point, fingers, box: scrollBox(event.currentTarget), options, at, vx: 0, vy: 0, carryX: 0, carryY: 0,
+    start: {...point, at, travel: 0}};
+}
+
+function applyPan(pan, dx, dy) {
+  const totalX = pan.carryX + dx;
+  const totalY = pan.carryY + dy;
+  const pixelsX = Math.trunc(totalX);
+  const pixelsY = Math.trunc(totalY);
+  pan.carryX = totalX - pixelsX;
+  pan.carryY = totalY - pixelsY;
+  if (pixelsX || pixelsY) scrollBoxBy(pan.box, pixelsX, pixelsY, pan.options);
+}
+
+export function moveInkPan(pan, point, event) {
+  event.preventDefault();
+  const now = performance.now();
+  const dx = pan.x - point.x;
+  const dy = pan.y - point.y;
+  const elapsed = Math.max(8, now - pan.at);
+  pan.vx = .25 * pan.vx + .75 * dx / elapsed;
+  pan.vy = .25 * pan.vy + .75 * dy / elapsed;
+  pan.start.travel = Math.max(pan.start.travel, Math.hypot(point.x - pan.start.x, point.y - pan.start.y));
+  Object.assign(pan, point, {at: now});
+  applyPan(pan, dx, dy);
+}
+
+export function glideInkPan(owner, pan) {
+  let at = performance.now();
+  const speed = Math.hypot(pan.vx, pan.vy);
+  if (pan.start.travel < TAP.px || at - pan.at > 85 || speed < .24 || reducedMotion()) return;
+  inkGlide?.stop();
+  const limit = Math.min(1, 2.1 / speed);
+  let vx = pan.vx * limit;
+  let vy = pan.vy * limit;
+  let frame;
+  function stop() {
+    window.cancelAnimationFrame(frame);
+    for (const type of glideInputs) window.removeEventListener(type, stop, true);
+    inkGlide = null;
+  }
+  function tick(now) {
+    if (reducedMotion()) {
+      stop();
+      return;
+    }
+    // Ignore unusually long frame gaps, such as returning to a backgrounded page.
+    const dt = Math.min(32, Math.max(0, now - at));
+    at = now;
+    const friction = 105;
+    const decay = Math.exp(-dt / friction);
+    const distance = friction * (1 - decay);
+    applyPan(pan, vx * distance, vy * distance);
+    vx *= decay;
+    vy *= decay;
+    if (Math.hypot(vx, vy) >= .075) frame = window.requestAnimationFrame(tick);
+    else stop();
+  }
+  inkGlide = {owner, stop};
+  for (const type of glideInputs) window.addEventListener(type, stop, {capture: true, passive: true});
+  frame = window.requestAnimationFrame(tick);
+}
+
 // What a tap still reaches while a drawing tool is on: answers, buttons, links and fields.
 const controls = 'a[href], button, input, select, textarea, label, summary, [role="button"], [role="radio"], [role="checkbox"], [contenteditable="true"]';
 export const controlAt = target => target?.closest?.(controls) ?? null;
@@ -100,7 +177,8 @@ export function stylusStarts(event) {
 // surfaces stop that (a non-passive touchstart listener) so the stylus writes; taps on answers and
 // buttons still go through, and fingers scroll as before.
 export function holdStylus(event) {
-  const stylus = [...event.changedTouches].some(touch => touch.touchType === "stylus") || performance.now() - penAt < 300;
+  const recentPen = performance.now() - penAt < 300;
+  const stylus = [...event.changedTouches].some(touch => touch.touchType === "stylus" || (touch.touchType !== "direct" && recentPen));
   if (stylus && event.cancelable && !controlAt(event.target)) event.preventDefault();
 }
 

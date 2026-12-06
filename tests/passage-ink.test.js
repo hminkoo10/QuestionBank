@@ -5,7 +5,7 @@ import {
   inkWidthChanged, readPassageInk, writePassageInk,
 } from "../components/passageInk.js";
 import {attemptShortcut, isTypingTarget} from "../components/examShortcuts.js";
-import {scrollBoxBy} from "../components/touchInk.js";
+import {glideInkPan, holdStylus, moveInkPan, notePen, scrollBoxBy, startInkPan, stopInkGlide} from "../components/touchInk.js";
 import {
   DEFAULT_HIGHLIGHT_COLOR, DEFAULT_PEN_COLOR, HIGHLIGHT_COLORS, PEN_COLORS, highlightColorValue, penColorValue, readSavedHighlightColor, readSavedPenColor,
   saveHighlightColor, savePenColor, strokeColorValue,
@@ -42,6 +42,60 @@ test("passage touch scrolling continues on the page with only the movement beyon
   assert.deepEqual(page, [[0, 20], [0, -34]]);
   scrollBoxBy(box, 0, -30);
   assert.deepEqual(page, [[0, 20], [0, -34]], "contained viewers keep their scroll behavior");
+});
+
+test("a detected Pencil does not cancel a known finger touch", () => {
+  notePen({pointerType: "pen"});
+  const wasPrevented = (touchType, control = null) => {
+    let prevented = false;
+    holdStylus({
+      changedTouches: [{touchType}], cancelable: true, target: {closest: () => control},
+      preventDefault() { prevented = true; },
+    });
+    return prevented;
+  };
+  assert.equal(wasPrevented("direct"), false);
+  assert.equal(wasPrevented("stylus"), true);
+  assert.equal(wasPrevented(undefined), true, "a recent pen pointer identifies untyped touches");
+  assert.equal(wasPrevented("stylus", {}), false, "a stylus can still press a control");
+});
+
+test("a quick ink scroll keeps moving briefly and stops on the next pointer press", (t) => {
+  const scrolls = [];
+  const frames = new Map();
+  const listeners = new Map();
+  let sequence = 0;
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const previous = globalThis.window;
+  const owner = {};
+  globalThis.window = {
+    scrollBy: (x, y) => scrolls.push([x, y]),
+    requestAnimationFrame(callback) { frames.set(++sequence, callback); return sequence; },
+    cancelAnimationFrame: (id) => frames.delete(id),
+    addEventListener: (type, callback) => listeners.set(type, callback),
+    removeEventListener: (type) => listeners.delete(type),
+  };
+  t.after(() => {
+    stopInkGlide(owner);
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  });
+  const down = {currentTarget: {setPointerCapture() {}}, pointerId: 1, clientX: 20, clientY: 80, preventDefault() {}};
+  const pan = startInkPan(down, {x: 20, y: 80}, 1);
+  now = 16;
+  moveInkPan(pan, {x: 20, y: 60}, {...down, clientY: 60});
+  assert.deepEqual(scrolls, [[0, 20]]);
+  glideInkPan(owner, pan);
+  const [[id, nextFrame]] = frames.entries();
+  frames.delete(id);
+  now = 32;
+  nextFrame(now);
+  assert(scrolls[1][1] > 0, "the same direction continues after release");
+  assert.equal(frames.size, 1);
+  listeners.get("pointerdown")();
+  assert.equal(frames.size, 0);
+  assert.equal(listeners.size, 0);
 });
 
 test("passage ink is stored in em, so it stays on the same words at every text size", () => {

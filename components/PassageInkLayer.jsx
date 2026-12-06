@@ -3,7 +3,7 @@
 import {memo, useEffect, useRef, useState} from "react";
 import {strokeColorValue} from "./inkColors.js";
 import {INK_UNIT, appendInkPoint, eraseAlong, eraseMarksAlong, inkBudget, inkPath, inkPoint, inkWidths} from "./passageInk.js";
-import {fingerScrolls, isTap, noteStylus, scrollBox, scrollBoxBy, stylusErases, tapThrough} from "./touchInk.js";
+import {fingerScrolls, glideInkPan, isTap, moveInkPan, noteStylus, startInkPan, stopInkGlide, stylusErases, tapThrough} from "./touchInk.js";
 
 const strokeId = () => globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2);
 
@@ -56,6 +56,7 @@ export default function PassageInkLayer({strokes, marks = [], markBoxes, size, t
   useEffect(() => {
     touches.current.clear();
     pan.current = null;
+    return () => stopInkGlide(pan);
   }, [tool]);
 
   function middle() {
@@ -70,19 +71,16 @@ export default function PassageInkLayer({strokes, marks = [], markBoxes, size, t
 
   // `up`: the finger lifted (not cancelled). A one-finger scroll that never moved was a tap.
   function release(event, up = false) {
-    const tapped = up && pan.current?.fingers === 1 && touches.current.size === 1 && touches.current.has(event.pointerId) && isTap(pan.current.start, event);
-    if (touches.current.delete(event.pointerId) && touches.current.size < (pan.current?.fingers ?? 2)) pan.current = null;
+    const gesture = pan.current;
+    const tapped = up && gesture?.fingers === 1 && touches.current.size === 1 && touches.current.has(event.pointerId) && isTap(gesture.start, event);
+    if (!touches.current.delete(event.pointerId) || !gesture) return;
     if (tapped) tapThrough(event.currentTarget, event.clientX, event.clientY);
-  }
-
-  function startPan(event, fingers) {
-    event.preventDefault();
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    } catch {
-      // The scroll still follows the other finger.
+    if (!up || !touches.current.size) {
+      pan.current = null;
+      if (up && !tapped) glideInkPan(pan, gesture);
+    } else {
+      Object.assign(gesture, middle());
     }
-    pan.current = {...middle(), fingers, box: scrollBox(event.currentTarget), start: {x: event.clientX, y: event.clientY, at: performance.now(), travel: 0}};
   }
 
   function sample(state, point) {
@@ -118,7 +116,7 @@ export default function PassageInkLayer({strokes, marks = [], markBoxes, size, t
         return;
       }
       if (fingerScrolls(event)) {
-        startPan(event, 1);
+        pan.current = startInkPan(event, middle(), 1, {chainVertical: true});
         return;
       }
       if (touches.current.size >= 2) {
@@ -129,7 +127,7 @@ export default function PassageInkLayer({strokes, marks = [], markBoxes, size, t
           frame.current = 0;
           setLive(null);
         }
-        startPan(event, 2);
+        pan.current = startInkPan(event, middle(), 2, {chainVertical: true});
         return;
       }
     }
@@ -167,13 +165,8 @@ export default function PassageInkLayer({strokes, marks = [], markBoxes, size, t
 
   function move(event) {
     if (pan.current && touches.current.has(event.pointerId)) {
-      event.preventDefault();
       touches.current.set(event.pointerId, {x: event.clientX, y: event.clientY});
-      const point = middle();
-      const {start} = pan.current;
-      start.travel = Math.max(start.travel, Math.hypot(event.clientX - start.x, event.clientY - start.y));
-      scrollBoxBy(pan.current.box, pan.current.x - point.x, pan.current.y - point.y, {chainVertical: true});
-      Object.assign(pan.current, point);
+      if (touches.current.size >= pan.current.fingers) moveInkPan(pan.current, middle(), event);
       return;
     }
     const state = active.current;

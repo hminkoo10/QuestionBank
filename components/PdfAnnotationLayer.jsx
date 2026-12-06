@@ -3,7 +3,7 @@
 import {memo, useEffect, useImperativeHandle, useRef, useState} from "react";
 import {strokeColorValue} from "./inkColors.js";
 import {appendNotePoint, intersectsNote, notePath, noteTools, pointerPoint, readPageNotes, viewWidth, writePageNotes} from "./pdfAnnotations";
-import {fingerScrolls, noteStylus, scrollBox, scrollBoxBy} from "./touchInk.js";
+import {fingerScrolls, glideInkPan, moveInkPan, noteStylus, startInkPan, stopInkGlide} from "./touchInk.js";
 
 const undoLimit = 35;
 
@@ -54,14 +54,15 @@ export default function PdfAnnotationLayer({noteKey, history, aspect, tool, colo
     return {x: x / touches.current.size, y: y / touches.current.size};
   }
 
-  function release(event) {
-    if (touches.current.delete(event.pointerId) && touches.current.size < (pan.current?.fingers ?? 2)) pan.current = null;
-  }
-
-  function startPan(event, fingers) {
-    event.preventDefault();
-    try { event.currentTarget.setPointerCapture(event.pointerId); } catch {}
-    pan.current = {...middle(), fingers, box: scrollBox(event.currentTarget)};
+  function release(event, up = false) {
+    const gesture = pan.current;
+    if (!touches.current.delete(event.pointerId) || !gesture) return;
+    if (!up || !touches.current.size) {
+      pan.current = null;
+      if (up) glideInkPan(pan, gesture);
+    } else {
+      Object.assign(gesture, middle());
+    }
   }
 
   function persist(next, previous, later = []) {
@@ -89,6 +90,11 @@ export default function PdfAnnotationLayer({noteKey, history, aspect, tool, colo
 
   useEffect(() => onUndo({key: noteKey, enabled: past.length > 0, redo: future.length > 0}), [noteKey, onUndo, past.length, future.length]);
   useEffect(() => () => window.cancelAnimationFrame(redraw.current), []);
+  useEffect(() => {
+    touches.current.clear();
+    pan.current = null;
+    return () => stopInkGlide(pan);
+  }, [tool, loading]);
 
   function drawSample(state, point) {
     if (state.tool === "erase") {
@@ -125,7 +131,7 @@ export default function PdfAnnotationLayer({noteKey, history, aspect, tool, colo
         return;
       }
       if (fingerScrolls(event)) {
-        startPan(event, 1);
+        pan.current = startInkPan(event, middle(), 1);
         return;
       }
       if (touches.current.size >= 2) {
@@ -135,7 +141,7 @@ export default function PdfAnnotationLayer({noteKey, history, aspect, tool, colo
           redraw.current = 0;
           setLive(null);
         }
-        startPan(event, 2);
+        pan.current = startInkPan(event, middle(), 2);
         return;
       }
     }
@@ -158,11 +164,8 @@ export default function PdfAnnotationLayer({noteKey, history, aspect, tool, colo
 
   function move(event) {
     if (pan.current && touches.current.has(event.pointerId)) {
-      event.preventDefault();
       touches.current.set(event.pointerId, {x: event.clientX, y: event.clientY});
-      const point = middle();
-      scrollBoxBy(pan.current.box, pan.current.x - point.x, pan.current.y - point.y);
-      Object.assign(pan.current, point);
+      if (touches.current.size >= pan.current.fingers) moveInkPan(pan.current, middle(), event);
       return;
     }
     const state = active.current;
@@ -201,7 +204,7 @@ export default function PdfAnnotationLayer({noteKey, history, aspect, tool, colo
     onPointerDown={begin}
     onPointerMove={move}
     onPointerUp={event => {
-      release(event);
+      release(event, true);
       stop(event, true);
     }}
     onPointerCancel={event => {
