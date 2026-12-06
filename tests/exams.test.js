@@ -425,7 +425,7 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
   const fails = (fn, status) => assert.rejects(fn, {status});
 
   try {
-    for (const name of ["001-accounts", "002-exams", "003-materials", "004-credential-epoch", "008-exam-documents", "013-ai-assistant", "014-one-by-one", "015-ai-warnings", "016-attempt-notes", "017-ai-log", "018-ai-log-limited", "019-ai-log-materials", "020-class-themes", "021-material-news", "022-ai-answer-limits", "023-ai-uses", "024-ai-question-length"]) {
+    for (const name of ["001-accounts", "002-exams", "003-materials", "004-credential-epoch", "008-exam-documents", "013-ai-assistant", "014-one-by-one", "015-ai-warnings", "016-attempt-notes", "017-ai-log", "018-ai-log-limited", "019-ai-log-materials", "020-class-themes", "021-material-news", "022-ai-answer-limits", "023-ai-uses", "024-ai-question-length", "025-ai-log-by-class"]) {
       await query(await readFile(new URL("../db/" + name + ".sql", import.meta.url), "utf8"));
     }
     await query("INSERT INTO classes(id,name,visibility) VALUES ($1,'모의고사 클래스','private')", [classId]);
@@ -917,6 +917,47 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       await use("exams_update", {classId, id:made.id, exam:{...input, title:"MCP 상태 시험 (수정)"}});
       assert.equal((await use("exams_get", {classId, id:made.id})).exam.unpublishedChanges, false);
       assert.equal((await use("exams_unpublish", {classId, id:made.id})).exam.status, "draft");
+    });
+
+    await t.test("MCP tools read the AI helper's questions in a managed class", async () => {
+      const { routes: mcpRoutes } = await import("../lib/mcp.js");
+      const { logAi } = await import("../lib/ai-log.js");
+      const post = async (path, {cookie, token, input}) => {
+        const headers = {"content-type":"application/json", ...(cookie ? {cookie} : {}), ...(token ? {authorization:"Bearer " + token} : {})};
+        const response = await mcpRoutes({request:new Request("https://test.example/api/" + path, {method:"POST", headers, body:JSON.stringify(input)})}, path.split("/"));
+        return response.json();
+      };
+      const tokenOf = async (viewer) => (await post("mcp/tokens", {cookie:viewer.cookie, input:{label:"AI 질문 기록"}})).token;
+      const useAs = (token) => async (name, args) => (await post("mcp", {token, input:{jsonrpc:"2.0", id:1, method:"tools/call", params:{name, arguments:args}}})).result;
+      const use = useAs(await tokenOf(teacher));
+      const search = "MCP 질문 기록";
+      await logAi({kind:"chat", status:"ok", userId:student.id, classId, examTitle:"MCP 질문 시험", questionNumber:"3", provider:"compatible", model:"secret-model",
+        inputTokens:10, outputTokens:5, prompt:search + " " + "가".repeat(300), reply:"MCP 답이에요."});
+      await logAi({kind:"chat", status:"off_topic", userId:student.id, classId, prompt:search + " 게임 얘기", reply:""});
+      await logAi({kind:"grade", status:"ok", userId:teacher.id, classId, prompt:search + " 채점"});
+      try {
+        const first = await use("ai_questions_list", {classId, q:search, limit:1});
+        assert.equal(first.isError, undefined, first.content?.[0]?.text);
+        const [warned] = first.structuredContent.entries;
+        assert.deepEqual([warned.status, warned.user.name, warned.role, warned.prompt], ["off_topic", "=테스트 학생", "student", search + " 게임 얘기"]);
+        assert.equal(Object.hasOwn(warned, "model"), false);
+        const rest = (await use("ai_questions_list", {classId, q:search, before:first.structuredContent.next})).structuredContent;
+        assert.equal(rest.entries.length, 1, "an essay grade is not listed");
+        assert.equal(rest.next, null);
+        const [answered] = rest.entries;
+        assert.deepEqual([answered.examTitle, answered.questionNumber], ["MCP 질문 시험", "3"]);
+        assert.ok(answered.prompt.endsWith("…"), "the list shows the start of a long question");
+        const whole = (await use("ai_questions_get", {classId, entryId:answered.id})).structuredContent.entry;
+        assert.deepEqual([whole.prompt, whole.reply], [search + " " + "가".repeat(300), "MCP 답이에요."]);
+        assert.deepEqual((await use("ai_questions_list", {classId, q:search, userId:student.id, status:"ok"})).structuredContent.entries.map((entry) => entry.id), [answered.id]);
+        assert.equal((await use("ai_questions_list", {classId, status:"maybe"})).isError, true);
+        assert.equal((await use("ai_questions_get", {classId, entryId:"999999999"})).isError, true);
+        const asStudent = useAs(await tokenOf(student));
+        assert.equal((await asStudent("ai_questions_list", {classId})).isError, true, "students cannot read the class's questions");
+      } finally {
+        // Later tests count the log from empty.
+        await query("DELETE FROM ai_log WHERE prompt LIKE $1", [search + "%"]);
+      }
     });
 
     await t.test("MCP tools read results, grade attempts, release answers, manage the class and preview graphs", async () => {
@@ -1426,6 +1467,44 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
         assert.match(csv, /"'=테스트 학생"/);
         assert.match(csv, /"자동 채점"/);
         assert.equal(await logRoutes({request:new Request("https://test.example/api/admin/ai/log", {method:"POST"})}, ["admin", "ai", "log"]), undefined);
+
+        // The class's teachers read the AI helper's questions asked in their class: who asked and
+        // what was said, not which model answered, its tokens or its errors. Students cannot.
+        const classLog = (viewer, name = "ai-log", params = {}, method = "GET") => logRoutes({request:new Request(
+          `https://test.example/api/classes/${classId}/${name}?${new URLSearchParams(params)}`, {method, headers:{cookie:viewer.cookie}})},
+        ["classes", classId, ...name.split("/")]);
+        const questions = await (await classLog(teacher)).json();
+        assert.deepEqual(questions.entries.map((entry) => [entry.kind, entry.status, entry.user.name, entry.role, entry.prompt]), [
+          ["chat", "error", "=테스트 학생", "student", "질문"],
+          ["chat", "ok", "=테스트 학생", "student", "왜 3.5점이에요?"],
+        ], "the AI's essay grades are not in it");
+        assert.equal(questions.keepDays, 90);
+        for (const field of ["model", "providerLabel", "inputTokens", "outputTokens", "error"]) assert.equal(Object.hasOwn(questions.entries[0], field), false, field);
+        const [, question] = questions.entries;
+        assert.deepEqual([question.id, question.examTitle, question.questionNumber, question.user.id], [chat.id, "AI 채점", "2", student.id]);
+        assert.ok(question.examId && question.attemptId);
+        assert.equal((await (await classLog(teacher, "ai-log/" + chat.id)).json()).entry.reply, "조건을 빠뜨렸어요.");
+        await assert.rejects(() => classLog(teacher, "ai-log/" + suggestion.id), {status:404}, "an essay grade is not a question");
+        const only = async (params) => (await (await classLog(teacher, "ai-log", params)).json()).entries.map((entry) => entry.id);
+        assert.deepEqual(await only({status:"ok"}), [chat.id]);
+        assert.deepEqual(await only({exam:question.examId}), [chat.id]);
+        assert.deepEqual(await only({user:teacher.id}), []);
+        assert.deepEqual(await only({user:student.id, kind:"grade"}), [questions.entries[0].id, chat.id], "kind is not a class filter");
+        assert.deepEqual(await only({limit:"1"}), [questions.entries[0].id]);
+        assert.equal((await (await classLog(teacher, "ai-log", {limit:"1"})).json()).next, questions.entries[0].id);
+        assert.deepEqual(await only({before:questions.entries[0].id}), [chat.id]);
+        const classCsv = (await (await classLog(teacher, "ai-log.csv")).text()).split("\r\n");
+        assert.equal(classCsv.length, 3);
+        assert.match(classCsv[0], /"질문한 사람"/);
+        assert.match(classCsv[2], /"'=테스트 학생".*"학생".*"왜 3\.5점이에요\?","조건을 빠뜨렸어요\."/);
+        assert.doesNotMatch(classCsv.join("\n"), /helper-1|서버 오류/);
+        assert.equal((await (await classLog(admin)).json()).entries.length, 2, "administrators read every class");
+        await assert.rejects(() => classLog(student), {status:403});
+        await assert.rejects(() => classLog(student, "ai-log.csv"), {status:403});
+        await assert.rejects(() => classLog(teacher, "ai-log", {}, "DELETE"), {status:405});
+        await assert.rejects(() => logRoutes({request:new Request("https://test.example/api/classes/00000000-0000-4000-8000-000000000000/ai-log", {headers:{cookie:teacher.cookie}})},
+          ["classes", "00000000-0000-4000-8000-000000000000", "ai-log"]), {status:404});
+        assert.equal(await logRoutes({request:new Request(`https://test.example/api/classes/${classId}/members`, {headers:{cookie:teacher.cookie}})}, ["classes", classId, "members"]), undefined);
 
         // A follow-up question takes the earlier answer along only with the server's signature on it.
         const done = events.split("\n\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6))).find((event) => event.type === "done");

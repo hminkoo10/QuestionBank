@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck, Download, History, MessageCircle, PlugZap, Search } from 'lucide-react';
+import AiMarkdown from './AiMarkdown.jsx';
 import './ai-assistant.css';
 
 const kinds = { chat: ['AI 도우미 질문', MessageCircle], grade: ['서술형 채점', ClipboardCheck], test: ['연결 확인', PlugZap] };
@@ -21,11 +22,17 @@ function query(filters, before) {
   return text ? `?${text}` : '';
 }
 
+const roleNames = { owner: '선생님', teacher: '선생님', student: '학생' };
+
 // Every request QuestionBank sent to the AI, for the administrator: how much it was used and
 // how many tokens it took, then each question, essay grade and connection test with its answer.
-export default function AiLogPanel({ api }) {
+// With `classroom`, the questions asked to the AI helper in that class, for its teachers: who
+// asked, about which question or material, and the answer, filtered by the class's `members`.
+export default function AiLogPanel({ api, classroom = null, members = [] }) {
   const id = useId();
-  const [filters, setFilters] = useState({ kind: '', status: '', q: '' });
+  const base = classroom ? `/api/classes/${classroom.id}/ai-log` : '/api/admin/ai/log';
+  const [filters, setFilters] = useState(classroom ? { user: '', status: '', q: '' } : { kind: '', status: '', q: '' });
+  const [keepDays, setKeepDays] = useState(90);
   const [state, setState] = useState(null);
   const [summary, setSummary] = useState(null);
   const [loadingPage, setLoadingPage] = useState(false);
@@ -37,9 +44,11 @@ export default function AiLogPanel({ api }) {
     const ask = ++asked.current;
     if (navigating) setLoadingPage(true);
     try {
-      const result = await api(`/api/admin/ai/log${query(filters, cursors.at(-1))}`);
+      const result = await api(`${base}${query(filters, cursors.at(-1))}`);
       if (ask !== asked.current) return;
       if (result.summary) setSummary(result.summary);
+      const days = result.summary?.keepDays ?? result.keepDays;
+      if (days) setKeepDays(days);
       scrollToPage.current = navigating;
       setState({ entries: result.entries, next: result.next, cursors });
     } catch (error) {
@@ -50,7 +59,7 @@ export default function AiLogPanel({ api }) {
     } finally {
       if (ask === asked.current) setLoadingPage(false);
     }
-  }, [api, filters]);
+  }, [api, base, filters]);
 
   // A search waits for a pause in typing. Ignore timers left over from a previous filter.
   useEffect(() => {
@@ -76,27 +85,39 @@ export default function AiLogPanel({ api }) {
     setState(null);
     setFilters(current => ({ ...current, [key]: value }));
   };
-  const filtered = Boolean(filters.kind || filters.status || filters.q.trim());
+  const filtered = Object.values(filters).some(value => value.trim());
   const pageNumber = state?.cursors?.length ?? 1;
+  // Students first, then the teachers, each by name.
+  const askers = [...members].sort((a, b) => (a.classRole === 'student' ? 0 : 1) - (b.classRole === 'student' ? 0 : 1) || a.name.localeCompare(b.name, 'ko'));
+  const empty = classroom
+    ? '아직 기록이 없어요. 이 클래스의 시험 결과나 학습 자료에서 AI 도우미에게 질문하면 여기에 쌓여요.'
+    : '아직 기록이 없어요. AI 도우미에게 질문하거나 AI가 채점하면 여기에 쌓여요.';
 
   return <section className="qb-panel qb-people-panel qb-ai-log-panel" aria-labelledby={`${id}-title`}>
     <header>
-      <h2 id={`${id}-title`}><History size={19} aria-hidden="true" /> AI 사용 기록</h2>
-      <a className="qb-button small" href={`/api/admin/ai/log.csv${query(filters)}`} download>
+      <h2 id={`${id}-title`}>{classroom ? <><MessageCircle size={19} aria-hidden="true" /> AI 질문 기록</> : <><History size={19} aria-hidden="true" /> AI 사용 기록</>}</h2>
+      <a className="qb-button small" href={`${base}.csv${query(filters)}`} download>
         <Download size={15} aria-hidden="true" /> CSV로 받기
       </a>
     </header>
-    <p className="qb-hint">AI 도우미 질문, 서술형 AI 채점, 연결 확인이 모두 기록돼요. 누가 어떤 문항을 물었는지, AI가 무엇이라 답했는지, 토큰을 얼마나 썼는지 볼 수 있어요. 기록은 {summary?.keepDays ?? 90}일 동안 보관해요.</p>
+    {classroom
+      ? <p className="qb-hint">이 클래스의 시험 결과와 학습 자료에서 AI 도우미에게 한 질문과 AI의 답이에요. 누가 어느 문항을 물었는지 보고, 눌러서 대화 전체를 볼 수 있어요. 기록은 {keepDays}일 동안 보관해요.</p>
+      : <p className="qb-hint">AI 도우미 질문, 서술형 AI 채점, 연결 확인이 모두 기록돼요. 누가 어떤 문항을 물었는지, AI가 무엇이라 답했는지, 토큰을 얼마나 썼는지 볼 수 있어요. 기록은 {keepDays}일 동안 보관해요.</p>}
 
     {summary && <Summary summary={summary} />}
 
     <div className="qb-ai-log-filters" role="group" aria-label="기록 거르기">
-      <label><span>종류</span>
+      {classroom ? <label><span>질문한 사람</span>
+        <select value={filters.user} onChange={set('user')}>
+          <option value="">전체</option>
+          {askers.map(member => <option key={member.id} value={member.id}>{member.name} ({roleNames[member.classRole] ?? member.username})</option>)}
+        </select>
+      </label> : <label><span>종류</span>
         <select value={filters.kind} onChange={set('kind')}>
           <option value="">전체</option>
           {Object.entries(kinds).map(([value, [label]]) => <option key={value} value={value}>{label}</option>)}
         </select>
-      </label>
+      </label>}
       <label><span>결과</span>
         <select value={filters.status} onChange={set('status')}>
           <option value="">전체</option>
@@ -105,7 +126,7 @@ export default function AiLogPanel({ api }) {
       </label>
       <label className="qb-ai-log-search"><span>검색</span>
         <Search size={15} aria-hidden="true" />
-        <input type="search" value={filters.q} onChange={set('q')} placeholder="이름, 아이디, 클래스, 시험·자료, 질문" maxLength={100} />
+        <input type="search" value={filters.q} onChange={set('q')} placeholder={classroom ? '이름, 아이디, 시험·자료, 질문' : '이름, 아이디, 클래스, 시험·자료, 질문'} maxLength={100} />
       </label>
     </div>
 
@@ -113,10 +134,10 @@ export default function AiLogPanel({ api }) {
       : state.error ? <div className="qb-load-error" role="alert"><p>{state.error}</p><button className="qb-button small" onClick={() => load()}>다시 시도</button></div>
         : <div className="qb-ai-log-results" ref={results}>
           {state.entries.length ? <ul className="qb-ai-log-list" aria-busy={loadingPage}>
-            {state.entries.map(entry => <LogEntry key={entry.id} entry={entry} api={api} />)}
-          </ul> : <p className="qb-ai-warnings-empty">{pageNumber > 1 ? '이 페이지에는 기록이 없어요.' : filtered ? '조건에 맞는 기록이 없어요.' : '아직 기록이 없어요. AI 도우미에게 질문하거나 AI가 채점하면 여기에 쌓여요.'}</p>}
+            {state.entries.map(entry => <LogEntry key={entry.id} entry={entry} api={api} base={base} inClass={Boolean(classroom)} />)}
+          </ul> : <p className="qb-ai-warnings-empty">{pageNumber > 1 ? '이 페이지에는 기록이 없어요.' : filtered ? '조건에 맞는 기록이 없어요.' : empty}</p>}
           {state.pageError && <p className="qb-ai-log-error" role="alert">{state.pageError}</p>}
-          {(pageNumber > 1 || state.next) && <nav className="qb-ai-log-pages" aria-label="AI 사용 기록 페이지">
+          {(pageNumber > 1 || state.next) && <nav className="qb-ai-log-pages" aria-label={classroom ? 'AI 질문 기록 페이지' : 'AI 사용 기록 페이지'}>
             <button type="button" className="qb-button small" aria-label="이전 페이지" disabled={loadingPage || pageNumber === 1} onClick={() => load(state.cursors.slice(0, -1), true)}>
               <ChevronLeft size={15} aria-hidden="true" /> 이전
             </button>
@@ -156,7 +177,7 @@ function Summary({ summary }) {
   </>;
 }
 
-function LogEntry({ entry, api }) {
+function LogEntry({ entry, api, base, inClass }) {
   const [open, setOpen] = useState(false);
   const [full, setFull] = useState(null);
   const [error, setError] = useState('');
@@ -168,12 +189,12 @@ function LogEntry({ entry, api }) {
     setOpen(next);
     if (next && !full) {
       setError('');
-      try { setFull((await api(`/api/admin/ai/log/${entry.id}`)).entry); } catch (failure) { setError(failure.message || '기록을 불러오지 못했습니다.'); }
+      try { setFull((await api(`${base}/${entry.id}`)).entry); } catch (failure) { setError(failure.message || '기록을 불러오지 못했습니다.'); }
     }
   }
 
   const who = entry.user ? `${entry.user.name} (${entry.user.username})` : entry.kind === 'grade' ? '자동 채점' : '삭제된 사용자';
-  const where = [entry.className, entry.materialType ? `${materials[entry.materialType] ?? '자료'} '${entry.examTitle}'` : entry.examTitle,
+  const where = [!inClass && entry.className, entry.materialType ? `${materials[entry.materialType] ?? '자료'} '${entry.examTitle}'` : entry.examTitle,
     entry.questionNumber && `${entry.questionNumber}번`].filter(Boolean).join(' · ');
   const tokens = entry.inputTokens != null || entry.outputTokens != null
     ? `토큰 ${entry.inputTokens != null ? whole.format(entry.inputTokens) : '?'} → ${entry.outputTokens != null ? whole.format(entry.outputTokens) : '?'}` : '';
@@ -183,8 +204,10 @@ function LogEntry({ entry, api }) {
   return <li className={`qb-ai-log-entry qb-ai-log-is-${entry.status}`}>
     <button type="button" className="qb-ai-log-row" aria-expanded={open} aria-controls={detailId} onClick={toggle}>
       <span className="qb-ai-log-line">
-        <span className="qb-ai-log-kind"><KindIcon size={14} aria-hidden="true" />{kindLabel}</span>
-        <span className={`qb-ai-log-status qb-ai-log-status-${entry.status}`}>{statuses[entry.status] ?? entry.status}</span>
+        {inClass
+          ? entry.role && <span className="qb-ai-log-kind">{roleNames[entry.role]}</span>
+          : <span className="qb-ai-log-kind"><KindIcon size={14} aria-hidden="true" />{kindLabel}</span>}
+        {!(inClass && entry.status === 'ok') && <span className={`qb-ai-log-status qb-ai-log-status-${entry.status}`}>{statuses[entry.status] ?? entry.status}</span>}
         <time dateTime={entry.at}>{timeFormat.format(new Date(entry.at))}</time>
         <ChevronDown size={16} className="qb-ai-log-chevron" aria-hidden="true" />
       </span>
@@ -194,16 +217,18 @@ function LogEntry({ entry, api }) {
         {where && <span className="qb-ai-log-where"> · {where}</span>}
       </span>
       {entry.prompt && <q className="qb-ai-log-prompt">{entry.prompt}</q>}
-      <small className="qb-ai-log-meta">
+      {!inClass && <small className="qb-ai-log-meta">
         {[entry.model && `${entry.providerLabel} · ${entry.model}`, tokens, entry.durationMs ? seconds(entry.durationMs) : ''].filter(Boolean).join(' · ')}
-      </small>
+      </small>}
     </button>
     {open && <div id={detailId} className="qb-ai-log-detail">
       {error ? <p className="qb-ai-log-error" role="alert">{error}</p> : !full && <p className="qb-hint" role="status">불러오는 중…</p>}
       {shown.error && <p className="qb-ai-log-error"><b>오류</b> {shown.error}</p>}
       {full && <>
         {full.prompt && <section><h4>{askLabel}</h4><p>{full.prompt}</p></section>}
-        <section><h4>{answerLabel}</h4>{full.reply ? <p>{full.reply}</p> : <p className="qb-hint">{entry.status === 'off_topic' ? '공부와 관계없는 질문이라 답하지 않고 경고했어요.' : '답이 없어요.'}</p>}</section>
+        <section><h4>{answerLabel}</h4>{full.reply && !(inClass && entry.status === 'off_topic')
+          ? entry.kind === 'chat' ? <div className="qb-ai-log-answer"><AiMarkdown text={full.reply} /></div> : <p>{full.reply}</p>
+          : <p className="qb-hint">{entry.status === 'off_topic' ? '공부와 관계없는 질문이라 답하지 않고 경고했어요.' : '답이 없어요.'}</p>}</section>
       </>}
     </div>}
   </li>;
