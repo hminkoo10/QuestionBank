@@ -19,6 +19,39 @@ export const useAiAssistant = () => useContext(AssistantContext);
 
 class Failure extends Error {}
 
+// Earlier conversations come back from the server, each day under its date.
+const dayFormat = new Intl.DateTimeFormat("ko-KR", {month: "long", day: "numeric", weekday: "short", timeZone: "Asia/Seoul"});
+const offTopicNote = "공부와 관계없는 질문이라 답하지 않았어요.";
+
+function historyMessages(turns) {
+  const messages = [];
+  let day = "";
+  for (const turn of turns) {
+    const date = dayFormat.format(new Date(turn.at));
+    if (date !== day) messages.push({role: "day", content: date, restored: true});
+    day = date;
+    if (turn.status === "off_topic") {
+      messages.push({role: "user", content: turn.question, offTopic: true, restored: true}, {role: "warning", content: offTopicNote, restored: true});
+    } else {
+      messages.push({role: "user", content: turn.question, restored: true}, {role: "assistant", content: turn.answer, ...(turn.sig ? {sig: turn.sig} : {}), restored: true});
+    }
+  }
+  return messages;
+}
+
+// Loads the asker's earlier conversations from `url` once it is set, into the chats not yet begun.
+function useHistory(url, restore) {
+  useEffect(() => {
+    if (!url) return undefined;
+    const request = new AbortController();
+    fetch(url, {credentials: "same-origin", signal: request.signal})
+      .then(response => response.ok ? response.json() : null)
+      .then(result => result?.threads && restore(result.threads))
+      .catch(() => {});
+    return () => request.abort();
+  }, [url, restore]);
+}
+
 // Whether the helper is on and what is left of today's questions, loaded once it may be shown.
 function useAssistantStatus(visible) {
   const [status, setStatus] = useState(null);
@@ -54,7 +87,11 @@ function useChats(setStatus) {
       .map(message => ({role: message.role, content: message.content.slice(0, HISTORY_ANSWER_LENGTH), ...(message.sig ? {sig: message.sig} : {})})),
     {role: "user", content}];
     const update = change => setThreads(all => ({...all, [id]: change(all[id] ?? [])}));
-    update(thread => [...thread, ...(notice ? [{role: "notice", content: notice}] : []), {role: "user", content}, {role: "assistant", content: ""}]);
+    // After an earlier day's conversation, today's questions go under today's date.
+    const today = dayFormat.format(new Date());
+    const lastDay = (threads[id] ?? []).findLast(message => message.role === "day")?.content;
+    const opening = [...(lastDay && lastDay !== today ? [{role: "day", content: today}] : []), ...(notice ? [{role: "notice", content: notice}] : [])];
+    update(thread => [...thread, ...opening, {role: "user", content}, {role: "assistant", content: ""}]);
     setDrafts(all => ({...all, [id]: ""}));
     setError(null);
     setBusy(id);
@@ -102,7 +139,7 @@ function useChats(setStatus) {
       const stopped = request.signal.aborted;
       if (!answer) {
         // Nothing came back: the question goes back into the box to send again.
-        update(thread => thread.slice(0, notice ? -3 : -2));
+        update(thread => thread.slice(0, -2 - opening.length));
         setDrafts(all => ({...all, [id]: all[id] || content}));
       }
       if (!stopped) setError({id, message: failure instanceof Failure ? failure.message : "AI 도우미에 연결하지 못했어요. 인터넷 연결을 확인해 주세요."});
@@ -112,11 +149,29 @@ function useChats(setStatus) {
     }
   }
 
+  // Earlier conversations from the server, for the chats with nothing in them yet.
+  const restore = useCallback(saved => setThreads(all => {
+    const next = {...all};
+    for (const [id, turns] of Object.entries(saved)) if (!next[id]?.length && turns.length) next[id] = historyMessages(turns);
+    return next;
+  }), []);
+
+  // Clearing a chat also takes it out of the earlier conversations shown next time (`url`).
+  async function clear(id, url) {
+    setThreads(all => ({...all, [id]: []}));
+    setError(null);
+    try {
+      const response = await fetch(url, {method: "DELETE", credentials: "same-origin"});
+      if (!response.ok) throw new Failure();
+    } catch {
+      setError({id, message: "지난 대화를 지우지 못했어요. 다시 열면 다시 보일 수 있어요."});
+    }
+  }
+
   return {
-    threads, drafts, busy, error, setError, send,
+    threads, drafts, busy, error, setError, send, restore, clear,
     stop: () => controller.current?.abort(),
     setDraft: (id, text) => setDrafts(all => ({...all, [id]: text})),
-    clear: id => { setThreads(all => ({...all, [id]: []})); setError(null); },
   };
 }
 
@@ -171,6 +226,8 @@ export function AiAssistantProvider({exam, attempt, endpoint, children, askable 
   const [questionId, setQuestionId] = useState(null);
 
   const available = visible && Boolean(status?.available);
+  const route = `${endpoint}/attempts/${attempt.id}/assistant`;
+  useHistory(available ? route : null, chats.restore);
   const grades = shownGrades ?? attempt.grades ?? {};
   const missed = question => Number.isFinite(grades[question.id]?.score) && grades[question.id].score < question.points;
   const askableKey = askable?.join(",") ?? null;
@@ -188,7 +245,7 @@ export function AiAssistantProvider({exam, attempt, endpoint, children, askable 
   }, [canAsk, setError, show]);
 
   // Until a conversation starts, the chat follows the page as the student scrolls to another question.
-  const fresh = Boolean(current) && !chats.threads[current.id]?.length && !chats.drafts[current.id] && !chats.busy;
+  const fresh = Boolean(current) && !chats.threads[current.id]?.some(message => !message.restored) && !chats.drafts[current.id] && !chats.busy;
   useEffect(() => {
     if (!panel.open || !fresh) return undefined;
     let frame = 0;
@@ -213,7 +270,7 @@ export function AiAssistantProvider({exam, attempt, endpoint, children, askable 
     const named = namedQuestions(text, numbered);
     const target = named.includes(current.id) ? null : exam.questions.find(item => item.id === named[0]);
     if (!target) {
-      chats.send(current.id, text, `${endpoint}/attempts/${attempt.id}/assistant`, {questionId: current.id});
+      chats.send(current.id, text, route, {questionId: current.id});
       return;
     }
     const targetNumber = numbered.find(item => item.id === target.id).number;
@@ -223,7 +280,7 @@ export function AiAssistantProvider({exam, attempt, endpoint, children, askable 
     }
     chats.setDraft(current.id, "");
     setQuestionId(target.id);
-    chats.send(target.id, text, `${endpoint}/attempts/${attempt.id}/assistant`, {questionId: target.id}, `${targetNumber}번 문항으로 바꿔서 물어볼게요.`);
+    chats.send(target.id, text, route, {questionId: target.id}, `${targetNumber}번 문항으로 바꿔서 물어볼게요.`);
   }
 
   const value = useMemo(() => available ? {ask, canAsk} : null, [available, ask, canAsk]);
@@ -234,10 +291,13 @@ export function AiAssistantProvider({exam, attempt, endpoint, children, askable 
     </button>}
     {available && panel.shown && current && <ChatPanel
       open={panel.open} chatId={current.id} chats={chats} status={status} onClose={panel.close}
+      onClear={() => chats.clear(current.id, `${route}?question=${encodeURIComponent(current.id)}`)}
       picker={<label className="qb-ai-question">
         <span className="qb-visually-hidden">물어볼 문항</span>
         <select value={current.id} onChange={event => { setQuestionId(event.target.value); setError(null); }}>
-          {questions.map(item => <option key={item.id} value={item.id}>{questionNumber(item, exam.questions.indexOf(item))}번 문항</option>)}
+          {questions.map(item => <option key={item.id} value={item.id}>
+            {questionNumber(item, exam.questions.indexOf(item))}번 문항{chats.threads[item.id]?.some(message => message.role === "user") ? " · 대화 있음" : ""}
+          </option>)}
         </select>
       </label>}
       topic={`${number}번 문항`}
@@ -275,6 +335,7 @@ export function MaterialAiAssistant({material, route, card = null, enabled = tru
   const [status, setStatus] = useAssistantStatus(true);
   const chats = useChats(setStatus);
   const panel = usePanel();
+  useHistory(enabled && status?.available ? `${route}/assistant` : null, chats.restore);
   useEffect(() => {
     if (!enabled && panel.open) panel.close();
   }, [enabled, panel.open, panel.close]);
@@ -297,6 +358,7 @@ export function MaterialAiAssistant({material, route, card = null, enabled = tru
     </button>
     {panel.shown && <ChatPanel
       key={chatId} open={panel.open} chatId={chatId} chats={chats} status={status} onClose={panel.close}
+      onClear={() => chats.clear(chatId, `${route}/assistant${card ? `?card=${encodeURIComponent(card.id)}` : ""}`)}
       picker={<p className="qb-ai-subject" title={subject}>{subject}</p>}
       topic={card ? "이 카드" : "이 자료"}
       welcome={card ? help.welcome : `**이 자료**에서 궁금한 점을 물어보세요.\n${help.welcome ?? "자료 내용을 바탕으로 ==쉽고 짧게== 풀어 드릴게요."}`}
@@ -308,7 +370,7 @@ export function MaterialAiAssistant({material, route, card = null, enabled = tru
   </>;
 }
 
-function ChatPanel({open, chatId, chats, status, picker, topic, welcome, notes, scope, suggestions, onSend, onClose}) {
+function ChatPanel({open, chatId, chats, status, picker, topic, welcome, notes, scope, suggestions, onSend, onClear, onClose}) {
   const titleId = useId();
   const panel = useRef(null);
   const log = useRef(null);
@@ -372,7 +434,8 @@ function ChatPanel({open, chatId, chats, status, picker, topic, welcome, notes, 
         <h2 id={titleId}>AI 도우미</h2>
         {picker}
       </div>
-      {thread.length > 0 && <button type="button" className="qb-ai-icon-button" onClick={() => chats.clear(chatId)} disabled={streaming} aria-label="대화 지우기" title="대화 지우기"><RotateCcw size={17} /></button>}
+      {thread.length > 0 && <button type="button" className="qb-ai-icon-button" disabled={streaming} aria-label="대화 지우기" title="대화 지우기"
+        onClick={() => window.confirm(`${topic} 대화를 지울까요? 지운 대화는 다시 볼 수 없어요.`) && onClear()}><RotateCcw size={17} /></button>}
       <button type="button" className="qb-ai-icon-button" onClick={onClose} aria-label="AI 도우미 닫기" title="닫기 (Esc)"><X size={19} /></button>
     </header>
     <div ref={log} className="qb-ai-log" role="log" aria-busy={streaming} aria-label={`${topic} 대화`}
@@ -388,9 +451,11 @@ function ChatPanel({open, chatId, chats, status, picker, topic, welcome, notes, 
       {thread.map((message, position) => message.role === "user"
         ? <div key={position} className={`qb-ai-message qb-ai-message-user${message.offTopic ? " qb-ai-off-topic" : ""}`}><p>{message.content}</p></div>
         : message.role === "warning"
-          ? <div key={position} className="qb-ai-warning" role="alert"><TriangleAlert size={17} aria-hidden="true" /><p>{message.content}</p></div>
+          ? <div key={position} className="qb-ai-warning" role={message.restored ? undefined : "alert"}><TriangleAlert size={17} aria-hidden="true" /><p>{message.content}</p></div>
         : message.role === "notice"
           ? <p key={position} className="qb-ai-notice" role="status"><ArrowLeftRight size={14} aria-hidden="true" /> {message.content}</p>
+        : message.role === "day"
+          ? <p key={position} className="qb-ai-day"><span>{message.content}</span></p>
           : message.content
             ? <div key={position} className="qb-ai-message qb-ai-message-assistant"><AiMarkdown text={message.content} /></div>
             : null)}

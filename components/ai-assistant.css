@@ -88,6 +88,9 @@
   padding: 3px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-strong);
   font: 600 12.5px/1.4 var(--font-sans);
 }
+/* The date over an earlier day's conversation. */
+.qb-ai-day { display: flex; align-items: center; gap: 10px; align-self: stretch; margin: 4px 0 -2px; color: var(--muted); font: 600 12px/1.4 var(--font-sans); }
+.qb-ai-day::before, .qb-ai-day::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 .qb-ai-warning.qb-ai-blocked { border-color: #f0c9cb; background: #fdf3f3; color: #9b2f33; }
 .qb-ai-foot-warn { color: #a2650c; font-weight: 700; }
 
