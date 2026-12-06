@@ -749,17 +749,20 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
   // The separated passage stays between the tool bar and the tablet's fixed navigation controls.
   useEffect(() => {
     const tools = sheetBody.current?.querySelector(".qb-note-toolbar");
+    const passage = wide && sheetBody.current?.querySelector(".qb-exam-split > .qb-reading-passage");
     const navigation = attemptNav.current;
     const root = bar.current?.parentElement;
     if (closed || !split || !tools || !navigation || !root) return;
     const observer = new ResizeObserver(() => {
       root.style.setProperty("--qb-note-toolbar", `${tools.offsetHeight}px`);
       root.style.setProperty("--qb-attempt-nav-height", `${navigation.offsetHeight}px`);
+      if (passage) passage.style.setProperty("--qb-split-scrollbar", `${passage.offsetWidth - passage.clientWidth}px`);
     });
     observer.observe(tools);
     observer.observe(navigation);
+    if (passage) observer.observe(passage);
     return () => observer.disconnect();
-  }, [closed, split, current]);
+  }, [closed, split, wide, current]);
 
   useEffect(() => {
     if (!attempt.expiresAt || closed) return;

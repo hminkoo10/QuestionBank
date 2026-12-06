@@ -238,13 +238,13 @@ export function NoteToolbar({ memoKey }) {
   </>;
 }
 
-// The lowest point of any stroke, in ink units.
-function lowestInk(strokes) {
-  let lowest = 0;
+// The furthest point of any stroke on the chosen axis, in ink units.
+function inkExtent(strokes, axis) {
+  let extent = 0;
   for (const stroke of strokes) {
-    for (let index = 1; index < stroke.points.length; index += 2) lowest = Math.max(lowest, stroke.points[index]);
+    for (let index = axis; index < stroke.points.length; index += 2) extent = Math.max(extent, stroke.points[index]);
   }
-  return lowest;
+  return extent;
 }
 
 // Where the content above the working space ends, in px from the surface's top.
@@ -274,14 +274,16 @@ export function ReviewInkSurface({ ink, className, scratch = false, children }) 
     }
     return () => resize.disconnect();
   }, [scratch, ink.strokes]);
-  const written = lowestInk(ink.strokes) * size / INK_UNIT - bottom;
+  const written = inkExtent(ink.strokes, 1) * size / INK_UNIT - bottom;
   const scratchHeight = scratch && written > 4 ? Math.min(scratchSize.max, Math.ceil(written + 24)) : 0;
   const width = ink.strokes.at(-1)?.w;
+  const right = inkExtent(ink.strokes, 0);
+  const displayWidth = width && right > width ? (right / INK_UNIT + 1) * size : undefined;
   const surface = <div ref={content} className={`qb-ink-surface qb-review-ink-surface ${className}`}
     style={width ? { width: width * size / INK_UNIT, maxWidth: 'none' } : undefined}>
     {children}
     {scratchHeight > 0 && <div className="qb-exam-scratch" style={{ height: scratchHeight }}><span>풀이 공간</span></div>}
-    {ink.strokes.length > 0 && <PassageInkDisplay strokes={ink.strokes} size={size} />}
+    {ink.strokes.length > 0 && <PassageInkDisplay strokes={ink.strokes} size={size} displayWidth={displayWidth} />}
   </div>;
   return width ? <div className="qb-review-ink-scroll">{surface}</div> : surface;
 }
@@ -331,8 +333,8 @@ export function InkSurface({ storageKey, className, label = '지문', scratch = 
     }
   }
 
-  function commit(next) {
-    tools.record(storage, sheetRef.current, next);
+  function commit(next, group) {
+    tools.record(storage, sheetRef.current, next, group);
     show(next);
   }
 
@@ -438,7 +440,7 @@ export function InkSurface({ storageKey, className, label = '지문', scratch = 
     startOn(layer, event.nativeEvent);
   }
 
-  const lowest = useMemo(() => lowestInk(sheet.strokes), [sheet.strokes]);
+  const lowest = useMemo(() => inkExtent(sheet.strokes, 1), [sheet.strokes]);
   const written = lowest * size / INK_UNIT - bottom;
   const scratchHeight = !scratch ? 0 : Math.min(scratchSize.max, Math.round(Math.max(
     tool !== 'select' ? scratchSize.open : 0,
@@ -456,10 +458,10 @@ export function InkSurface({ storageKey, className, label = '지문', scratch = 
       {scratchHeight > 0 && <div className="qb-exam-scratch" style={{ height: scratchHeight }} aria-hidden="true"><span>풀이 공간</span></div>}
       <PassageInkLayer strokes={sheet.strokes} marks={sheet.marks} markBoxes={markBoxes} size={size} tool={tool}
         color={tools.penColor()} highlightColor={tools.highlightColor()}
-        onChange={strokes => commit({ ...sheetRef.current, strokes })}
-        onErase={(strokes, marks) => {
+        onChange={(strokes, group) => commit({ ...sheetRef.current, strokes }, group)}
+        onErase={(strokes, marks, group) => {
           setErasingMarks(null);
-          commit({ ...sheetRef.current, strokes, marks });
+          commit({ ...sheetRef.current, strokes, marks }, group);
         }}
         onMarks={setErasingMarks} onFull={() => setInkFull(true)} />
     </div>

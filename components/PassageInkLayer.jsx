@@ -1,8 +1,9 @@
 "use client";
 
-import {memo, useEffect, useRef, useState} from "react";
+import {memo, useEffect, useLayoutEffect, useRef, useState} from "react";
 import {strokeColorValue} from "./inkColors.js";
-import {INK_UNIT, appendInkPoint, eraseAlong, eraseMarksAlong, inkBudget, inkPath, inkPoint, inkWidths} from "./passageInk.js";
+import {appendInkPoint, eraseAlong, eraseMarksAlong, inkBoxWidth, inkBudget, inkPath, inkPoint, inkWidths} from "./passageInk.js";
+import {beginSplitInk, registerSplitInk, splitInkBusy} from "./splitInk.js";
 import {fingerScrolls, glideInkPan, isTap, moveInkPan, noteStylus, startInkPan, stopInkGlide, stylusErases, tapThrough} from "./touchInk.js";
 
 const strokeId = () => globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2);
@@ -20,16 +21,16 @@ const Stroke = memo(function Stroke({stroke}) {
 });
 
 function InkPaths({strokes, live}) {
+  const drawing = live?.strokes ?? (live?.stroke ? [live.stroke] : []);
+  const shown = drawing.length ? [...strokes, ...drawing] : strokes;
   return <>
-    {strokes.filter(stroke => stroke.tool === "highlight").map(stroke => <Stroke key={stroke.id} stroke={stroke} />)}
-    {live?.stroke?.tool === "highlight" && <Stroke stroke={live.stroke} />}
-    {strokes.filter(stroke => stroke.tool === "pen").map(stroke => <Stroke key={stroke.id} stroke={stroke} />)}
-    {live?.stroke?.tool === "pen" && <Stroke stroke={live.stroke} />}
+    {shown.filter(stroke => stroke.tool === "highlight").map(stroke => <Stroke key={stroke.id} stroke={stroke} />)}
+    {shown.filter(stroke => stroke.tool === "pen").map(stroke => <Stroke key={stroke.id} stroke={stroke} />)}
   </>;
 }
 
-export function PassageInkDisplay({strokes, size}) {
-  return <svg className="qb-reading-ink" aria-hidden="true" data-tool="select">
+export function PassageInkDisplay({strokes, size, displayWidth}) {
+  return <svg className="qb-reading-ink" aria-hidden="true" data-tool="select" style={displayWidth ? {width: displayWidth} : undefined}>
     <g transform={`scale(${size})`}><InkPaths strokes={strokes} /></g>
   </svg>;
 }
@@ -48,11 +49,15 @@ export default function PassageInkLayer({strokes, marks = [], markBoxes, size, t
   const [live, setLive] = useState(null);
   const active = useRef(null);
   const frame = useRef(0);
+  const svg = useRef(null);
+  const splitHandle = useRef(null);
+  splitHandle.current = {strokes, marks, markBoxes, size, setLive, onChange, onErase, onMarks, onFull};
   // Fingers on the layer (pointer id → position), and the last midpoint while they scroll.
   const touches = useRef(new Map());
   const pan = useRef(null);
 
   useEffect(() => () => window.cancelAnimationFrame(frame.current), []);
+  useLayoutEffect(() => registerSplitInk(svg.current, splitHandle), []);
   useEffect(() => {
     touches.current.clear();
     pan.current = null;
@@ -98,6 +103,10 @@ export default function PassageInkLayer({strokes, marks = [], markBoxes, size, t
     frame.current = window.requestAnimationFrame(() => {
       frame.current = 0;
       if (active.current !== state) return;
+      if (state.bridge) {
+        state.bridge.paint();
+        return;
+      }
       setLive(state.tool === "erase" ? {remaining: state.remaining} : {stroke: {...state.stroke, points: [...state.stroke.points]}});
       if (state.tool === "erase" && state.marks !== state.shownMarks) {
         state.shownMarks = state.marks;
@@ -108,6 +117,10 @@ export default function PassageInkLayer({strokes, marks = [], markBoxes, size, t
 
   function begin(event) {
     noteStylus(event);
+    if (splitInkBusy(event.currentTarget)) {
+      event.preventDefault();
+      return;
+    }
     if (event.pointerType === "touch" && tool !== "select") {
       touches.current.set(event.pointerId, {x: event.clientX, y: event.clientY});
       // While a stylus writes, a resting palm does nothing; once one has written, a finger scrolls.
@@ -122,6 +135,7 @@ export default function PassageInkLayer({strokes, marks = [], markBoxes, size, t
       if (touches.current.size >= 2) {
         // A second finger turns the gesture into a scroll and drops the stroke a finger started.
         if (active.current?.touch) {
+          active.current.bridge?.finish(false);
           active.current = null;
           window.cancelAnimationFrame(frame.current);
           frame.current = 0;
@@ -148,14 +162,23 @@ export default function PassageInkLayer({strokes, marks = [], markBoxes, size, t
       // A pointer the browser no longer tracks still draws; it just is not captured.
     }
     const strokeColor = chosen === "pen" ? color : chosen === "highlight" ? highlightColor : null;
-    const state = {
-      pointer: event.pointerId, touch: event.pointerType === "touch", tool: chosen, remaining: strokes, budget,
+    const gesture = {pointer: event.pointerId, touch: event.pointerType === "touch", tool: chosen,
       start: {x: event.clientX, y: event.clientY, at: performance.now(), travel: 0},
+    };
+    const bridge = beginSplitInk(event.currentTarget, chosen, strokeColor, strokeId);
+    if (bridge) {
+      active.current = {...gesture, bridge};
+      bridge.sample([event]);
+      preview(active.current);
+      return;
+    }
+    const state = {
+      ...gesture, remaining: strokes, budget,
       marks: chosen === "erase" ? marks : [], shownMarks: marks,
       // Where each mark's text lies, measured once: the layout holds still while erasing.
       boxes: new Map(chosen === "erase" && marks.length ? (markBoxes?.(bounds) ?? []).map((rects, index) => [marks[index], rects]) : []),
       stroke: chosen === "erase" ? null : {
-        id: strokeId(), tool: chosen, w: Math.round(bounds.width / size * INK_UNIT), points: [], ...strokeColor && {color: strokeColor},
+        id: strokeId(), tool: chosen, w: inkBoxWidth(event.currentTarget.parentElement.getBoundingClientRect().width, size), points: [], ...strokeColor && {color: strokeColor},
       },
     };
     active.current = state;
@@ -173,9 +196,14 @@ export default function PassageInkLayer({strokes, marks = [], markBoxes, size, t
     if (!state || state.pointer !== event.pointerId) return;
     event.preventDefault();
     state.start.travel = Math.max(state.start.travel, Math.hypot(event.clientX - state.start.x, event.clientY - state.start.y));
+    const samples = event.nativeEvent.getCoalescedEvents?.();
+    if (state.bridge) {
+      state.bridge.sample(samples?.length ? samples : [event]);
+      preview(state);
+      return;
+    }
     const bounds = event.currentTarget.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
-    const samples = event.nativeEvent.getCoalescedEvents?.();
     for (const item of samples?.length ? samples : [event]) sample(state, inkPoint(item, bounds, size));
     preview(state);
   }
@@ -187,6 +215,12 @@ export default function PassageInkLayer({strokes, marks = [], markBoxes, size, t
     window.cancelAnimationFrame(frame.current);
     frame.current = 0;
     setLive(null);
+    if (state.bridge) {
+      const retained = keep && !(isTap(state.start, event) && tapThrough(event.currentTarget, event.clientX, event.clientY));
+      if (retained) state.bridge.sample([event]);
+      state.bridge.finish(retained);
+      return;
+    }
     if (state.tool === "erase" && state.shownMarks !== marks) onMarks?.(null);
     if (!keep) return;
     // A tap on an answer or a button presses it instead of leaving a dot.
@@ -202,6 +236,7 @@ export default function PassageInkLayer({strokes, marks = [], markBoxes, size, t
 
   const shown = live?.remaining ?? strokes;
   return <svg
+    ref={svg}
     className="qb-reading-ink"
     aria-hidden="true"
     data-tool={tool}

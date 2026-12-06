@@ -826,6 +826,19 @@ html[data-motion=reduce] :is(.qb-exam-retry-feedback h4 svg, .qb-exam-retry-meda
 /* On the attempt screen the question below a shared passage (sentence, its own passage, figure,
    table, choices, answer) is one note surface, laid out as the sheet lays out its parts. */
 .qb-exam-question-ink { display: grid; grid-template-columns: minmax(0, 1fr); gap: inherit; }
+.qb-exam-attempt-paper .qb-exam-question-ink { --qb-ink-margin-end: clamp(12px, 3vw, 32px); }
+.qb-exam-attempt-paper .qb-exam-question-ink > .qb-reading-ink {
+  right: auto;
+  width: calc(100% + var(--qb-ink-margin-end));
+}
+/* The blank writing margin also takes a Pencil in select mode, just as the text box does. */
+.qb-exam-attempt-paper .qb-exam-question-ink:not([data-drawing])::after,
+.qb-exam-split > .qb-reading-passage > .qb-reading-content:not([data-drawing])::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 100%;
+  width: var(--qb-ink-margin-end, 0px);
+}
 .qb-exam-question-ink > :is(.qb-reading-own, .qb-exam-figure, .qb-exam-table-wrap, .qb-exam-answer-field) { margin-inline-start: var(--qb-stem-indent); }
 .qb-exam-question-ink > .qb-exam-stem + .qb-reading-own { margin-top: calc(-4px * var(--qb-scale, 1)); }
 
@@ -1071,9 +1084,7 @@ html[data-motion=reduce] .qb-exam-grade-mark path { animation: none; stroke-dash
 .qb-exam-sheet .qb-exam-sheet-body.qb-exam-sheet-split { width: 100%; min-width: 0; }
 .qb-exam-split {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: inherit;
-  column-gap: clamp(20px, 3vw, 40px);
   align-items: start;
 }
 .qb-exam-split > .qb-reading-passage {
@@ -1086,6 +1097,32 @@ html[data-motion=reduce] .qb-exam-grade-mark path { animation: none; stroke-dash
 }
 .qb-exam-split .qb-reading-content { width: 100%; }
 .qb-exam-split-question { display: grid; gap: inherit; min-width: 0; }
+@media (min-width: 900px) {
+  .qb-exam-split {
+    --qb-split-gutter: clamp(20px, 3vw, 40px);
+    grid-template-columns: minmax(0, 1fr) minmax(0, calc((100% - var(--qb-split-gutter)) / 2));
+    column-gap: 0;
+  }
+  /* The passage's drawing layer covers the space between columns. Move the scrollbar outside
+     that space and keep the text and ink origins at their original positions. */
+  .qb-exam-split > .qb-reading-passage {
+    --qb-ink-margin-end: calc(var(--qb-split-gutter) + var(--qb-split-scrollbar, 0px));
+    direction: rtl;
+    margin-left: calc(-1 * var(--qb-split-scrollbar, 0px));
+  }
+  .qb-exam-split > .qb-reading-passage > * {
+    direction: ltr;
+    max-width: calc(100% - var(--qb-ink-margin-end));
+    margin-right: auto;
+  }
+  .qb-exam-split > .qb-reading-passage > .qb-reading-content > .qb-reading-ink {
+    right: auto;
+    width: calc(100% + var(--qb-ink-margin-end));
+  }
+  .qb-exam-split-question > .qb-exam-question-ink > .qb-reading-ink {
+    clip-path: inset(-1em -1em -1em 0);
+  }
+}
 /* A tablet held upright: the passage in a box of its own above the question. */
 @media (max-width: 899px) {
   .qb-exam-split { grid-template-columns: minmax(0, 1fr); }

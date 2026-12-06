@@ -6,6 +6,7 @@ import {
 } from "../components/passageInk.js";
 import {attemptShortcut, isTypingTarget} from "../components/examShortcuts.js";
 import {glideInkPan, holdStylus, moveInkPan, notePen, scrollBoxBy, startInkPan, stopInkGlide} from "../components/touchInk.js";
+import {clipInkLine} from "../components/splitInk.js";
 import {
   DEFAULT_HIGHLIGHT_COLOR, DEFAULT_PEN_COLOR, HIGHLIGHT_COLORS, PEN_COLORS, highlightColorValue, penColorValue, readSavedHighlightColor, readSavedPenColor,
   saveHighlightColor, savePenColor, strokeColorValue,
@@ -251,6 +252,39 @@ test("a stroke drawn at another box width is flagged", () => {
   assert(inkWidthChanged([stroke], 2000));
   assert(!inkWidthChanged([stroke], 0));
   assert(!inkWidthChanged([], 2000));
+});
+
+test("clipping a fast stroke leaves both sides meeting at the same boundary point", () => {
+  const from = {clientX: 10, clientY: 0};
+  const to = {clientX: 50, clientY: 20};
+  const left = {left: 0, right: 30, top: 0, bottom: 30};
+  const right = {left: 30, right: 70, top: 0, bottom: 30};
+  const seam = {clientX: 30, clientY: 10};
+  assert.deepEqual(clipInkLine(from, to, left), {start: from, end: seam, keepsGoing: false});
+  assert.deepEqual(clipInkLine(from, to, right), {start: seam, end: to, keepsGoing: true});
+  assert.deepEqual(clipInkLine(to, from, right), {start: to, end: seam, keepsGoing: false});
+  assert.equal(clipInkLine(from, to, {...left, top: 14, bottom: 6}), null);
+});
+
+test("undo and redo move both visible pieces of a crossing stroke together", () => {
+  const tools = createPassageTools();
+  const visible = {};
+  const empty = {marks: [], strokes: []};
+  const older = {marks: [], strokes: [{id: "older"}]};
+  tools.mount("passage", {apply: sheet => { visible.passage = sheet; }}, empty);
+  tools.mount("question", {apply: sheet => { visible.question = sheet; }}, empty);
+  tools.record("passage", empty, older);
+
+  const gesture = Symbol();
+  const left = {marks: [], strokes: [...older.strokes, {id: "left"}]};
+  const right = {marks: [], strokes: [{id: "right"}]};
+  tools.record("passage", older, left, gesture);
+  tools.record("question", empty, right, gesture);
+
+  assert(tools.undo());
+  assert.deepEqual(visible, {passage: older, question: empty});
+  assert(tools.redo());
+  assert.deepEqual(visible, {passage: left, question: right});
 });
 
 test("undo and redo follow the latest action across the passages on screen", () => {

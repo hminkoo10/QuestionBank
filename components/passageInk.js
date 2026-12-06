@@ -208,11 +208,23 @@ export function createPassageTools() {
   function shift(from, to, key) {
     const target = latest(from, key);
     if (!target) return false;
-    const history = stacks(target.key);
-    const sheet = from === "undo" ? target.entry.before : target.entry.after;
-    histories.set(target.key, {[from]: history[from].slice(0, -1), [to]: [...history[to], {...target.entry, at: ++clock}]});
-    sheets.set(target.key, sheet);
-    mounted.get(target.key).apply(sheet);
+    const targets = [target];
+    // One gesture can write on both open surfaces. Move their pieces through history together.
+    if (key === undefined && target.entry.group) {
+      for (const other of mounted.keys()) {
+        if (other === target.key) continue;
+        const entry = stacks(other)[from].at(-1);
+        if (entry?.group === target.entry.group) targets.push({key: other, entry});
+      }
+    }
+    const at = ++clock;
+    for (const {key: sheetKey, entry} of targets) {
+      const history = stacks(sheetKey);
+      const sheet = from === "undo" ? entry.before : entry.after;
+      histories.set(sheetKey, {[from]: history[from].slice(0, -1), [to]: [...history[to], {...entry, at}]});
+      sheets.set(sheetKey, sheet);
+      mounted.get(sheetKey).apply(sheet);
+    }
     changed();
     return true;
   }
@@ -267,12 +279,12 @@ export function createPassageTools() {
         changed();
       };
     },
-    record(key, before, after) {
+    record(key, before, after, group) {
       for (const [other, history] of histories) {
         if (history.redo.length) histories.set(other, {...history, redo: []});
       }
       const history = stacks(key);
-      histories.set(key, {undo: [...history.undo.slice(1 - historyLimit), {before, after, at: ++clock}], redo: []});
+      histories.set(key, {undo: [...history.undo.slice(1 - historyLimit), {before, after, group, at: ++clock}], redo: []});
       sheets.set(key, after);
       changed();
     },
