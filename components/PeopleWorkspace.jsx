@@ -1,7 +1,7 @@
 'use client';
 
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { Copy, Link2, Plus, Share2, Trash2, UserRoundCheck } from 'lucide-react';
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Copy, Link2, Pencil, Plus, Search, Share2, Trash2, UserRoundCheck, X } from 'lucide-react';
 import { VisibilityField } from './classVisibility.jsx';
 import { ClassThemeFields } from './ClassTheme.jsx';
 
@@ -28,13 +28,13 @@ function AccountRow({ account, onChange, onRemove, index }) {
   );
 }
 
-function ResetPassword({ item, onSave, onCancel, busy }) {
+function ResetPassword({ item, onSave, onCancel, busy, submitLabel = '초기화', focus = false }) {
   return <form className="qb-form qb-reset" onSubmit={event => {
     event.preventDefault();
     onSave(new FormData(event.currentTarget).get('temporaryPassword'));
   }}>
-    <label>{item.name}님의 새 임시 비밀번호<input autoComplete="new-password" name="temporaryPassword" required minLength={8} maxLength={128} type="password" /></label>
-    <div className="qb-actions"><button className="qb-button primary" disabled={busy}>초기화</button><button type="button" className="qb-button" onClick={onCancel}>취소</button></div>
+    <label>{item.name}님의 새 임시 비밀번호<input autoComplete="new-password" name="temporaryPassword" required minLength={8} maxLength={128} type="password" disabled={busy} autoFocus={focus} /></label>
+    <div className="qb-actions"><button className="qb-button primary" disabled={busy}>{submitLabel}</button><button type="button" className="qb-button" onClick={onCancel} disabled={busy}>취소</button></div>
   </form>;
 }
 
@@ -58,6 +58,198 @@ function ConfirmAccountDeletion({ item, onDelete, onCancel, busy }) {
   );
 }
 
+const accountProfile = ({ name, username }) => ({ name, username });
+const searchAccount = value => String(value ?? '').normalize('NFKC').toLocaleLowerCase();
+
+function EditAccountDialog({ item, api, onUpdated, onClose }) {
+  const dialog = useRef(null);
+  const passwordTrigger = useRef(null);
+  const writing = useRef(false);
+  const titleId = useId();
+  const usernameHintId = useId();
+  const endpoint = `/api/admin/users/${item.id}`;
+  const [detail, setDetail] = useState(null);
+  const [loadError, setLoadError] = useState('');
+  const [retry, setRetry] = useState(0);
+  const [draft, setDraft] = useState(() => accountProfile(item));
+  const [classRoles, setClassRoles] = useState({});
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const [pending, setPending] = useState(null);
+  const [feedback, setFeedback] = useState(null);
+
+  useEffect(() => {
+    if (!dialog.current.open) dialog.current.showModal();
+  }, []);
+  useEffect(() => {
+    const request = new AbortController();
+    api(endpoint, { signal: request.signal }).then(result => {
+      if (request.signal.aborted) return;
+      setDetail(result);
+      setDraft(accountProfile(result.user));
+    }).catch(error => {
+      if (!request.signal.aborted) setLoadError(error.message || '계정 정보를 불러오지 못했습니다.');
+    });
+    return () => request.abort();
+  }, [api, endpoint, retry]);
+
+  function close() {
+    if (!writing.current) dialog.current?.close();
+  }
+
+  async function run(target, action) {
+    if (writing.current) return;
+    writing.current = true;
+    setPending(target);
+    setFeedback(null);
+    try {
+      const message = await action();
+      setFeedback({ target, message });
+    } catch (error) {
+      setFeedback({ target, error: true, message: error.message || '변경 사항을 저장하지 못했습니다.' });
+    } finally {
+      writing.current = false;
+      setPending(null);
+    }
+  }
+
+  const account = detail?.user ?? item;
+  const name = draft.name.trim();
+  const username = draft.username.trim().toLowerCase();
+  const profileChanged = name !== account.name || username !== account.username;
+  const busy = pending !== null;
+
+  async function patchAccount(body) {
+    const { user } = await api(endpoint, { method: 'PATCH', body });
+    setDetail(current => ({ ...current, user }));
+    onUpdated(user);
+    return user;
+  }
+
+  function saveProfile(event) {
+    event.preventDefault();
+    if (!profileChanged) return;
+    run('profile', async () => {
+      if (!name) throw new Error('실명을 입력해 주세요.');
+      if (!/^[a-z0-9_][a-z0-9_.-]{2,31}$/.test(username)) {
+        throw new Error('아이디는 영문, 숫자, 밑줄, 점 또는 하이픈으로 3~32자 입력해 주세요.');
+      }
+      const body = {};
+      if (name !== account.name) body.name = name;
+      if (username !== account.username) body.username = username;
+      setDraft(accountProfile(await patchAccount(body)));
+      return '계정 정보를 수정했습니다.';
+    });
+  }
+
+  function saveRole(event, membership, role) {
+    event.preventDefault();
+    if (membership.role === 'owner' || role === membership.role) return;
+    run(membership.classId, async () => {
+      await api(`/api/classes/${membership.classId}/members/${item.id}`, { method: 'PATCH', body: { role } });
+      setDetail(current => ({
+        ...current,
+        memberships: current.memberships.map(entry => entry.classId === membership.classId ? { ...entry, role } : entry),
+      }));
+      setClassRoles(current => {
+        const next = { ...current };
+        delete next[membership.classId];
+        return next;
+      });
+      return `${membership.className}의 역할을 변경했습니다.`;
+    });
+  }
+
+  function closePassword() {
+    setPasswordOpen(false);
+    window.requestAnimationFrame(() => passwordTrigger.current?.focus());
+  }
+
+  function resetPassword(temporaryPassword) {
+    run('password', async () => {
+      await patchAccount({ temporaryPassword });
+      closePassword();
+      return '임시 비밀번호를 설정했습니다.';
+    });
+  }
+
+  function clearFeedback(target) {
+    setFeedback(current => current?.target === target ? null : current);
+  }
+
+  const feedbackAt = target => feedback?.target === target
+    ? <p className={feedback.error ? 'qb-account-edit-error' : 'qb-account-edit-success'} role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p>
+    : null;
+  return (
+    <dialog className="qb-panel qb-people-panel qb-edit-account-dialog" ref={dialog} aria-labelledby={titleId}
+      onCancel={event => { event.preventDefault(); close(); }} onClose={onClose}>
+      <header>
+        <div><h2 id={titleId}>계정 정보 수정</h2><p className="qb-account-edit-account">{account.name} · {account.username}</p></div>
+        <button type="button" className="qb-icon-button" aria-label="계정 정보 수정 닫기" onClick={close} disabled={busy} autoFocus><X size={19} /></button>
+      </header>
+      {loadError ? <div className="qb-load-error" role="alert"><p>{loadError}</p>
+        <button type="button" className="qb-button small" onClick={() => { setLoadError(''); setRetry(value => value + 1); }}>다시 시도</button>
+      </div> : !detail ? <p role="status">계정 정보를 불러오는 중입니다.</p> : (
+        <div className="qb-account-edit-sections" aria-busy={busy}>
+          <section className="qb-account-edit-section">
+            <h3>기본 정보</h3>
+            <form className="qb-form" onSubmit={saveProfile}>
+              <div className="qb-account-edit-fields">
+                <label>실명<input value={draft.name} required maxLength={80} autoComplete="off" disabled={busy}
+                  onChange={event => { setDraft({ ...draft, name: event.target.value }); clearFeedback('profile'); }} /></label>
+                <label>로그인 아이디<input value={draft.username} required maxLength={32} autoComplete="off" autoCapitalize="none" spellCheck={false}
+                  aria-describedby={usernameHintId} disabled={busy}
+                  onChange={event => { setDraft({ ...draft, username: event.target.value }); clearFeedback('profile'); }} /></label>
+              </div>
+              <p id={usernameHintId} className="qb-hint">아이디를 변경하면 다음 로그인부터 새 아이디를 사용합니다.</p>
+              {feedbackAt('profile')}
+              <div className="qb-actions"><button className="qb-button primary" disabled={busy || !profileChanged}>{pending === 'profile' ? '저장 중…' : '정보 저장'}</button></div>
+            </form>
+          </section>
+          <section className="qb-account-edit-section">
+            <h3>클래스 역할</h3>
+            {detail.memberships.length ? <ul className="qb-account-edit-roles">
+              {detail.memberships.map(membership => {
+                const role = classRoles[membership.classId] ?? membership.role;
+                return <li key={membership.classId}>
+                  {membership.role === 'owner' ? <div className="qb-account-edit-role">
+                    <strong>{membership.className}</strong><span className="qb-status">소유자</span>
+                  </div> : <form className="qb-form qb-account-edit-role" onSubmit={event => saveRole(event, membership, role)}>
+                    <strong>{membership.className}</strong>
+                    <select aria-label={membership.className + ' 역할'} value={role} disabled={busy} onChange={event => {
+                      const value = event.target.value;
+                      setClassRoles(current => ({ ...current, [membership.classId]: value }));
+                      clearFeedback(membership.classId);
+                    }}>
+                      <option value="student">학생</option><option value="teacher">선생님</option>
+                    </select>
+                    <button className="qb-button small" disabled={busy || membership.role === role}>{pending === membership.classId ? '저장 중…' : '역할 저장'}</button>
+                  </form>}
+                  {feedbackAt(membership.classId)}
+                </li>;
+              })}
+            </ul> : <p className="qb-account-edit-account">소속 클래스가 없습니다.</p>}
+            {detail.memberships.some(entry => entry.role === 'owner') && <p className="qb-account-edit-account">소유권 이전은 클래스의 구성원 관리에서 할 수 있습니다.</p>}
+          </section>
+          {account.status === 'active' && <section className="qb-account-edit-section">
+            <div className="qb-account-edit-password-head"><h3>비밀번호</h3>
+              {!passwordOpen && <button type="button" className="qb-button small" ref={passwordTrigger} disabled={busy} aria-expanded={false}
+                onClick={() => { clearFeedback('password'); setPasswordOpen(true); }}>비밀번호 재설정</button>}
+            </div>
+            {passwordOpen && <>
+              <p className="qb-account-edit-account">재설정하면 기존 로그인이 종료됩니다. 사용자는 다음 로그인 때 비밀번호를 바꿔야 합니다.</p>
+              <ResetPassword item={account} busy={busy} onSave={resetPassword} onCancel={() => {
+                clearFeedback('password');
+                closePassword();
+              }} submitLabel="임시 비밀번호 설정" focus />
+            </>}
+            {feedbackAt('password')}
+          </section>}
+        </div>
+      )}
+    </dialog>
+  );
+}
+
 export function AccountPanel({ api, notify }) {
   const [users, setUsers] = useState(null);
   const [accounts, setAccounts] = useState([blankAccount()]);
@@ -65,6 +257,10 @@ export function AccountPanel({ api, notify }) {
   const [creating, setCreating] = useState(false);
   const [reset, setReset] = useState(null);
   const [deletion, setDeletion] = useState(null);
+  const [editing, setEditing] = useState(null);
+  const editTrigger = useRef(null);
+  const searchInput = useRef(null);
+  const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState('all');
   const [loadError, setLoadError] = useState('');
@@ -139,7 +335,17 @@ export function AccountPanel({ api, notify }) {
     }
   }
 
-  const rows = users?.filter(user => filter === 'all' || user.status === filter);
+  function closeEdit() {
+    setEditing(null);
+    window.requestAnimationFrame(() => {
+      const target = editTrigger.current?.isConnected ? editTrigger.current : searchInput.current;
+      target?.focus();
+    });
+  }
+
+  const lookup = searchAccount(query.trim());
+  const rows = users?.filter(user => (filter === 'all' || user.status === filter)
+    && (!lookup || searchAccount(user.name).includes(lookup) || searchAccount(user.username).includes(lookup)));
   return (
     <div className="qb-people-stack">
       {creating && <Panel title="계정 등록">
@@ -157,12 +363,17 @@ export function AccountPanel({ api, notify }) {
         </form>
       </Panel>}
       <Panel title="계정 목록" action={!creating && <button className="qb-button primary" onClick={() => setCreating(true)}><Plus size={17} /> 계정 등록</button>}>
-        <label className="qb-filter">계정 상태<select value={filter} onChange={event => setFilter(event.target.value)}><option value="all">전체</option>{Object.entries(statuses).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+        <div className="qb-account-filter">
+          <label className="qb-filter">계정 상태<select value={filter} onChange={event => setFilter(event.target.value)}><option value="all">전체</option>{Object.entries(statuses).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+          <label className="qb-account-search"><Search size={16} aria-hidden="true" /><span className="qb-visually-hidden">계정 검색</span><input type="search" ref={searchInput} value={query} onChange={event => setQuery(event.target.value)} placeholder="실명 또는 아이디 검색" /></label>
+        </div>
         {rows?.length ? <div className="qb-table-scroll"><table className="qb-table">
           <thead><tr><th scope="col">실명 / 아이디</th><th scope="col">계정</th><th scope="col">상태</th><th scope="col">관리</th></tr></thead>
           <tbody>{rows.map(item => <Fragment key={item.id}><tr data-open={reset?.id === item.id || undefined}>
             <td><b>{item.name}</b><small>{item.username}</small></td><td>{roles[item.role]}</td><td><span className={`qb-status qb-status-${item.status}`}>{statuses[item.status]}</span></td>
             <td>{item.role !== 'admin' && <div className="qb-actions">
+              <button type="button" className="qb-button small" disabled={busy} aria-haspopup="dialog"
+                onClick={event => { editTrigger.current = event.currentTarget; setReset(null); setEditing(item); }}><Pencil size={14} aria-hidden="true" /> 정보 수정</button>
               {item.status !== 'active' && <button className="qb-button small" disabled={busy} onClick={() => change(item, { status: 'active' })}>{item.status === 'pending' ? '승인' : '사용 허용'}</button>}
               {item.status === 'pending' && <button className="qb-button small" disabled={busy} onClick={() => change(item, { status: 'rejected' })}>반려</button>}
               {item.status === 'active' && <><button className="qb-button small" disabled={busy} aria-expanded={reset?.id === item.id} onClick={() => setReset(reset?.id === item.id ? null : item)}>비밀번호 초기화</button><button className="qb-button small" disabled={busy} onClick={() => change(item, { status: 'disabled' })}>사용 중지</button></>}
@@ -174,6 +385,9 @@ export function AccountPanel({ api, notify }) {
           </td></tr>}</Fragment>)}</tbody>
         </table></div> : loadError ? <div className="qb-load-error" role="alert"><p>{loadError}</p><button className="qb-button small" onClick={load}>다시 시도</button></div>
           : <p role="status">{rows ? '해당하는 계정이 없습니다.' : '계정을 불러오는 중입니다.'}</p>}
+        {editing && <EditAccountDialog key={editing.id} item={editing} api={api}
+          onUpdated={user => setUsers(current => current.map(row => row.id === user.id ? user : row))}
+          onClose={closeEdit} />}
         {deletion && <ConfirmAccountDeletion item={deletion} onDelete={() => remove(deletion)} onCancel={() => setDeletion(null)} busy={busy} />}
       </Panel>
     </div>

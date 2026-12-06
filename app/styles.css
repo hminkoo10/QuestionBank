@@ -396,3 +396,44 @@ html[data-qb-focus] .qb-tab-panel { animation: none; }
   /* "지문 서식", "코드": the menu's name, not one of its choices. */
   .qb-markup-code option[value=""] { display: none; }
 }
+
+.qb-account-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 9px 15px; margin-bottom: 13px; }
+.qb-account-filter > .qb-filter { margin: 0; }
+.qb-account-search {
+  display: flex; align-items: center; gap: 7px; min-width: 0; min-height: 36px;
+  padding: 5px 9px; border: 1px solid var(--line); border-radius: 7px; color: var(--muted); background: var(--paper);
+}
+.qb-account-search:focus-within { border-color: var(--focus); outline: 1px solid var(--focus); }
+.qb-account-search input { width: min(180px, 100%); padding: 0; color: var(--ink); border: 0; background: transparent; }
+.qb-account-search input:focus-visible { outline: none; }
+
+.qb-edit-account-dialog { width: min(620px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; }
+.qb-edit-account-dialog::backdrop { background: #17202d55; }
+.qb-edit-account-dialog > header { align-items: flex-start; flex-wrap: nowrap; }
+.qb-edit-account-dialog h3 { font-size: 15px; }
+.qb-account-edit-account { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.qb-account-edit-sections { display: grid; gap: 15px; }
+.qb-account-edit-section { display: grid; gap: 9px; padding-top: 13px; border-top: 1px solid var(--line); }
+.qb-account-edit-section > .qb-form { gap: 9px; }
+.qb-account-edit-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.qb-account-edit-section .qb-reset { max-width: none; margin: 0; }
+.qb-account-edit-error, .qb-account-edit-success { font-size: 13px; }
+.qb-account-edit-error { color: #8f2f2b; }
+.qb-account-edit-success { color: #2d6245; }
+.qb-account-edit-roles { display: grid; gap: 0; padding: 0; margin: 0; list-style: none; }
+.qb-account-edit-roles > li { border-bottom: 1px solid var(--line); padding-block: 7px; }
+.qb-account-edit-roles > li:first-child { padding-block-start: 0; }
+.qb-account-edit-roles > li:last-child { border-bottom: 0; }
+.qb-account-edit-role, .qb-form.qb-account-edit-role {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 7px 9px;
+}
+.qb-account-edit-role > strong { min-width: 0; overflow-wrap: anywhere; }
+.qb-form.qb-account-edit-role > select { width: auto; min-width: 83px; min-height: 30px; padding: 4px 7px; font-size: 13px; }
+.qb-account-edit-role > .qb-status { grid-column: 2 / -1; justify-self: start; }
+.qb-account-edit-password-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+@media (max-width: 460px) {
+  .qb-account-edit-fields { grid-template-columns: minmax(0, 1fr); }
+  .qb-account-edit-role, .qb-form.qb-account-edit-role { grid-template-columns: minmax(0, 1fr) auto; }
+  .qb-account-edit-role > strong { grid-column: 1 / -1; }
+  .qb-account-edit-role > .qb-status { grid-column: 1; }
+}

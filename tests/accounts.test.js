@@ -187,6 +187,38 @@ test('account lifecycle, class access, ownership, requests, and invitations', { 
     await call(`auth/invitations/${targeted.id}`, { cookie: studentCookie, method: 'POST' });
     assert.equal((await requireClass(user, privateClass.id)).role, 'student');
 
+    const studentAdminPath = `admin/users/${studentId}`;
+    await mustFail(() => call(studentAdminPath, { cookie: teacherCookie }), 403);
+    await mustFail(() => call(studentAdminPath, { cookie: studentCookie, method: 'PATCH', input: { name: '변경 시도' } }), 403);
+    await mustFail(() => call(`admin/users/${adminUser.id}`, { cookie: adminCookie, method: 'PATCH', input: { name: '변경 시도' } }), 404);
+    await mustFail(() => call(studentAdminPath, { cookie: adminCookie, method: 'PATCH', input: { name: ' ' } }), 400);
+    await mustFail(() => call(studentAdminPath, { cookie: adminCookie, method: 'PATCH', input: { username: '잘못된 아이디' } }), 400);
+    await mustFail(() => call(studentAdminPath, { cookie: adminCookie, method: 'PATCH', input: { name: '새 이름', role: 'admin' } }), 400);
+    await mustFail(() => call(studentAdminPath, { cookie: adminCookie, method: 'PATCH', input: { name: '새 이름', username: ' QUICK.USER ' } }), 409);
+    const details = async () => (await call(studentAdminPath, { cookie: adminCookie })).body;
+    const original = await details();
+    assert.equal(original.user.name, student.name);
+    assert.deepEqual(new Map(original.memberships.map(({ classId, className, role }) => [classId, { className, role }])), new Map([
+      [classroom.id, { className: classroom.name, role: 'student' }],
+      [privateClass.id, { className: privateClass.name, role: 'student' }],
+    ]));
+
+    const updatedName = '김수정';
+    const updatedUsername = 'updated.student';
+    const { body: { user: edited } } = await call(studentAdminPath, {
+      cookie: adminCookie, method: 'PATCH', input: { name: ` ${updatedName} `, username: ' UPDATED.STUDENT ' },
+    });
+    assert.deepEqual(edited, { ...original.user, name: updatedName, username: updatedUsername });
+    assert.deepEqual((await details()).memberships, original.memberships);
+    assert.deepEqual((await call('auth/me', { cookie: studentCookie })).body.user, edited);
+    await mustFail(() => login(student.username, student.password), 401);
+    assert.equal((await login(updatedUsername, student.password)).body.user.id, studentId);
+
+    await call(`classes/${privateClass.id}/members/${studentId}`, { cookie: adminCookie, method: 'PATCH', input: { role: 'teacher' } });
+    const roles = new Map((await details()).memberships.map(({ classId, role }) => [classId, role]));
+    assert.deepEqual(roles, new Map([[classroom.id, 'student'], [privateClass.id, 'teacher']]));
+    await call(`classes/${privateClass.id}/members/${studentId}`, { cookie: adminCookie, method: 'PATCH', input: { role: 'student' } });
+
     // Class cards report what is waiting: an unsubmitted assignment for the student,
     // then the submission waiting to be graded for the class's teacher.
     const todoFor = async (cookie) => (await call('classes', { cookie })).body.classes.find(row => row.id === privateClass.id).todo;
@@ -311,9 +343,16 @@ test('account lifecycle, class access, ownership, requests, and invitations', { 
     assert.deepEqual([afterLeaving.role, afterLeaving.requestStatus], [null, null]);
     assert.equal((await call(`classes/${listedClass.id}/join`, { cookie: studentCookie, method: 'POST' })).body.status, 'pending');
 
-    await call(`admin/users/${studentId}`, { cookie: adminCookie, method: 'PATCH', input: { status: 'disabled' } });
+    const resetPassword = 'reset-student-password';
+    await call(studentAdminPath, { cookie: adminCookie, method: 'PATCH', input: { temporaryPassword: resetPassword } });
     assert.equal((await call('auth/me', { cookie: studentCookie })).body.user, null);
-    await mustFail(() => login(student.username, student.password), 403);
+    await mustFail(() => login(updatedUsername, student.password), 401);
+    const resetLogin = await login(updatedUsername, resetPassword);
+    assert.equal(resetLogin.body.user.mustChangePassword, true);
+    await mustFail(() => call('classes', { cookie: resetLogin.cookie }), 403);
+    await call(studentAdminPath, { cookie: adminCookie, method: 'PATCH', input: { status: 'disabled' } });
+    assert.equal((await call('auth/me', { cookie: resetLogin.cookie })).body.user, null);
+    await mustFail(() => login(updatedUsername, resetPassword), 403);
 
     await mustFail(() => call(`admin/users/${studentId}`, { cookie: teacherCookie, method: 'DELETE' }), 403);
     await mustFail(() => call(`admin/users/${adminUser.id}`, { cookie: adminCookie, method: 'DELETE' }), 403);
