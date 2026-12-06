@@ -15,6 +15,8 @@
   left: 0;
   z-index: 20;
   display: flex;
+  flex-wrap: wrap;
+  width: max-content;
   gap: 3px;
   padding: 5px;
   border: 1px solid var(--line);
@@ -22,9 +24,11 @@
   background: var(--paper);
   box-shadow: 0 10px 26px -10px rgb(20 24 31 / .35);
 }
+.qb-pen-color-list[data-above] { top: auto; bottom: calc(100% + 6px); }
 .qb-pen-color-option {
   display: grid;
   place-items: center;
+  flex: none;
   width: 36px;
   height: 36px;
   padding: 0;
