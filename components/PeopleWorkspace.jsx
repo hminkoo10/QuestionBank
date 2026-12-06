@@ -1,9 +1,10 @@
 'use client';
 
 import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Copy, Link2, Pencil, Plus, Search, Share2, Trash2, UserRoundCheck, X } from 'lucide-react';
+import { Copy, History, Link2, Pencil, Plus, Search, Share2, Trash2, UserRoundCheck, X } from 'lucide-react';
 import { VisibilityField } from './classVisibility.jsx';
 import { ClassThemeFields } from './ClassTheme.jsx';
+import StudentLearningDialog from './StudentLearningDialog.jsx';
 
 const roles = { admin: '관리자', user: '일반', owner: '소유자', teacher: '선생님', student: '학생' };
 const statuses = { active: '승인됨', pending: '승인 대기', rejected: '반려됨', disabled: '사용 중지' };
@@ -258,7 +259,8 @@ export function AccountPanel({ api, notify }) {
   const [reset, setReset] = useState(null);
   const [deletion, setDeletion] = useState(null);
   const [editing, setEditing] = useState(null);
-  const editTrigger = useRef(null);
+  const [learning, setLearning] = useState(null);
+  const accountDialogTrigger = useRef(null);
   const searchInput = useRef(null);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
@@ -335,10 +337,11 @@ export function AccountPanel({ api, notify }) {
     }
   }
 
-  function closeEdit() {
+  function closeAccountDialog() {
     setEditing(null);
+    setLearning(null);
     window.requestAnimationFrame(() => {
-      const target = editTrigger.current?.isConnected ? editTrigger.current : searchInput.current;
+      const target = accountDialogTrigger.current?.isConnected ? accountDialogTrigger.current : searchInput.current;
       target?.focus();
     });
   }
@@ -372,8 +375,10 @@ export function AccountPanel({ api, notify }) {
           <tbody>{rows.map(item => <Fragment key={item.id}><tr data-open={reset?.id === item.id || undefined}>
             <td><b>{item.name}</b><small>{item.username}</small></td><td>{roles[item.role]}</td><td><span className={`qb-status qb-status-${item.status}`}>{statuses[item.status]}</span></td>
             <td>{item.role !== 'admin' && <div className="qb-actions">
+              <button type="button" className="qb-button small" disabled={busy} aria-haspopup="dialog" aria-label={`${item.name} 학습 기록`}
+                onClick={event => { accountDialogTrigger.current = event.currentTarget; setReset(null); setLearning(item); }}><History size={14} aria-hidden="true" /> 학습 기록</button>
               <button type="button" className="qb-button small" disabled={busy} aria-haspopup="dialog"
-                onClick={event => { editTrigger.current = event.currentTarget; setReset(null); setEditing(item); }}><Pencil size={14} aria-hidden="true" /> 정보 수정</button>
+                onClick={event => { accountDialogTrigger.current = event.currentTarget; setReset(null); setEditing(item); }}><Pencil size={14} aria-hidden="true" /> 정보 수정</button>
               {item.status !== 'active' && <button className="qb-button small" disabled={busy} onClick={() => change(item, { status: 'active' })}>{item.status === 'pending' ? '승인' : '사용 허용'}</button>}
               {item.status === 'pending' && <button className="qb-button small" disabled={busy} onClick={() => change(item, { status: 'rejected' })}>반려</button>}
               {item.status === 'active' && <><button className="qb-button small" disabled={busy} aria-expanded={reset?.id === item.id} onClick={() => setReset(reset?.id === item.id ? null : item)}>비밀번호 초기화</button><button className="qb-button small" disabled={busy} onClick={() => change(item, { status: 'disabled' })}>사용 중지</button></>}
@@ -387,7 +392,8 @@ export function AccountPanel({ api, notify }) {
           : <p role="status">{rows ? '해당하는 계정이 없습니다.' : '계정을 불러오는 중입니다.'}</p>}
         {editing && <EditAccountDialog key={editing.id} item={editing} api={api}
           onUpdated={user => setUsers(current => current.map(row => row.id === user.id ? user : row))}
-          onClose={closeEdit} />}
+          onClose={closeAccountDialog} />}
+        {learning && <StudentLearningDialog key={learning.id} student={learning} api={api} onClose={closeAccountDialog} />}
         {deletion && <ConfirmAccountDeletion item={deletion} onDelete={() => remove(deletion)} onCancel={() => setDeletion(null)} busy={busy} />}
       </Panel>
     </div>
