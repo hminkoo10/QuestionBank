@@ -425,7 +425,7 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
   const fails = (fn, status) => assert.rejects(fn, {status});
 
   try {
-    for (const name of ["001-accounts", "002-exams", "003-materials", "004-credential-epoch", "008-exam-documents", "013-ai-assistant", "014-one-by-one", "015-ai-warnings", "016-attempt-notes", "017-ai-log", "018-ai-log-limited", "019-ai-log-materials", "020-class-themes", "021-material-news", "022-ai-answer-limits", "023-ai-uses", "024-ai-question-length", "025-ai-log-by-class"]) {
+    for (const name of ["001-accounts", "002-exams", "003-materials", "004-credential-epoch", "008-exam-documents", "013-ai-assistant", "014-one-by-one", "015-ai-warnings", "016-attempt-notes", "017-ai-log", "018-ai-log-limited", "019-ai-log-materials", "020-class-themes", "021-material-news", "022-ai-answer-limits", "023-ai-uses", "024-ai-question-length", "025-ai-log-by-class", "026-ai-chat-history"]) {
       await query(await readFile(new URL("../db/" + name + ".sql", import.meta.url), "utf8"));
     }
     await query("INSERT INTO classes(id,name,visibility) VALUES ($1,'모의고사 클래스','private')", [classId]);
@@ -1398,6 +1398,30 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
         assert.equal((await readEntry(automatic.id)).reply, "3.5/5점 · 식은 맞았지만 조건을 빠뜨렸어요.");
         assert.equal(suggestion.questionNumber, "2");
 
+        // The student sees the conversation again when the chat opens, the answer signed as it was
+        // given, so a follow-up takes it along. Questions asked before the log kept the question's
+        // id are found by its number. Clearing it takes it out of the chat, not out of the log.
+        const historyPath = base + attemptPath + "/assistant";
+        const history = async (viewer, method = "GET", search = "") => (await routes({request:new Request(
+          "https://test.example/api/" + historyPath + search, {method, headers:{cookie:viewer.cookie}})}, historyPath.split("/"))).json();
+        const signed = events.split("\n\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6))).find((event) => event.type === "done").turn;
+        await logAi({kind:"chat", status:"off_topic", userId:student.id, classId, attemptId:begun.attempt.id, questionNumber:"2", prompt:"게임 얘기 해 줘", reply:"[[OFF_TOPIC]]"});
+        await logAi({kind:"chat", status:"error", userId:student.id, classId, attemptId:begun.attempt.id, itemId:"proof", prompt:"실패한 질문", error:"(500) 서버 오류"});
+        const restored = await history(student);
+        assert.deepEqual(Object.keys(restored.threads), ["proof"]);
+        assert.deepEqual(restored.threads.proof.map(({status, question, answer, sig}) => ({status, question, answer, sig})), [
+          {status:"ok", question:"왜 3.5점이에요?", answer:"조건을 빠뜨렸어요.", sig:signed},
+          {status:"off_topic", question:"게임 얘기 해 줘", answer:undefined, sig:undefined},
+        ], "a failed question is not shown again");
+        assert.ok(restored.threads.proof.every((turn) => !Number.isNaN(Date.parse(turn.at))));
+        assert.deepEqual((await history(teacher)).threads, {}, "each person sees only their own questions");
+        await fails(() => history(classmate), 404);
+        await fails(() => history(student, "DELETE", "?question=nowhere"), 404);
+        assert.deepEqual(await history(student, "DELETE", "?question=proof"), {cleared:true});
+        assert.deepEqual((await history(student)).threads, {});
+        assert.equal((await readEntry(chat.id)).prompt, "왜 3.5점이에요?", "the administrator's log keeps it");
+        await query("DELETE FROM ai_log WHERE prompt IN ('게임 얘기 해 줘', '실패한 질문')");
+
         // Filters, a page cursor, the summary, and a failure recorded with its reason.
         assert.deepEqual((await readLog(new URLSearchParams({kind:"grade"}))).entries.map((entry) => entry.id), [suggestion.id, automatic.id]);
         assert.deepEqual((await readLog(new URLSearchParams({q:"교사"}))).entries.map((entry) => entry.id), [suggestion.id]);
@@ -1578,6 +1602,30 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
           aboutMaterials = (await readLog(new URLSearchParams({q:"독후감"}))).entries;
         }
         assert.equal(aboutMaterials[0].materialType, "assignment");
+
+        // A material's conversations come back by material and by card, as the chat names them.
+        const deckHistory = async (viewer = student, method = "GET", search = "") => {
+          const path = ["classes", classId, "materials", deck, "assistant"];
+          return (await materialRoutes({request:new Request("https://test.example/api/" + path.join("/") + search, {method, headers:{cookie:viewer.cookie}})}, path)).json();
+        };
+        const deckThreads = (await deckHistory()).threads;
+        assert.deepEqual(Object.keys(deckThreads).sort(), [deck, `${deck}:${apple.id}`, `${deck}:${pear.id}`].sort());
+        assert.deepEqual(deckThreads[deck].map((turn) => turn.question), ["이 자료를 정리해 주세요", "어떻게 외우면 좋을까요?"]);
+        assert.equal(deckThreads[deck][0].sig, deckAnswer.done.turn);
+        assert.deepEqual(deckThreads[`${deck}:${apple.id}`].map((turn) => [turn.question, turn.answer]), [
+          ["이 단어의 어원이 뭐예요?", "좋은 질문이에요."], ["어떻게 외우면 좋을까요?", "좋은 질문이에요."],
+        ]);
+        assert.equal(deckThreads[`${deck}:${apple.id}`][0].sig, cardAnswer.done.turn);
+        assert.deepEqual((await deckHistory(teacher)).threads, {});
+        await assert.rejects(() => deckHistory(student, "DELETE", "?card=" + randomUUID()), {status:404});
+        await deckHistory(student, "DELETE", "?card=" + apple.id);
+        assert.deepEqual(Object.keys((await deckHistory()).threads).sort(), [deck, `${deck}:${pear.id}`].sort(), "one card's conversation is cleared");
+        await deckHistory(student, "DELETE");
+        assert.deepEqual(Object.keys((await deckHistory()).threads), [`${deck}:${pear.id}`]);
+        await assert.rejects(() => (async () => {
+          const path = ["classes", classId, "materials", draft, "assistant"];
+          return materialRoutes({request:new Request("https://test.example/api/" + path.join("/"), {headers:{cookie:student.cookie}})}, path);
+        })(), {status:404});
         assert.equal(aboutMaterials[0].examTitle, "독후감");
         assert.equal(aboutMaterials[0].className, "모의고사 클래스");
 
