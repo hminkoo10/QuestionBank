@@ -967,7 +967,7 @@ html[data-motion=reduce] .qb-fs-tile[data-state='selected'] { transform: none; }
   .qb-fs-toolbar > .qb-fs-present-picker > small { text-align: start; }
   .qb-fs-know { grid-template-columns: 1fr 52px 1fr; gap: 7px; }
   .qb-fs-know-button { font-size: 14px; padding-inline: 8px; }
-  .qb-fs-know-button kbd { display: none; }
+  :is(.qb-fs-know-button, .qb-fs-card-nav) kbd { display: none; }
 }
 
 /* ---------- Keyboard shortcuts ---------- */
@@ -993,11 +993,11 @@ html[data-motion=reduce] .qb-fs-tile[data-state='selected'] { transform: none; }
 .qb-fs-keys dd { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 .qb-fs-keycombo { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
 .qb-fs-key-or { margin-inline-end: 1px; color: var(--muted); font-size: 12px; }
-.qb-study :is(.qb-fs-keys, .qb-fs-keyhint, .qb-fs-know-button) kbd { font-family: inherit; }
+.qb-study :is(.qb-fs-keys, .qb-fs-keyhint, .qb-fs-know-button, .qb-fs-card-nav) kbd { font-family: inherit; }
 .qb-fs-settings-grid .qb-fs-motion { grid-column: 1 / -1; max-width: 420px; }
 .qb-fs-settings-grid .qb-fs-motion legend { font-size: 13px; font-weight: 640; }
 /* Touch screens have no keys to remind about. */
 @media (hover: none), (pointer: coarse) {
-  .qb-fs-keyhint, .qb-fs-runbar .qb-fs-keys-button, .qb-fs-know-button kbd { display: none; }
+  .qb-fs-keyhint, .qb-fs-runbar .qb-fs-keys-button, :is(.qb-fs-know-button, .qb-fs-card-nav) kbd { display: none; }
   .qb-fs-runbar .qb-ai-open { margin-inline-start: auto; }
 }

@@ -35,21 +35,23 @@ const MATCH_PAIRS = 6
 
 // Keyboard shortcuts per mode, ClassCard style: sort with the arrows, flip with Space.
 // Each entry is [keys, action]; a key written "Shift+←" renders as two keys.
+const CARD_NAVIGATION_SHORTCUTS = [
+  [['Page Up', 'Shift+←', 'Backspace'], '이전 카드'],
+  [['Page Down', 'Shift+→'], '다음 카드 (평가 없이)'],
+]
 const SHORTCUTS = {
   flip: [
     [['Space', '↑', '↓'], '카드 뒤집기'],
     [['←', '1'], '모르겠어요 (왼쪽으로 넘기기)'],
     [['→', '2'], '알아요 (오른쪽으로 넘기기)'],
-    [['Shift+←', 'Backspace'], '이전 카드'],
-    [['Shift+→'], '건너뛰기'],
+    ...CARD_NAVIGATION_SHORTCUTS,
   ],
   review: [
     [['Space', '↑', '↓'], '카드 뒤집기'],
     [['←'], '뒤집은 뒤: 다시'],
     [['→'], '뒤집은 뒤: 기억함'],
     [['1', '2', '3', '4'], '뒤집은 뒤: 다시 · 어려움 · 기억함 · 쉬움'],
-    [['Shift+←', 'Backspace'], '이전 카드'],
-    [['Shift+→'], '건너뛰기'],
+    ...CARD_NAVIGATION_SHORTCUTS,
   ],
   multiple: [
     [['1', '2', '3', '4'], '보기 고르기'],
@@ -1352,11 +1354,12 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
         const keyboardControl = target.matches?.('button, a, summary') && target.matches?.(':focus-visible')
         const flipKey = (key === ' ' && !keyboardControl) || key === 'ArrowUp' || key === 'ArrowDown'
         if (flipKey) return press(() => setFlipped(value => !value))
-        if ((key === 'ArrowLeft' && event.shiftKey) || key === 'Backspace') {
-          if (index > 0) press(() => { flash('previous'); moveDirection(-1) })
-          return
-        }
-        if (key === 'ArrowRight' && event.shiftKey) return press(() => { flash('next'); moveDirection(1) })
+        const previous = key === 'PageUp' || key === 'Backspace' || (event.shiftKey && key === 'ArrowLeft')
+        const next = key === 'PageDown' || (event.shiftKey && key === 'ArrowRight')
+        if (previous || next) return press(() => {
+          flash(previous ? 'previous' : 'next')
+          moveDirection(previous ? -1 : 1)
+        })
         const canRate = !currentResult && (mode === 'flip' || flipped)
         if (key === 'ArrowLeft' || key === 'ArrowRight') {
           const forward = key === 'ArrowRight'
@@ -1490,6 +1493,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
   const unknown = runCards.filter(card => lastOf(card) && !lastOf(card).correct)
   const skipped = runCards.filter(card => !lastOf(card))
   const remaining = runCards.filter(card => !lastOf(card)?.correct)
+  const nextCardLabel = index === queue.length - 1 ? '결과 보기' : '다음'
   const perfect = finished && (mode === 'flip' ? remaining.length === 0 && results.length > 0
     : quizSummary ? runCards.length > 0 && mistakes.length === 0 : false)
   const score = mode === 'test' && queue.length ? Math.round(100 * (recordedTest?.correct ?? firstTryCorrect.length) / queue.length) : null
@@ -1607,9 +1611,13 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
                     ))}
                   </div>}
                   <nav className="qb-fs-card-nav" aria-label="카드 이동">
-                    <button type="button" className="qb-action" data-shortcut="previous" onClick={() => moveDirection(-1)} aria-keyshortcuts="Shift+ArrowLeft Backspace" title="이전 카드 (Shift+←)" disabled={index === 0 || busy}><ChevronLeft size={17} /> 이전</button>
+                    <button type="button" className="qb-action" data-shortcut="previous" onClick={() => moveDirection(-1)} aria-keyshortcuts="PageUp Shift+ArrowLeft Backspace" title="이전 카드 (Page Up 또는 Shift+←)" disabled={index === 0 || busy}>
+                      <ChevronLeft size={17} aria-hidden="true" /> 이전 <kbd aria-hidden="true">PgUp</kbd>
+                    </button>
                     {currentResult && <span><Check size={15} /> {mode === 'flip' ? (currentResult.correct ? '알아요' : '모르겠어요') : ratings.find(([name]) => name === currentResult.rating)?.[1]}로 표시함</span>}
-                    <button type="button" className="qb-action" data-shortcut="next" onClick={() => moveDirection(1)} aria-keyshortcuts="Shift+ArrowRight" title="건너뛰기 (Shift+→)" disabled={busy}>{index === queue.length - 1 ? '결과 보기' : '건너뛰기'} <ChevronRight size={17} /></button>
+                    <button type="button" className="qb-action" data-shortcut="next" onClick={() => moveDirection(1)} aria-keyshortcuts="PageDown Shift+ArrowRight" title={nextCardLabel + ' (Page Down 또는 Shift+→)'} disabled={busy}>
+                      <kbd aria-hidden="true">PgDn</kbd> {nextCardLabel} <ChevronRight size={17} aria-hidden="true" />
+                    </button>
                   </nav>
                   <KeyHint mode={mode} star={Boolean(personalApi)} onOpen={openKeys} />
                 </>
