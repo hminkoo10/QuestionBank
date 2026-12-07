@@ -716,12 +716,23 @@ function MaterialDetails({ material, route, api, notify, manage, user, onEdit, o
     return true
   }
 
-  async function saveResult(cardId, mode, result) {
-    const data = await api(route + '/progress', { method: 'POST', body: { cardId, mode, result } })
+  // `round` is the 암기 회차 the answer belongs to; the other modes leave it out.
+  async function saveResult(cardId, mode, result, round) {
+    const data = await api(route + '/progress', { method: 'POST', body: { cardId, mode, result, ...(round ? { round } : {}) } })
     setStudy((previous) => ({
       ...previous,
       progress: [...previous.progress.filter((item) => item.cardId !== cardId), data.progress],
       modes: data.mode ? [...previous.modes.filter((item) => item.cardId !== cardId || item.mode !== data.mode.mode), data.mode] : previous.modes,
+    }))
+  }
+
+  // 암기 초기화 for the given cards: their 암기 rows are dropped, so they count as not memorized.
+  async function resetMemorize(cardIds) {
+    await api(route + '/progress/reset', { method: 'POST', body: { family: 'memorize', cardIds } })
+    const reset = new Set(cardIds)
+    setStudy((previous) => ({
+      ...previous,
+      modes: previous.modes.filter((item) => item.mode !== 'memorize' || !reset.has(item.cardId)),
     }))
   }
 
@@ -746,7 +757,7 @@ function MaterialDetails({ material, route, api, notify, manage, user, onEdit, o
     return <div className="qb-material-detail qb-deck-detail">
       <FlashcardStudy
         material={material} progress={study.progress} modes={study.modes} loading={study.loading}
-        saveResult={saveResult} notify={notify} route={route} api={api}
+        saveResult={saveResult} resetMemorize={resetMemorize} notify={notify} route={route} api={api}
         selectedIds={studyIds} favoritesVersion={favoritesVersion}
         header={<>
           {detailBar}

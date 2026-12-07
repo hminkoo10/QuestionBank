@@ -356,7 +356,7 @@ function LeaveClassDialog({ classroom, busy, error, onLeave, onCancel }) {
     if (!dialog.current.open) dialog.current.showModal();
   }, []);
   return (
-    <dialog ref={dialog} className="qb-keyboard-dialog qb-leave-dialog" aria-labelledby="qb-leave-title" aria-describedby="qb-leave-text"
+    <dialog ref={dialog} className="qb-keyboard-dialog qb-confirm-dialog" aria-labelledby="qb-leave-title" aria-describedby="qb-leave-text"
       onCancel={event => { event.preventDefault(); if (!busy) onCancel(); }}
       onClick={event => {
         // A tap on the backdrop lands on the dialog element itself, outside its box.

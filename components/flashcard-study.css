@@ -488,6 +488,24 @@ html[data-qb-focus='study'] .qb-app .qb-main { padding-top: clamp(18px, 3vw, 34p
   font-size: 12px; font-weight: 700;
   animation: qb-fs-pop .4s var(--qb-ease-spring, ease) both;
 }
+.qb-fs-round + .qb-fs-round { margin-inline-start: -4px; }
+.qb-fs-round[data-kind='pass'] { color: #fff; background: var(--accent); }
+/* 암기 이어서: which 회차 this is, what was left out, and a way to start over. */
+.qb-fs-resume {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap;
+  margin-top: 8px;
+  color: var(--muted); font-size: 12.5px; word-break: keep-all;
+}
+.qb-fs-resume-reset {
+  display: inline-flex; align-items: center; gap: 4px;
+  min-height: 28px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: 99px;
+  background: var(--paper); color: var(--ink);
+  font: inherit; font-size: 12.5px; font-weight: 600;
+  cursor: pointer;
+}
+.qb-fs-resume-reset:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.qb-fs-resume-reset:disabled { cursor: not-allowed; opacity: .5; }
 .qb-fs-top-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 7px 9px; min-width: 0; }
 .qb-fs-top-actions > :is(.qb-fs-present-select, .qb-fs-count, .qb-fs-star) { flex: none; }
 .qb-study .qb-fs-top-actions .qb-fs-present-select { width: auto; max-width: 100%; }
