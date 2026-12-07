@@ -63,6 +63,16 @@
 .qb-reading-content .qb-exam-text :not(pre) > code { padding: .06em .28em; }
 .qb-ink-surface { position: relative; }
 .qb-review-ink-scroll { position: relative; min-width: 0; max-width: 100%; overflow-x: auto; }
+/* Where the question fits, its scroller also takes in the blank writing margin beside it (as on
+   the attempt screen), so ink left there shows without scrolling sideways. */
+@media (min-width: 761px) {
+  .qb-review-ink-scroll:has(> .qb-exam-question-ink) {
+    --qb-ink-margin-end: clamp(12px, 3vw, 32px);
+    max-width: calc(100% + var(--qb-ink-margin-end));
+    margin-inline-end: calc(-1 * var(--qb-ink-margin-end));
+    padding-inline-end: var(--qb-ink-margin-end);
+  }
+}
 .qb-review-ink-scroll > .qb-exam-question-ink { gap: calc(20px * var(--qb-scale, 1)); }
 @media (max-width: 640px) {
   .qb-review-ink-scroll > .qb-exam-question-ink { gap: calc(18px * var(--qb-scale, 1)); }
@@ -72,6 +82,8 @@
 .qb-ink-surface[data-drawing] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 /* Answer boxes stay above the ink and keep taking typing while a drawing tool is on. */
 .qb-ink-surface :is(input:not([type=radio], [type=checkbox]), textarea) { position: relative; z-index: 1; -webkit-user-select: text; user-select: text; }
+/* They are see-through on the paper, so ink that crosses an answer box shows under the typed answer. */
+.qb-ink-surface .qb-exam-answer-field :is(input:not([type=radio], [type=checkbox]), textarea:not(.qb-exam-code-input)) { background: transparent; }
 .qb-reading-marks { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
 .qb-reading-marks > .qb-exam-inline-actions + .qb-exam-inline-actions { padding-inline-start: 6px; border-inline-start: 1px solid var(--line); }
 /* When the names would push the text size and memo onto a second line, the tools show their icons;
