@@ -1,7 +1,6 @@
 'use client';
 
 import { Fragment, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { flushSync } from 'react-dom';
 import { ChevronLeft, ChevronRight, Download, Eraser, FileText, Hand, Highlighter, Minus, PenLine, Plus, Redo2, Undo2 } from 'lucide-react';
 import PdfAnnotationLayer, { PdfAnnotationDisplay } from './PdfAnnotationLayer.jsx';
 import PenColorPicker from './PenColorPicker.jsx';
@@ -9,13 +8,13 @@ import { DEFAULT_HIGHLIGHT_COLOR, DEFAULT_PEN_COLOR, HIGHLIGHT_COLORS, readSaved
 import { annotationStorageKey, readPageNotes } from './pdfAnnotations.js';
 import { attemptShortcut, isTypingTarget } from './examShortcuts.js';
 import FingerInkToggle from './FingerInkToggle.jsx';
-import { holdStylus, notePen, startOn, stylusStarts } from './touchInk.js';
+import { holdStylus, notePen } from './touchInk.js';
 import './exam-document-view.css';
 
 const zoomLevels = [65, 80, 100, 125, 150, 175, 200, 250, 300];
 const renderLimit = 8_000_000;
 const noteOptions = [
-  ['pan', '이동', Hand, 'V Escape', '이동 (V 또는 Esc): 펜슬을 대면 바로 펜으로 써집니다'],
+  ['pan', '이동', Hand, 'V Escape', '이동 (V 또는 Esc)'],
   ['pen', '펜', PenLine, 'P', '펜 (P)'],
   ['highlight', '형광펜', Highlighter, 'H', '형광펜 (H)'],
   ['erase', '지우개', Eraser, 'E', '지우개 (E)'],
@@ -206,26 +205,17 @@ export default function ExamPdfViewer({ url, requestedPage, jumpKey, title = '�
     setPage(value);
   }
 
-  // A stylus dragging over the page writes instead of scrolling it.
+  // With a drawing tool on, a stylus dragging over the page writes instead of scrolling it. With
+  // the move tool on, a stylus scrolls the page like a finger.
   useEffect(() => {
     const node = sheet.current;
-    if (!annotationKey || !node) return;
+    if (!annotationKey || !node || tool === 'pan') return;
     node.addEventListener('touchstart', holdStylus, { passive: false });
     return () => node.removeEventListener('touchstart', holdStylus);
-  }, [annotationKey]);
+  }, [annotationKey, tool]);
 
   function beginPan(event) {
     if (annotationKey) notePen(event);
-    // A stylus put down while the move tool is on switches to the pen and writes at once.
-    if (tool === 'pan' && notesReady && stylusStarts(event)) {
-      const layer = event.currentTarget.querySelector(':scope > .qb-exam-pdf-notes');
-      if (layer) {
-        event.preventDefault();
-        flushSync(() => setTool('pen'));
-        startOn(layer, event.nativeEvent);
-        return;
-      }
-    }
     const view = viewport.current;
     if (!view || tool !== 'pan' || event.pointerType !== 'mouse' || event.button !== 0 ||
         (view.scrollWidth <= view.clientWidth && view.scrollHeight <= view.clientHeight)) return;

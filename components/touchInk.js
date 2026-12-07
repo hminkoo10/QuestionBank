@@ -167,15 +167,10 @@ export function notePen(event) {
   if (event.pointerType === "pen") penAt = performance.now();
 }
 
-// A stylus put down where only the select (or move) tool is on writes at once, unless it touched an
-// answer or a button, which it presses as before.
-export function stylusStarts(event) {
-  return event.pointerType === "pen" && event.button === 0 && event.isPrimary && (event.nativeEvent ?? event).isTrusted && !controlAt(event.target);
-}
-
-// iPadOS and Android scroll the page, select text or open a menu when a stylus drags over it. Note
-// surfaces stop that (a non-passive touchstart listener) so the stylus writes; taps on answers and
-// buttons still go through, and fingers scroll as before.
+// iPadOS and Android scroll the page, select text or open a menu when a stylus drags over it. While a
+// drawing tool is on, note surfaces stop that (a non-passive touchstart listener) so the stylus
+// writes; taps on answers and buttons still go through, and fingers scroll as before. With the select
+// (or move) tool on, the listener is not used and a stylus acts like a finger.
 export function holdStylus(event) {
   const recentPen = performance.now() - penAt < 300;
   const stylus = [...event.changedTouches].some(touch => touch.touchType === "stylus" || (touch.touchType !== "direct" && recentPen));
