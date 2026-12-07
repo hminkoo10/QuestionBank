@@ -524,7 +524,7 @@ const BAR_LABELS = {match: '매칭', listen: '듣기', spell: '철자'}
 
 // 학습 바: every mode in one row, kept in view at the bottom while the section list scrolls.
 // It always says which cards a mode will use.
-function ModeBar({label, count, percentOf, memorizeRound, meta, disabled, reason, onLaunch, onClear}) {
+function ModeBar({label, count, percentOf, memorizeRound, meta, disabled, reason, onLaunch, onClear, onReset}) {
   const groups = [['flip', 'multiple', 'write', 'spell', 'listen'], ['match', 'review', 'test']]
   return <section className="qb-fs-modebar" aria-label="학습 모드">
     <div className="qb-fs-modebar-scope" aria-live="polite">
@@ -532,6 +532,8 @@ function ModeBar({label, count, percentOf, memorizeRound, meta, disabled, reason
       <strong>{label}</strong>
       <small>{count}장</small>
       {onClear && <button type="button" className="qb-fs-modebar-clear" onClick={onClear} aria-label="전체 카드로 학습"><X size={13} /></button>}
+      {onReset && <button type="button" className="qb-fs-modebar-reset" onClick={onReset} aria-haspopup="dialog" aria-label="암기 초기화"
+        title="학습할 카드의 암기 진도를 지우고 1회차부터 다시 해요."><RotateCcw size={12} /> <span className="qb-fs-modebar-reset-scope">암기 </span>초기화</button>}
     </div>
     <div className="qb-fs-modebar-modes">
       {groups.map((keys, group) => <div key={group} className="qb-fs-modebar-group">
@@ -924,7 +926,7 @@ function memorizePass(cards, levelOf) {
 }
 
 // 암기 초기화: asked in the page, since phones and in-app browsers may not show a native confirm.
-function ResetDialog({label, count, round, busy, error, onReset, onCancel}) {
+function ResetDialog({label, count, round, busy, error, restart = true, onReset, onCancel}) {
   const dialog = useRef(null)
   const titleId = useId()
   const textId = useId()
@@ -938,8 +940,8 @@ function ResetDialog({label, count, round, busy, error, onReset, onCancel}) {
       const outside = event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom
       if (event.target === event.currentTarget && outside && !busy) onCancel()
     }}>
-    <header><h2 id={titleId}>암기를 처음부터 할까요?</h2></header>
-    <p id={textId}><b>{label}</b> {count}장의 암기 진도{round > 1 ? `(지금 ${round}회차)` : ''}를 지우고 1회차부터 다시 시작합니다. 복습 일정과 리콜·스펠 진도는 그대로 둡니다.</p>
+    <header><h2 id={titleId}>{restart ? '암기를 처음부터 할까요?' : '암기 진도를 초기화할까요?'}</h2></header>
+    <p id={textId}><b>{label}</b> {count}장의 암기 진도{round > 1 ? `(지금 ${round}회차)` : ''}를 지우고 {restart ? '1회차부터 다시 시작합니다' : '1회차 0%로 돌립니다'}. 복습 일정과 리콜·스펠 진도는 그대로 둡니다.</p>
     {error && <p className="qb-error" role="alert">{error}</p>}
     <div className="qb-actions">
       <button type="button" className="qb-button" onClick={onCancel} disabled={busy} autoFocus>취소</button>
@@ -1531,6 +1533,10 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
       return
     }
     setResetting(null)
+    if (!mode) {
+      notify(`${activeLabel} ${activeCards.length}장의 암기 진도를 초기화했어요.`)
+      return
+    }
     stopAutoAdvance()
     start('flip', activeCards, 1, 1)
     setSkippedCount(0)
@@ -1615,7 +1621,11 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
             reason={(key) => key === 'multiple' && !choiceReady ? '서로 다른 정답을 가진 비교 카드가 필요해요.'
               : key === 'match' && pairCount < 2 ? '카드 2장 이상 필요해요.'
               : key === 'review' && !loading && !dueCards.length ? '지금 복습할 카드가 없어요.' : ''}
-            onLaunch={launch} />}
+            onLaunch={launch}
+            onReset={personalApi && resetMemorize && !loading && memorizeNow.round + memorizeNow.done > 1
+              ? () => setResetting({busy: false, error: ''}) : null} />}
+          {resetting && <ResetDialog label={activeLabel} count={activeCards.length} round={memorizeNow.round} busy={resetting.busy} error={resetting.error}
+            restart={false} onReset={resetPass} onCancel={() => setResetting(null)} />}
         </div>
         <aside className="qb-fs-hub-side">
           {scope !== 'all' && !!activeCards.length && <CardList cards={activeCards} title={activeLabel}

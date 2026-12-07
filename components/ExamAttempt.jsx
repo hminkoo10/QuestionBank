@@ -201,7 +201,7 @@ export function GradedQuestionNumber({number, score, points, flagged = false}) {
   </span> : markedNumber;
 }
 
-export function ReviewedQuestion({question, answer: submitted, answerLabel = "내 답안", grade, number, passage, instruction, pdf, reviewNotes, inlinePassageId}) {
+export function ReviewedQuestion({question, answer: submitted, answerLabel = "내 답안", memoLabel = "내 메모", grade, number, passage, instruction, pdf, reviewNotes, inlinePassageId}) {
   const answer = typeof submitted === "string" || Array.isArray(submitted) ? submitted : undefined;
   const questionInk = !pdf && reviewNotes ? readReviewedInk(reviewNotes.storage, `${reviewNotes.attemptId}:sheet:${question.id}`) : null;
   const memo = reviewNotes?.storage.getItem(`qb:exam-memo:${reviewNotes.attemptId}:${question.id}`)?.slice(0, 6000);
@@ -215,7 +215,7 @@ export function ReviewedQuestion({question, answer: submitted, answerLabel = "�
     </QuestionBody>
     <dl>
       <div><dt>{answerLabel}</dt><dd><AnswerText question={question} answer={answer} /></dd></div>
-      {memo && <div><dt>내 메모</dt><dd>{memo}</dd></div>}
+      {memo && <div><dt>{memoLabel}</dt><dd>{memo}</dd></div>}
       {question.correct?.length > 0 && <div><dt>정답</dt><dd><KeyText question={question} /></dd></div>}
       {grade?.feedback && <div><dt>{grade.ai ? "AI 피드백" : "피드백"}</dt><dd><ExamText>{grade.feedback}</ExamText></dd></div>}
       <ExplanationRow question={question} label={question.type === "essay" ? "모범 답안" : "해설"} />
@@ -242,15 +242,17 @@ export function AttemptReview(props) {
   return <AiAssistantProvider exam={exam} attempt={attempt} endpoint={props.endpoint}><ReviewScreen {...props} exam={exam} attempt={attempt} /></AiAssistantProvider>;
 }
 
-function useReviewNotes(attempt) {
+// The notes of a finished attempt, read-only: what the account kept (for the learner, or a
+// teacher grading it), else for the learner's own older attempts what this browser still has.
+export function useReviewNotes(attempt, {fromBrowser = true} = {}) {
   const own = Object.hasOwn(attempt, "workspace");
   const saved = attempt.workspace;
   const id = attempt.id;
   const [legacy, setLegacy] = useState(null);
   useEffect(() => {
-    if (!own || saved) return;
+    if (!own || saved || !fromBrowser) return;
     try { setLegacy({id, notes: collectNotes(window.localStorage, id)}); } catch {}
-  }, [own, saved, id]);
+  }, [own, saved, id, fromBrowser]);
   const notes = own ? saved?.notes ?? (!saved && legacy?.id === id ? legacy.notes : null) : null;
   return useMemo(() => notes && ({attemptId: id, storage: {getItem: key => Object.hasOwn(notes, key) ? notes[key] : null}}), [notes, id]);
 }
@@ -1066,7 +1068,8 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
         <h3 id="exam-submit-title" ref={confirmHeading} tabIndex={-1}>{oneByOne ? "끝내고 결과를 볼까요?" : "답안을 제출할까요?"}</h3>
         <p id="exam-submit-description">{oneByOne
           ? unchecked.length ? `아직 채점하지 않은 문항이 ${unchecked.length}개 있어요. 끝내면 함께 채점합니다.` : "모든 문항을 채점했어요."
-          : `${unanswered ? `미응답 문항이 ${unanswered}개 있습니다.` : "모든 문항에 답했습니다."} 제출 후에는 답안을 변경할 수 없습니다.`}</p>
+          : `${unanswered ? `미응답 문항이 ${unanswered}개 있습니다.` : "모든 문항에 답했습니다."} 제출 후에는 답안을 변경할 수 없습니다.`}
+          {" 필기와 메모는 선생님이 채점할 때 함께 볼 수 있어요."}</p>
         {[oneByOne ? ["채점 안 함", item => !Object.hasOwn(checked, item.id)] : ["미응답", item => !hasAnswer(answers[item.id])], ["다시 볼 문항", item => flags.includes(item.id)]].map(([label, test]) => {
           const items = exam.questions.map((item, index) => ({item, index})).filter(({item}) => test(item));
           return items.length > 0 && <div className="qb-exam-confirm-jump" key={label}>

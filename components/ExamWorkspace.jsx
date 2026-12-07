@@ -2,13 +2,13 @@
 
 import {useCallback, useEffect, useId, useRef, useState} from "react";
 import {ArrowLeft, ArrowRight, ArrowUpDown, CalendarDays, CircleAlert, ClipboardList, Clock3, Copy, Download, FileText, ListChecks, NotebookPen, Plus, RefreshCw, RotateCcw, Search, Sparkles, Trash2} from "lucide-react";
-import ExamAttempt, {AttemptReview, GradedQuestionNumber, ReviewedQuestion} from "./ExamAttempt";
+import ExamAttempt, {AttemptReview, GradedQuestionNumber, ReviewedQuestion, useReviewNotes} from "./ExamAttempt";
 import ExamAiGradingStatus from "./ExamAiGradingStatus.jsx";
 import ExamEditor from "./ExamEditor";
 import ExamPdfViewer from "./ExamPdfViewer.jsx";
 import MotionSkeleton from "./MotionSkeleton.jsx";
 import ReorderList from "./ReorderList.jsx";
-import {ExamText, PdfLinks, RELEASES, SUBJECTS, TYPES, dateText, examPdfUrl, method, passageInstruction, plainPreview, questionNumber, shortDateText} from "./examPresentation";
+import {ExamText, PdfLinks, RELEASES, SUBJECTS, TYPES, dateText, examPdfUrl, method, passageInstruction, plainPreview, questionNumber, repeatedInlinePassageId, shortDateText} from "./examPresentation";
 import {readRoute, useHistoryNavigation, useStartingRoute, writeRoute} from "./urlState.js";
 import {allowsOneByOne, attemptLimit, isPdfOnlyExam, isPractice} from "../lib/exam-modes.js";
 import {gradingStatus, hasReportedScore, hasPendingGrading, useGradePolling} from "./examGrading.js";
@@ -182,8 +182,14 @@ function ManualGrade({exam, attempt: initialAttempt, api, endpoint, onSaved, onB
   const manual = exam.questions.filter(question => question.type === "essay" || question.type === "code" || (exam.format === "pdf" && !question.correct?.length));
   const gradable = exam.questions.filter(question => aiGradable(question, attempt.answers));
   const path = `${endpoint}/attempts/${attempt.id}`;
-  useGradePolling(path, hasPendingGrading(attempt) && !saving,
-    signal => api(path, {signal}), result => setAttempt(result.attempt));
+  // The student's notes (pen ink, memos, PDF page notes) as they handed the attempt in, read-only.
+  const reviewNotes = useReviewNotes(attempt, {fromBrowser: false});
+  const pdfInk = exam.format === "pdf" && Boolean(exam.documents?.question) &&
+    Object.keys(attempt.workspace?.notes ?? {}).some(key => key.startsWith("qbank-pdf-notes-v1:"));
+  const [showPdfInk, setShowPdfInk] = useState(false);
+  // Polls leave the notes out, as they do not change after the attempt is handed in.
+  useGradePolling(path + "?workspace=0", hasPendingGrading(attempt) && !saving,
+    signal => api(path + "?workspace=0", {signal}), result => setAttempt(current => ({...current, ...result.attempt})));
   function edit(id, field, value) {
     // A grade the teacher changes is the teacher's own.
     setEdits(current => ({...current, [id]: {...current[id], [field]: value, ai: false}}));
@@ -229,15 +235,22 @@ function ManualGrade({exam, attempt: initialAttempt, api, endpoint, onSaved, onB
       </div>
     </div>
     {error && <p className="qb-exam-error" role="alert">{error}</p>}
+    {pdfInk && <>
+      <button type="button" className="qb-exam-button qb-exam-grade-ink" aria-expanded={showPdfInk} onClick={() => setShowPdfInk(value => !value)}>
+        <NotebookPen size={16} aria-hidden="true" />{showPdfInk ? "학생 필기 닫기" : "문제지에 남긴 학생 필기 보기"}
+      </button>
+      {showPdfInk && <ExamPdfViewer url={examPdfUrl(endpoint, "question", attempt.id)} reviewNotes={reviewNotes} />}
+    </>}
     {attempt.codeGrading && <p className="qb-exam-panel qb-exam-code-grading-note" role="status"><Clock3 size={17} aria-hidden="true" /> 코드 답안을 자동 채점하고 있어요. 채점이 끝나면 점수가 여기에 표시돼요.</p>}
     <ExamAiGradingStatus active={aiBusy === "all"} detail="서술형 답안을 검토해 점수와 피드백을 제안하고 있어요." />
     {gradable.length > 0 && <p className="qb-exam-muted qb-exam-ai-grade-hint">AI 채점은 제안이에요. 점수와 피드백을 확인하고 고친 뒤 <strong>채점 저장</strong>을 눌러야 학생에게 반영돼요.</p>}
     {!manual.length && <p className="qb-exam-muted">모든 문항이 자동 채점되었습니다.</p>}
     {exam.questions.map((question, index) => <section className="qb-exam-panel qb-exam-review qb-exam-sheet" key={question.id}>
       <div className="qb-exam-subhead"><h4>문항 <GradedQuestionNumber number={questionNumber(question, index)} score={grades[question.id]?.score} points={question.points} /></h4><span className="qb-exam-tag">{TYPES[question.type]} · {question.points}점</span></div>
-      <ReviewedQuestion question={question} answer={attempt.answers?.[question.id]} answerLabel="학생 답안" number={questionNumber(question, index)} pdf={exam.format === "pdf"}
+      <ReviewedQuestion question={question} answer={attempt.answers?.[question.id]} answerLabel="학생 답안" memoLabel="학생 메모" number={questionNumber(question, index)} pdf={exam.format === "pdf"}
         passage={exam.questions[index - 1]?.passageId === question.passageId ? null : exam.passages.find(item => item.id === question.passageId)}
-        instruction={question.passageId && passageInstruction(exam.questions, question.passageId)} />
+        instruction={question.passageId && passageInstruction(exam.questions, question.passageId)}
+        reviewNotes={reviewNotes} inlinePassageId={reviewNotes && exam.format !== "pdf" ? repeatedInlinePassageId(exam.questions, question) : null} />
       {question.rubric && <div className="qb-exam-rubric"><strong>채점 기준</strong><ExamText>{question.rubric}</ExamText></div>}
       {manual.includes(question) ? <>
         {aiGradable(question, attempt.answers) && <div className="qb-exam-ai-grade-row">

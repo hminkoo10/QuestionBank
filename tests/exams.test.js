@@ -1106,6 +1106,9 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       assert.equal(results.isError, undefined, results.content?.[0]?.text);
       const attemptId = results.structuredContent.attempts.find((attempt) => attempt.studentId === student.id).id;
       assert.equal(Object.hasOwn(results.structuredContent.attempts[0], "workspace"), false);
+      const gradingView = (await call(teacher, path + "/attempts/" + attemptId)).attempt;
+      assert.deepEqual(gradingView.workspace.notes, notes, "the teacher grades a handed-in attempt with the student's notes in view");
+      assert.equal(Object.hasOwn((await call(teacher, path + "/attempts/" + attemptId + "?workspace=0")).attempt, "workspace"), false);
       const read = await use("exams_attempt_get", {classId, id:exam.id, attemptId});
       assert.equal(read.structuredContent.attempt.answers.essay, "내 생각");
       assert.equal(read.structuredContent.attempt.grades.pick.score, 2, "a 중복 정답 key accepts either answer");
@@ -1269,7 +1272,7 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       assert.equal(resumed.attempt.id, id);
       assert.deepEqual(resumed.attempt.workspace, {notes, flags:["word"], position:1, savedAt:saved.savedAt});
       assert.deepEqual((await call(student, path)).attempt.workspace.flags, ["word"]);
-      assert.equal((await call(teacher, path)).attempt.workspace, undefined, "only the student's own attempt carries its notes");
+      assert.equal((await call(teacher, path)).attempt.workspace, undefined, "an attempt in progress keeps its notes to the student");
 
       const reset = await call(student, path + "/reset", "POST", {});
       assert.deepEqual(reset.attempt.answers, {});
@@ -1291,7 +1294,7 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       assert.ok(Object.hasOwn(kept.attempt.checked, "word"));
     });
 
-    await t.test("submitted annotations stay private and survive release, late requests, and the time limit", async () => {
+    await t.test("submitted annotations stay the student's to write, reach the teacher's grading read-only, and survive release, late requests, and the time limit", async () => {
       const {exam} = await call(teacher, "", "POST", {
         title:"제출 필기", subject:"영어", settings:{mode:"exam", maxAttempts:2, release:"manual", durationMinutes:30},
         questions:[
@@ -1336,7 +1339,8 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       assert.deepEqual((await call(student, path)).attempt.workspace, resultsWorkspace);
       await fails(() => call(classmate, path), 404);
       await fails(() => call(teacher, path + "/notes", "PUT", finalWorkspace), 404);
-      assert.equal(Object.hasOwn((await call(teacher, path)).attempt, "workspace"), false);
+      assert.deepEqual((await call(teacher, path)).attempt.workspace, resultsWorkspace, "the teacher grades with the handed-in notes in view");
+      assert.equal(Object.hasOwn((await call(teacher, path + "?workspace=0")).attempt, "workspace"), false);
       assert.equal(Object.hasOwn((await call(teacher, examPath + "/results")).attempts[0], "workspace"), false);
 
       const stale = await call(student, path + "/submit", "POST", {answers:{word:"leaf"}, workspace:savedWorkspace});
@@ -1353,7 +1357,7 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       const polled = (await call(student, path + "?workspace=0")).attempt;
       assert.equal(Object.hasOwn(polled, "workspace"), false);
       assert.deepEqual(polled.grades, released.attempt.grades);
-      assert.equal(Object.hasOwn((await call(teacher, path)).attempt, "workspace"), false);
+      assert.deepEqual((await call(teacher, path)).attempt.workspace, resultsWorkspace);
 
       const expire = (attemptId) => query("UPDATE exam_attempts SET expires_at=now()-interval '1 minute' WHERE id=$1", [attemptId]);
       const timerId = await start(student);
