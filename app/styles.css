@@ -264,6 +264,12 @@ fieldset { min-width: 0; }
 .qb-visibility b svg { color: var(--accent); }
 .qb-visibility small { color: var(--muted); font-size: 12px; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; }
 .qb-class-heading .qb-leave-class { margin-left: auto; }
+.qb-leave-dialog p { margin: 10px 0 0; color: var(--muted); line-height: 1.6; word-break: keep-all; }
+.qb-leave-dialog p b { color: var(--ink); }
+.qb-leave-dialog .qb-error { margin-top: 12px; padding: 9px 12px; border-radius: 8px; background: #fbeceb; color: #9a302a; font-size: 13.5px; }
+.qb-leave-dialog .qb-actions { justify-content: flex-end; margin-top: 18px; }
+.qb-leave-dialog .qb-actions .qb-button { min-height: 42px; padding-inline: 16px; }
+@media (max-width: 560px) { .qb-leave-dialog .qb-actions .qb-button { flex: 1; } }
 .qb-leave-hint { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; word-break: keep-all; }
 .qb-people-panel > .qb-hint { margin: 0 0 12px; color: var(--muted); font-size: 13px; line-height: 1.55; }
 .qb-invite-history { margin-top: 15px; }
