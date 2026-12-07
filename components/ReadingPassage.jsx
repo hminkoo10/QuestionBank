@@ -1,14 +1,13 @@
 'use client';
 
 import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { flushSync } from 'react-dom';
 import { Eraser, Highlighter, Minus, MousePointer2, NotebookPen, PenLine, Plus, Redo2, TextSelect, Undo2 } from 'lucide-react';
 import PassageInkLayer, { PassageInkDisplay } from './PassageInkLayer.jsx';
 import PenColorPicker from './PenColorPicker.jsx';
 import FingerInkToggle from './FingerInkToggle.jsx';
 import { DEFAULT_HIGHLIGHT_COLOR, HIGHLIGHT_COLORS, isHighlightColor, readSavedHighlightColor, readSavedPenColor, saveHighlightColor, savePenColor } from './inkColors.js';
 import { BASE_READING_SIZE, INK_UNIT, READING_SIZES, createPassageTools, eraseMarksAlong, inkBoxWidth, inkHits, inkPoint, inkStorageKey, inkWidthChanged, readPassageInk, writePassageInk } from './passageInk.js';
-import { fingerScrolls, holdStylus, notePen, startOn, stylusErases, stylusStarts } from './touchInk.js';
+import { fingerScrolls, holdStylus, notePen, startOn, stylusErases } from './touchInk.js';
 import './reading-passage.css';
 
 // The attempt screen provides one controller so every note surface on it shares the tool, the
@@ -34,7 +33,7 @@ const emptySheet = { marks: [], strokes: [] };
 const supportsHighlights = () => Boolean(window.CSS?.highlights && window.Highlight);
 
 export const passageToolOptions = [
-  ['select', '선택', MousePointer2, 'V Escape', '선택·스크롤 (V 또는 Esc): 글을 고르고 답을 누르고 화면을 움직입니다. 펜슬을 대면 바로 펜으로 써집니다'],
+  ['select', '선택', MousePointer2, 'V Escape', '선택·스크롤 (V 또는 Esc): 글을 고르고 답을 누르고 화면을 움직입니다'],
   ['pen', '펜', PenLine, 'P', '펜 (P): 짧게 톡 누르면 답이 골라집니다. 터치 화면에서는 두 손가락으로 화면을 움직이고, 펜슬로 쓰면 한 손가락으로도 움직입니다'],
   ['highlight', '형광펜', Highlighter, 'H', '형광펜 (H): 글을 선택한 채 H를 누르면 그 글에 바로 표시합니다'],
   ['erase', '지우개', Eraser, 'E', '지우개 (E): 닿은 획과 글 표시를 통째로 지웁니다'],
@@ -398,13 +397,17 @@ export function InkSurface({ storageKey, className, label = '지문', scratch = 
     if (scratch && content.current) setBottom(contentBottom(content.current));
   });
 
-  // A stylus dragging over the text writes instead of scrolling or selecting it.
+  // With a drawing tool on, a stylus dragging over the text writes instead of scrolling or selecting
+  // it. With the select tool on, a stylus scrolls, selects and presses like a finger.
   useEffect(() => {
     const node = content.current;
     if (!node) return;
-    node.addEventListener('touchstart', holdStylus, { passive: false });
-    return () => node.removeEventListener('touchstart', holdStylus);
-  }, []);
+    const hold = event => {
+      if (tools.tool() !== 'select') holdStylus(event);
+    };
+    node.addEventListener('touchstart', hold, { passive: false });
+    return () => node.removeEventListener('touchstart', hold);
+  }, [tools]);
 
   // Ink saved before an inline passage had its own layer still belongs to the question.
   // Starting the eraser directly on one of those marks lets the question layer remove it.
@@ -426,18 +429,12 @@ export function InkSurface({ storageKey, className, label = '지문', scratch = 
     startOn(layer, event.nativeEvent);
   }
 
-  function stylusDown(event) {
+  function surfaceDown(event) {
     if (inkOwner(event.target) !== content.current) {
       eraseQuestionInk(event);
       return;
     }
     notePen(event);
-    if (tools.tool() !== 'select' || !stylusStarts(event)) return;
-    const layer = content.current?.querySelector(':scope > .qb-reading-ink');
-    if (!layer) return;
-    event.preventDefault();
-    flushSync(() => tools.setTool('pen'));
-    startOn(layer, event.nativeEvent);
   }
 
   const lowest = useMemo(() => inkExtent(sheet.strokes, 1), [sheet.strokes]);
@@ -453,7 +450,7 @@ export function InkSurface({ storageKey, className, label = '지문', scratch = 
     offWidth ? '화면 폭이나 글자 크기가 필기할 때와 달라 일부 필기가 글자와 어긋날 수 있습니다.' : '';
   return <>
     {notice && <p className="qb-reading-notice" role="status">{notice}</p>}
-    <div ref={content} className={'qb-ink-surface' + (className ? ' ' + className : '')} data-drawing={tool !== 'select' || undefined} onPointerDownCapture={stylusDown}>
+    <div ref={content} className={'qb-ink-surface' + (className ? ' ' + className : '')} data-drawing={tool !== 'select' || undefined} onPointerDownCapture={surfaceDown}>
       {children}
       {scratchHeight > 0 && <div className="qb-exam-scratch" style={{ height: scratchHeight }} aria-hidden="true"><span>풀이 공간</span></div>}
       <PassageInkLayer strokes={sheet.strokes} marks={sheet.marks} markBoxes={markBoxes} size={size} tool={tool}
