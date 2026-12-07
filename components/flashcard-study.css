@@ -533,6 +533,15 @@ html[data-qb-focus='study'] .qb-app .qb-main { padding-top: clamp(18px, 3vw, 34p
 }
 .qb-fs-card-stage[data-direction='back'] { --qb-fs-travel: -34px; }
 .qb-fs-card-stage[data-complete='true'] { animation: qb-fs-rise 380ms var(--qb-ease-enter, ease-out) both; }
+/* 암기·복습: only the card comes in. 'deal' is the next card coming up from under a sorted one;
+   'forward' and 'back' slide in from the side opposite the card going out. */
+.qb-fs-card-stage:has(> .qb-fs-card-slot) { position: relative; }
+.qb-fs-card-slot { --qb-fs-travel: 30px; min-width: 0; animation: qb-fs-axis-in 300ms cubic-bezier(.4, 0, .2, 1) backwards; }
+.qb-fs-card-slot[data-direction='back'] { --qb-fs-travel: -30px; }
+.qb-fs-card-slot[data-direction='deal'] { animation: qb-fs-deal-in 300ms var(--qb-ease-enter, ease-out) backwards; }
+.qb-fs-card-slot[data-direction='start'] { animation: none; }
+/* The copy of a card on its way out, laid over the card that replaces it. */
+.qb-fs-swipe.qb-fs-stand-in { position: absolute; z-index: 3; margin: 0; pointer-events: none; transition: none; }
 
 /* The two-faced memorize card */
 .qb-fs-swipe { --qb-drag: 0px; --qb-swipe: 0; position: relative; transform: translateX(var(--qb-drag)) rotate(calc(var(--qb-drag) / 22)); transition: transform .38s var(--qb-ease-spring, ease); }
@@ -831,6 +840,16 @@ html[data-qb-focus='study'] .qb-app .qb-main { padding-top: clamp(18px, 3vw, 34p
   from { opacity: 0; transform: translateY(12px) scale(.99); }
   to { opacity: 1; transform: none; }
 }
+/* Shows only once the card before it has faded (see slideAway in FlashcardStudy.jsx). */
+@keyframes qb-fs-axis-in {
+  0% { opacity: 0; transform: translateX(var(--qb-fs-travel)); }
+  30% { opacity: 0; animation-timing-function: cubic-bezier(0, 0, .2, 1); }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes qb-fs-deal-in {
+  from { opacity: 0; transform: translateY(10px) scale(.95); }
+  to { opacity: 1; transform: none; }
+}
 @keyframes qb-fs-slide-in {
   from { opacity: 0; transform: translateX(var(--qb-fs-travel)) scale(.97); }
   to { opacity: 1; transform: none; }
@@ -886,6 +905,8 @@ html[data-qb-focus='study'] .qb-app .qb-main { padding-top: clamp(18px, 3vw, 34p
 }
 html[data-motion=reduce] .qb-fs-scene,
 html[data-motion=reduce] .qb-fs-card-stage,
+html[data-motion=reduce] .qb-fs-card-slot,
+html[data-motion=reduce] .qb-fs-card-slot[data-direction='deal'],
 html[data-motion=reduce] .qb-fs-card-stage[data-complete='true'],
 html[data-motion=reduce] .qb-fs-settings-grid,
 html[data-motion=reduce] .qb-study .qb-study-feedback,

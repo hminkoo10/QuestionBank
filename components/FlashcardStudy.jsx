@@ -175,23 +175,66 @@ async function leaveMotion(element, direction) {
   window.requestAnimationFrame(() => animation.cancel())
 }
 
+// Card to card (이전·다음), the old card fades out in 90ms, drifting the way
+// the cards move, while the new one slides in after it (.qb-fs-card-slot): the two words never
+// sit on top of each other. `from` is how the card looks now, if it was still coming in.
+function slideAway(element, direction, from) {
+  const start = from.transform === 'none' ? '' : from.transform + ' '
+  const shift = reducedMotion() ? 0 : direction === 'back' ? 14 : -14
+  return element.animate([
+    {opacity: from.opacity, transform: `${start}translateX(0)`},
+    {opacity: 0, transform: `${start}translateX(${shift}px)`},
+  ], {duration: 90, easing: 'linear', fill: 'forwards'}).finished.catch(() => {})
+}
+
 // Throws a card off the side it was sorted to (right: know, left: not yet), continuing from where
 // a finger let go. Buttons and keys use it too, so every answer leaves the same way.
-async function flyOut(element, direction, fromX = 0) {
+async function flyOut(element, direction, fromX = 0, from = {opacity: 1, transform: 'none'}) {
   if (!element?.animate) return
   const sign = direction === 'know' ? 1 : -1
   element.style.setProperty('--qb-swipe', String(sign))
   const reduce = reducedMotion()
   const distance = Math.max(window.innerWidth * .7, 480)
+  const start = from.transform === 'none' ? '' : from.transform + ' '
   const animation = reduce
-    ? element.animate([{opacity: 1}, {opacity: 0}], {duration: 170, easing: 'ease-in', fill: 'forwards'})
+    ? element.animate([{opacity: from.opacity}, {opacity: 0}], {duration: 170, easing: 'ease-in', fill: 'forwards'})
     : element.animate([
-      {opacity: 1, transform: `translateX(${fromX}px) rotate(${fromX / 22}deg)`},
+      {opacity: from.opacity, transform: `${start}translateX(${fromX}px) rotate(${fromX / 22}deg)`},
       {opacity: 1, transform: `translateX(${fromX + sign * 46}px) rotate(${(fromX + sign * 46) / 22}deg)`, offset: .22},
+      // It stays solid over the card coming up underneath, and fades only once it is mostly off it.
+      {opacity: 1, offset: .6},
       {opacity: 0, transform: `translateX(${sign * distance}px) rotate(${sign * 18}deg)`},
     ], {duration: fromX ? 300 : 380, easing: 'cubic-bezier(.35,.1,.75,.45)', fill: 'forwards'})
   await animation.finished.catch(() => {})
   window.requestAnimationFrame(() => animation.cancel())
+}
+
+// A stand-in for the card on screen, laid over it where it stands. The stand-in plays the card's
+// way out while the next card takes its place underneath, so the buttons below never blink and
+// no empty frame shows between two cards. Returns the stand-in and how it looks right now (the
+// card may still be coming in), or null when there is nothing to copy.
+function cardStandIn(element) {
+  const stage = element?.closest('.qb-fs-card-stage')
+  if (!stage || !element.animate || getComputedStyle(stage).position === 'static') return null
+  // Where the card's box sits in the stage, leaving out any motion it is in.
+  let left = 0
+  let top = 0
+  let box = element
+  while (box && box !== stage) {
+    left += box.offsetLeft
+    top += box.offsetTop
+    box = box.offsetParent
+  }
+  if (box !== stage) return null
+  const slot = getComputedStyle(element.parentElement)
+  const copy = element.cloneNode(true)
+  copy.removeAttribute('data-dragging')
+  copy.setAttribute('aria-hidden', 'true')
+  copy.inert = true
+  copy.classList.add('qb-fs-stand-in')
+  Object.assign(copy.style, {left: left + 'px', top: top + 'px', width: element.offsetWidth + 'px', height: element.offsetHeight + 'px'})
+  stage.append(copy)
+  return {copy, from: {opacity: Number(slot.opacity), transform: slot.transform}}
 }
 
 function timeText(seconds) {
@@ -1186,7 +1229,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
       if (nextRound === 1) setRoundTotal(items.length)
       setStreak(0)
       setBestStreak(0)
-      setCardDirection('forward')
+      setCardDirection('start')
       prepareCard(items[0], nextMode)
     })
   }
@@ -1198,7 +1241,11 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
     progressLock.current = true
     setBusy(true)
     try {
-      await leaveMotion(cardStage.current, direction)
+      // Card to card, the old card fades out quickly while the new one slides in after it.
+      // Into the results, the whole stage leaves first, as the results replace all of it.
+      const standIn = nextIndex < queue.length ? cardStandIn(swipeWrap.current) : null
+      if (standIn) slideAway(standIn.copy, direction, standIn.from).then(() => standIn.copy.remove())
+      else await leaveMotion(cardStage.current, direction)
       setCardDirection(direction)
       setIndex(nextIndex)
       prepareCard(queue[nextIndex], mode)
@@ -1210,24 +1257,48 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
 
   // Records one answer. Saving and the exit motion run together so a slow network does
   // not hold the card in place; a failed save cancels the motion and keeps the card.
+  // A sorted 암기·복습 card flies off as a stand-in and the next card comes up from underneath
+  // at once; the answer is saved meanwhile, and if that fails the sorted card comes back.
   async function confirmCard(result, answer = draftAnswer, motion = null) {
     const submittedAt = Date.now()
     if (!current || progressLock.current || currentResult || (mode === 'test' && submittedAt >= testRun.deadline)) return false
     stopAutoAdvance()
     progressLock.current = true
     setBusy(true)
+    let standIn = null
     try {
       const correct = ['good', 'easy'].includes(result)
       const tries = answersByCard.get(current.id)?.length ?? 0
       const retry = quizMode && !correct && preferences.retry && tries < 2
       const nextQueue = retry ? [...queue, current] : queue
       const flyDirection = motion?.direction ?? (flipMode ? (correct ? 'know' : 'unknown') : null)
-      const animate = mode !== 'test' || Date.now() + 300 < testRun.deadline
-        ? flyDirection ? flyOut(swipeWrap.current, flyDirection, motion?.fromX ?? 0) : leaveMotion(cardStage.current, 'forward')
-        : null
-      const [saved] = await Promise.allSettled([preview ? null : saveResult(current.id, mode, result), animate])
+      const moving = mode !== 'test' || Date.now() + 300 < testRun.deadline
+      const entry = { index, card: current, correct, answer: answer?.value, rating: result }
+      const saving = preview ? null : saveResult(current.id, mode, result)
+      const last = index + 1 >= nextQueue.length
+      standIn = moving && flyDirection && !last && !retry && mode !== 'test' ? cardStandIn(swipeWrap.current) : null
+      if (standIn) {
+        flyOut(standIn.copy, flyDirection, motion?.fromX ?? 0, standIn.from).then(() => standIn.copy.remove())
+        setResults(previous => [...previous, entry])
+        setCardDirection('deal')
+        setIndex(index + 1)
+        prepareCard(nextQueue[index + 1], mode)
+        try {
+          await saving
+        } catch (error) {
+          setResults(previous => previous.filter(item => item !== entry))
+          setCardDirection('back')
+          setIndex(index)
+          prepareCard(current, mode)
+          throw error
+        }
+        return true
+      }
+      const animate = !moving ? null
+        : flyDirection ? flyOut(swipeWrap.current, flyDirection, motion?.fromX ?? 0) : leaveMotion(cardStage.current, 'forward')
+      const [saved] = await Promise.allSettled([saving, animate])
       if (saved.status === 'rejected') throw saved.reason
-      setResults([...results, { index, card: current, correct, answer: answer?.value, rating: result }])
+      setResults([...results, entry])
       if (retry) setQueue(nextQueue)
       setCardDirection('forward')
       setIndex(index + 1)
@@ -1235,6 +1306,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
       prepareCard(nextQueue[index + 1], mode)
       return true
     } catch (error) {
+      standIn?.copy.remove()
       swipeWrap.current?.style.setProperty('--qb-swipe', '0')
       notify(error.message, 'error')
       return false
@@ -1550,7 +1622,8 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
               <progress className="qb-visually-hidden" aria-label="학습 진도" max={queue.length || 1} value={position} />
               <div className="qb-fs-progress-track" aria-hidden="true"><span style={{width: 100 * position / (queue.length || 1) + '%'}} /></div>
             </div>
-            <div className="qb-fs-card-stage" key={finished ? 'complete' : index} ref={cardStage} data-direction={cardDirection} data-complete={finished}>
+            {/* In 암기 and 복습 only the card changes from card to card; the buttons under it stay. */}
+            <div className="qb-fs-card-stage" key={finished ? 'complete' : flipMode ? 'cards' : index} ref={cardStage} data-direction={cardDirection} data-complete={finished}>
               {finished ? (
                 <div className="qb-study-result">
                   {perfect && <Celebration />}
@@ -1597,27 +1670,29 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
                 </div>
               ) : flipMode ? (
                 <>
-                  <SwipeCard card={current} present={present} flipped={flipped} disabled={busy}
-                    onFlip={() => { if (!progressLock.current) setFlipped(value => !value) }}
-                    onSwipe={currentResult || (mode === 'review' && !flipped) ? null : swipe}
-                    swipeLabels={mode === 'flip' ? ['모르겠어요', '알아요'] : ['다시', '기억함']}
-                    cardRef={cardFace} wrapRef={swipeWrap} />
+                  <div className="qb-fs-card-slot" key={index} data-direction={cardDirection}>
+                    <SwipeCard card={current} present={present} flipped={flipped} disabled={busy}
+                      onFlip={() => { if (!progressLock.current) setFlipped(value => !value) }}
+                      onSwipe={currentResult || (mode === 'review' && !flipped) ? null : swipe}
+                      swipeLabels={mode === 'flip' ? ['모르겠어요', '알아요'] : ['다시', '기억함']}
+                      cardRef={cardFace} wrapRef={swipeWrap} />
+                  </div>
                   {mode === 'flip' ? <div className="qb-fs-know">
-                    <button type="button" className="qb-fs-know-button" data-tone="bad" data-shortcut="again" aria-keyshortcuts="ArrowLeft 1" onClick={() => confirmCard('again', null)} disabled={busy || Boolean(currentResult)}><X size={18} /> 모르겠어요 <kbd aria-hidden="true">←</kbd></button>
+                    <button type="button" className="qb-fs-know-button" data-tone="bad" data-shortcut="again" aria-keyshortcuts="ArrowLeft 1" onClick={() => confirmCard('again', null)} disabled={Boolean(currentResult)}><X size={18} /> 모르겠어요 <kbd aria-hidden="true">←</kbd></button>
                     <button type="button" className="qb-action qb-fs-speak" data-shortcut="speak" title={`발음 듣기 (${SPEAK_KEY})`} aria-label="발음 듣기" aria-keyshortcuts={SPEAK_KEY} onClick={() => speakFace(current, visibleSide, notify)}><Volume2 size={18} /></button>
-                    <button type="button" className="qb-fs-know-button" data-tone="good" data-shortcut="good" aria-keyshortcuts="ArrowRight 2" onClick={() => confirmCard('good', null)} disabled={busy || Boolean(currentResult)}><Check size={18} /> 알아요 <kbd aria-hidden="true">→</kbd></button>
+                    <button type="button" className="qb-fs-know-button" data-tone="good" data-shortcut="good" aria-keyshortcuts="ArrowRight 2" onClick={() => confirmCard('good', null)} disabled={Boolean(currentResult)}><Check size={18} /> 알아요 <kbd aria-hidden="true">→</kbd></button>
                   </div> : <div className="qb-study-ratings">
                     <button type="button" className="qb-action" data-shortcut="speak" title={`발음 듣기 (${SPEAK_KEY})`} aria-keyshortcuts={SPEAK_KEY} onClick={() => speakFace(current, visibleSide, notify)}><Volume2 size={17} /> 발음</button>
                     {ratings.map(([result, label], shortcut) => (
-                      <button type="button" className={'qb-action' + (result === 'good' ? ' qb-primary' : '')} key={result} data-shortcut={result} aria-keyshortcuts={String(shortcut + 1) + (result === 'again' ? ' ArrowLeft' : result === 'good' ? ' ArrowRight' : '')} onClick={() => confirmCard(result, null)} disabled={!flipped || busy || Boolean(currentResult)}><kbd aria-hidden="true">{shortcut + 1}</kbd>{label}</button>
+                      <button type="button" className={'qb-action' + (result === 'good' ? ' qb-primary' : '')} key={result} data-shortcut={result} aria-keyshortcuts={String(shortcut + 1) + (result === 'again' ? ' ArrowLeft' : result === 'good' ? ' ArrowRight' : '')} onClick={() => confirmCard(result, null)} disabled={!flipped || Boolean(currentResult)}><kbd aria-hidden="true">{shortcut + 1}</kbd>{label}</button>
                     ))}
                   </div>}
                   <nav className="qb-fs-card-nav" aria-label="카드 이동">
-                    <button type="button" className="qb-action" data-shortcut="previous" onClick={() => moveDirection(-1)} aria-keyshortcuts="A Shift+ArrowLeft Backspace" title="이전 카드 (A 또는 Shift+←)" disabled={index === 0 || busy}>
+                    <button type="button" className="qb-action" data-shortcut="previous" onClick={() => moveDirection(-1)} aria-keyshortcuts="A Shift+ArrowLeft Backspace" title="이전 카드 (A 또는 Shift+←)" disabled={index === 0}>
                       <ChevronLeft size={17} aria-hidden="true" /> 이전 <kbd aria-hidden="true">A</kbd>
                     </button>
                     {currentResult && <span><Check size={15} /> {mode === 'flip' ? (currentResult.correct ? '알아요' : '모르겠어요') : ratings.find(([name]) => name === currentResult.rating)?.[1]}로 표시함</span>}
-                    <button type="button" className="qb-action" data-shortcut="next" onClick={() => moveDirection(1)} aria-keyshortcuts="D Shift+ArrowRight" title={nextCardLabel + ' (D 또는 Shift+→)'} disabled={busy}>
+                    <button type="button" className="qb-action" data-shortcut="next" onClick={() => moveDirection(1)} aria-keyshortcuts="D Shift+ArrowRight" title={nextCardLabel + ' (D 또는 Shift+→)'}>
                       <kbd aria-hidden="true">D</kbd> {nextCardLabel} <ChevronRight size={17} aria-hidden="true" />
                     </button>
                   </nav>
