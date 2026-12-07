@@ -75,6 +75,12 @@ test('storage quotas apply net committed usage, preserve existing data and limit
       [materialId, classId, ownerId],
     );
     await migrate(quotaMigration);
+    await migrate('030-storage-global-limit.sql');
+    const { rows: [limits] } = await pool.query(`
+      SELECT qb_storage_limit('questionbank.storage_global_bytes', 4294967296) AS global,
+             qb_storage_limit('questionbank.storage_account_bytes', 536870912) AS account`);
+    assert.equal(Number(limits.global), 10_000_000_000);
+    assert.equal(Number(limits.account), 536_870_912);
     assert.equal(await usedBytes(), Buffer.byteLength('자료some data[]'));
     await withLimit('global_bytes', 1, (client) => client.query(
       "UPDATE class_materials SET content='same size' WHERE id=$1", [materialId],
