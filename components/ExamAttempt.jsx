@@ -1068,8 +1068,7 @@ export default function ExamAttempt({exam: initialExam, attempt, api, endpoint, 
         <h3 id="exam-submit-title" ref={confirmHeading} tabIndex={-1}>{oneByOne ? "끝내고 결과를 볼까요?" : "답안을 제출할까요?"}</h3>
         <p id="exam-submit-description">{oneByOne
           ? unchecked.length ? `아직 채점하지 않은 문항이 ${unchecked.length}개 있어요. 끝내면 함께 채점합니다.` : "모든 문항을 채점했어요."
-          : `${unanswered ? `미응답 문항이 ${unanswered}개 있습니다.` : "모든 문항에 답했습니다."} 제출 후에는 답안을 변경할 수 없습니다.`}
-          {" 필기와 메모는 선생님이 채점할 때 함께 볼 수 있어요."}</p>
+          : `${unanswered ? `미응답 문항이 ${unanswered}개 있습니다.` : "모든 문항에 답했습니다."} 제출 후에는 답안을 변경할 수 없습니다.`}</p>
         {[oneByOne ? ["채점 안 함", item => !Object.hasOwn(checked, item.id)] : ["미응답", item => !hasAnswer(answers[item.id])], ["다시 볼 문항", item => flags.includes(item.id)]].map(([label, test]) => {
           const items = exam.questions.map((item, index) => ({item, index})).filter(({item}) => test(item));
           return items.length > 0 && <div className="qb-exam-confirm-jump" key={label}>
