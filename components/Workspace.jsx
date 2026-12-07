@@ -348,10 +348,39 @@ const rejoinHints = {
   private: '다시 들어오려면 초대를 받아야 합니다.',
 };
 
+// Asks before leaving a class, in the page rather than with the browser's confirm(): phone
+// browsers and in-app browsers can block or skip that popup, and then the button did nothing.
+function LeaveClassDialog({ classroom, busy, error, onLeave, onCancel }) {
+  const dialog = useRef(null);
+  useEffect(() => {
+    if (!dialog.current.open) dialog.current.showModal();
+  }, []);
+  return (
+    <dialog ref={dialog} className="qb-keyboard-dialog qb-leave-dialog" aria-labelledby="qb-leave-title" aria-describedby="qb-leave-text"
+      onCancel={event => { event.preventDefault(); if (!busy) onCancel(); }}
+      onClick={event => {
+        // A tap on the backdrop lands on the dialog element itself, outside its box.
+        const box = event.currentTarget.getBoundingClientRect();
+        const outside = event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
+        if (event.target === event.currentTarget && outside && !busy) onCancel();
+      }}>
+      <header><h2 id="qb-leave-title">클래스에서 나갈까요?</h2></header>
+      <p id="qb-leave-text"><b>{classroom.name}</b> 클래스에서 나갑니다.{classroom.role === 'teacher' && ' 선생님 권한도 함께 없어집니다.'} {rejoinHints[classroom.visibility] ?? ''}</p>
+      {error && <p className="qb-error" role="alert">{error}</p>}
+      <div className="qb-actions">
+        <button type="button" className="qb-button" onClick={onCancel} disabled={busy} autoFocus>취소</button>
+        <button type="button" className="qb-button qb-danger-button" onClick={onLeave} disabled={busy}><LogOut size={15} /> {busy ? '나가는 중…' : '나가기'}</button>
+      </div>
+    </dialog>
+  );
+}
+
 function ClassPage({ classroom, user, notify, updateClass, goBack, onLeave, onDelete }) {
   const start = useStartingRoute();
   const [selected, setSelected] = useState(start.tab);
   const [leaving, setLeaving] = useState(false);
+  const [askingLeave, setAskingLeave] = useState(false);
+  const [leaveError, setLeaveError] = useState('');
   // The owner hands the class to another teacher first (구성원 → 소유권 넘기기).
   const canLeave = Boolean(classroom.role) && classroom.role !== 'owner';
   // 새 자료: materials posted since the member last looked; opening one from the notice opens
@@ -359,16 +388,21 @@ function ClassPage({ classroom, user, notify, updateClass, goBack, onLeave, onDe
   const [news, setNews] = useState(null);
   const [materialsKey, setMaterialsKey] = useState(0);
 
-  async function leave() {
+  function askLeave() {
     if (!mayLeaveWorkspace()) return;
-    const role = classroom.role === 'teacher' ? ' 선생님 권한도 함께 없어집니다.' : '';
-    if (!window.confirm(`'${classroom.name}' 클래스에서 나갈까요?${role} ${rejoinHints[classroom.visibility] ?? ''}`)) return;
+    setLeaveError('');
+    setAskingLeave(true);
+  }
+
+  async function leave() {
+    if (leaving) return;
     setLeaving(true);
+    setLeaveError('');
     try {
       await api(`/api/classes/${classroom.id}/members/${user.id}`, { method: 'DELETE' });
       onLeave(classroom);
     } catch (error) {
-      notify(error.message, 'error');
+      setLeaveError(error.message);
       setLeaving(false);
     }
   }
@@ -491,8 +525,9 @@ function ClassPage({ classroom, user, notify, updateClass, goBack, onLeave, onDe
       <header className="qb-page-heading qb-class-heading" style={themeStyle(classroom)}>
         <div className="qb-heading-icon"><ClassIcon classroom={classroom} size={24} strokeWidth={1.7} /></div>
         <div><h1>{classroom.name}</h1>{classroom.description && <p>{classroom.description}</p>}</div>
-        {canLeave && <button type="button" className="qb-button small qb-leave-class" disabled={leaving} onClick={leave}><LogOut size={14} /> {leaving ? '나가는 중…' : '클래스 나가기'}</button>}
+        {canLeave && <button type="button" className="qb-button small qb-leave-class" disabled={leaving} onClick={askLeave} aria-haspopup="dialog"><LogOut size={14} /> {leaving ? '나가는 중…' : '클래스 나가기'}</button>}
       </header>
+      {askingLeave && <LeaveClassDialog classroom={classroom} busy={leaving} error={leaveError} onLeave={leave} onCancel={() => setAskingLeave(false)} />}
       {news?.count > 0 && !onMaterials && <aside className="qb-news" aria-label="새 학습 자료 알림">
         <span className="qb-news-icon" aria-hidden="true"><BellDot size={19} /></span>
         <div className="qb-news-body">
