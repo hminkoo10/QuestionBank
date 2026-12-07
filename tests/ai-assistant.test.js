@@ -302,6 +302,7 @@ test("the brief explains passage markup only when the question uses it", () => {
   const exam = {title: "국어", subject: "국어", questions: []};
   const brief = prompt => questionBrief({exam, attempt: {answers: {}, grades: {}}, question: {id: "q", type: "short", prompt, points: 2}, number: "1", passage: null, images: false});
   assert.match(brief("```[A]\n구간\n```\n[A]의 내용은?"), /\[표기\]\n```\[A\] … ```는 지문의 \[A\] 구간/);
+  assert.match(brief("```[A] 왼쪽\n구간\n```\n[A]의 내용은?"), /\[표기\][^\n]*\n[^\n]*```\[A\] 왼쪽 … ```는 괄호를 왼쪽에 붙인 \[A\] 구간/);
   assert.match(brief("[[    ]]에 들어갈 말은?"), /\[표기\]/);
   assert.doesNotMatch(brief("두 수의 합은? [[1, 2], [3, 4]]"), /\[표기\]/);
 });

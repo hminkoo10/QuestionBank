@@ -369,11 +369,36 @@
 .qb-exam-box-label { position: absolute; top: 0; left: 50%; transform: translate(-50%, -55%); padding: 0 8px; background: var(--qb-box-bg, var(--exam-paper, #fff)); font-family: var(--exam-sans, inherit); font-weight: 650; letter-spacing: .4em; text-indent: .4em; white-space: nowrap; line-height: 1.4; }
 .qb-exam-preview .qb-exam-box { --qb-box-bg: var(--exam-canvas); }
 .qb-exam-box-plain { margin-top: 10px; padding-top: 12px; }
-/* [A]: a bracket down the right of a part of a passage with its label beside it, as on a CSAT
-   paper. Both are drawn here, so the passage's text holds only the passage. */
+/* The bracket and its label are drawn here, leaving the passage's text and selection intact. */
 .qb-exam-region { position: relative; margin: 6px 2.7em 6px 0; padding-right: .8em; }
-.qb-exam-region::before { content: ""; position: absolute; top: .3em; bottom: .3em; right: 0; width: .42em; border: 1px solid color-mix(in srgb, var(--exam-ink, #282824) 75%, transparent); border-left: 0; pointer-events: none; }
+.qb-exam-region::before { content: ""; position: absolute; top: .3em; bottom: .3em; right: 0; width: .42em; border: 1px solid color-mix(in srgb, var(--exam-ink, #282824) 75%, transparent); border-left-width: 0; pointer-events: none; }
 .qb-exam-region::after { content: attr(data-label); position: absolute; top: 50%; right: -2.55em; transform: translateY(-50%); font-family: var(--exam-sans, inherit); font-size: .92em; font-weight: 650; letter-spacing: 0; line-height: 1; white-space: nowrap; pointer-events: none; }
+.qb-exam-region--left {
+  display: grid;
+  grid-template-columns: max-content .42em minmax(0, 1fr);
+  column-gap: .55em;
+  margin-inline: 0;
+  padding-right: 0;
+}
+.qb-exam-region--left::before {
+  position: static;
+  grid-area: 1 / 2;
+  width: auto;
+  margin-block: .18em;
+  border-left-width: 1px;
+  border-right-width: 0;
+}
+.qb-exam-region--left::after {
+  position: static;
+  grid-area: 1 / 1;
+  align-self: center;
+  min-inline-size: 1.5em;
+  transform: none;
+  text-align: center;
+  font-family: var(--exam-serif, serif);
+  font-weight: 400;
+}
+.qb-exam-region--left > .qb-exam-region-body { grid-area: 1 / 3; min-width: 0; }
 .qb-exam-align { display: block; white-space: pre-wrap; }
 /* ```그래프: centred under the text, in the sheet's ink; an open point is filled with the paper. */
 .qb-exam-graph { display: block; margin: .5em 0 .4em; color: var(--exam-print, var(--ink)); line-height: 1; text-align: center; text-indent: 0; white-space: normal; }

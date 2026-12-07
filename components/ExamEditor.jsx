@@ -4,7 +4,7 @@ import {cloneElement, useEffect, useEffectEvent, useId, useRef, useState} from "
 import {ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bold, ChartSpline, Code, Copy, Eye, Plus, RotateCcw, SquareDashed, Trash2, Underline, X} from "lucide-react";
 import {useUnsavedWarning} from "./workspaceNavigation.js";
 import {ChoiceList, NUMBERS, QuestionBody, RELEASES, SUBJECTS, TYPES, method, plainPreview} from "./examPresentation";
-import {countChoiceMarks} from "../lib/exam-markup.js";
+import {countChoiceMarks, parseExamMarkup} from "../lib/exam-markup.js";
 import {CODE_LANGUAGES} from "../lib/code-highlight.js";
 import {ExamDocuments, ExamMarkingMap, nextPdfNumber} from "./ExamDocumentEditor";
 import {EssayPartialCreditSwitch, EssayRubricField} from "./EssayGradingFields.jsx";
@@ -44,6 +44,18 @@ function IconButton({label, icon: Icon, ...props}) {
   return <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label={label} title={label} {...props}><Icon size={15} aria-hidden="true" /></button>;
 }
 
+function nextRegionLabel(text) {
+  const used = new Set(parseExamMarkup(text).filter(token => token.type === "region").map(token => token.label.toUpperCase()));
+  // Keep existing labels intact and use A–Z, then AA, AB, … if the passage needs more.
+  for (let number = 0; ; number++) {
+    let label = "";
+    for (let index = number; index >= 0; index = Math.floor(index / 26) - 1) {
+      label = String.fromCharCode(65 + index % 26) + label;
+    }
+    if (!used.has(label)) return label;
+  }
+}
+
 // A textarea with buttons for the exam text markup. Edits go through insertText so the browser's undo still works.
 function MarkupArea({value, onChange, marks = false, ...props}) {
   const area = useRef(null);
@@ -52,7 +64,7 @@ function MarkupArea({value, onChange, marks = false, ...props}) {
     if (!textarea) return;
     const {selectionStart: start, selectionEnd: end} = textarea;
     const text = textarea.value;
-    const {insert, select} = edit(text.slice(start, end), text.slice(0, start));
+    const {insert, select} = edit(text.slice(start, end), text.slice(0, start), text.slice(end));
     textarea.focus();
     textarea.setSelectionRange(start, end);
     if (!document.execCommand?.("insertText", false, insert)) onChange(text.slice(0, start) + insert + text.slice(end));
@@ -76,20 +88,22 @@ function MarkupArea({value, onChange, marks = false, ...props}) {
     return {insert, select: [insert.length, insert.length]};
   });
   // A fenced block around the selection, on lines of its own: ```보기, ```박스, ```[A], ```python …
-  const fence = (info, placeholder) => apply((selected, before) => {
-    const name = typeof info === "function" ? info(before) : info;
+  const fence = (info, placeholder) => apply((selected, before, after) => {
+    const name = typeof info === "function" ? info(before + selected + after) : info;
     const open = (before && !before.endsWith("\n") ? "\n" : "") + "```" + name + "\n";
     const inner = selected.replace(/\n$/, "") || placeholder;
-    return {insert: `${open}${inner}\n\`\`\``, select: [open.length, open.length + inner.length]};
+    const lineBreak = (after ? !after.startsWith("\n") : selected.endsWith("\n")) ? "\n" : "";
+    return {insert: `${open}${inner}\n\`\`\`${lineBreak}`, select: [open.length, open.length + inner.length]};
   });
   const box = () => fence("보기", "보기 내용");
   // A code editor box for one language (```python), or a terminal box for a program's output or input.
   const code = language => fence(language, {출력: "실행 결과", 입력: "입력 내용"}[language] ?? "코드");
-  // The forms Korean passages take; a region is lettered after the ones before it ([A], [B] …).
+  const region = (side = "") => fence(text => `[${nextRegionLabel(text)}]${side}`, "표시할 부분");
   const formats = {
     박스: () => fence("박스", "상자에 넣을 글"),
     자료: () => fence("박스 자료", "자료 내용"),
-    구간: () => fence(before => `[${String.fromCharCode(65 + Math.min(25, (before.match(/```\[[A-Z]\]/g) ?? []).length))}]`, "표시할 부분"),
+    "구간-왼쪽": () => region(" 왼쪽"),
+    구간: () => region(),
     네모: () => wrap("[[", "글자", "]]"),
     빈칸: () => apply(() => ({insert: "[[    ]]", select: [8, 8]})),
     드러냄: () => wrap("^^", "글자"),
@@ -126,7 +140,7 @@ function MarkupArea({value, onChange, marks = false, ...props}) {
       {marks && <button type="button" onPointerDown={keep} onClick={choice} title="선택한 부분 앞에 다음 번호를 붙이고 밑줄을 긋습니다">① 선지</button>}
       <button type="button" onPointerDown={keep} onClick={box} title="<보기> 상자">&lt;보기&gt;</button>
       <button type="button" onPointerDown={keep} onClick={openGraph} title="그래프 넣기 · 커서를 그래프(```그래프) 안에 두고 누르면 고치기"><ChartSpline size={14} aria-hidden="true" /><span>그래프</span></button>
-      <label className="qb-markup-code" title="국어 지문 서식: 글상자, [A] 구간 표시, 네모 칸, 드러냄표, 가운데·오른쪽 정렬">
+      <label className="qb-markup-code" title="글상자, 왼쪽·오른쪽 [A] 구간 표시, 네모 칸, 드러냄표, 글 정렬을 넣습니다">
         <SquareDashed size={14} aria-hidden="true" />
         <select value="" aria-label="지문 서식 넣기" onChange={event => formats[event.target.value]?.()}>
           <option value="">지문 서식</option>
@@ -135,7 +149,8 @@ function MarkupArea({value, onChange, marks = false, ...props}) {
             <option value="자료">제목 있는 상자 &lt;자료&gt;</option>
           </optgroup>
           <optgroup label="표시">
-            <option value="구간">[A] 구간 표시</option>
+            <option value="구간-왼쪽">왼쪽 [A] 구간 표시</option>
+            <option value="구간">오른쪽 [A] 구간 표시</option>
             <option value="네모">네모 칸 글자 [[글자]]</option>
             <option value="빈칸">빈 네모 칸 [[    ]]</option>
             <option value="드러냄">드러냄표 ^^글자^^</option>
@@ -383,7 +398,7 @@ function QuestionEditor({question, passages, update, showError, remember, rubric
           <option value="">연결된 지문 없음</option>
           {passages.map((passage, index) => <option key={passage.id} value={passage.id}>{passage.title || `지문 ${index + 1}`}</option>)}
         </select></Field>
-        <Field label="문제" details="수식은 $…$·$$…$$, 밑줄은 __글자__, 굵게는 **글자**, 네모 칸은 [[글자]], 드러냄표는 ^^글자^^, 코드는 ```python처럼 언어를 붙여 백틱 3개로 감싸세요(```출력은 실행 결과). 글상자·[A] 구간·정렬은 '지문 서식'에서, 그래프는 '그래프' 버튼으로 넣어요." className="qb-exam-wide">
+        <Field label="문제" details="수식은 $…$·$$…$$, 밑줄은 __글자__, 굵게는 **글자**, 네모 칸은 [[글자]], 드러냄표는 ^^글자^^, 코드는 ```python처럼 언어를 붙여 백틱 3개로 감싸세요(```출력은 실행 결과). 글상자, 왼쪽·오른쪽 [A] 구간, 정렬은 '지문 서식'에서, 그래프는 '그래프' 버튼으로 넣어요." className="qb-exam-wide">
           <MarkupArea marks={choiceType} rows="4" placeholder="예) 다음 글의 밑줄 친 부분 중, 어법상 틀린 것은?" value={question.prompt} onChange={prompt => update({prompt})} />
         </Field>
         <Field label="문항 지문" details="이 문항에만 쓰는 지문입니다. 여러 문항이 함께 보는 지문은 '공통 지문'에서 만드세요." className="qb-exam-wide">

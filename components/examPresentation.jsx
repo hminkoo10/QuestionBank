@@ -97,7 +97,7 @@ function markupNode(token, key, paras = false) {
       {token.label && <span className="qb-exam-box-label">&lt;{token.label}&gt;</span>}<div>{markupNodes(token.children)}</div>
     </div>;
     // The bracket and its label are drawn by CSS, so the passage's text (and every saved highlight offset) is only the passage.
-    case "region": return <div className="qb-exam-region" data-label={`[${token.label}]`} key={key}>
+    case "region": return <div className={"qb-exam-region" + (token.side === "left" ? " qb-exam-region--left" : "")} data-label={`[${token.label}]`} key={key}>
       <div className="qb-exam-region-body">{paras ? paragraphNodes(token.children) : markupNodes(token.children)}</div>
     </div>;
     case "align": return <div className={"qb-exam-align qb-exam-align-" + token.align} key={key}>{markupNodes(token.children)}</div>;

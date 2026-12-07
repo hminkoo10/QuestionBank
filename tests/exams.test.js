@@ -233,7 +233,7 @@ test("Korean passage forms: plain and titled boxes, [A] regions, boxed words, bl
   // Code keeps its brackets, and a language fence is still code.
   assert.deepEqual(parseExamMarkup("[[1, 2], [3, 4]] `a[[i]]` ^^ 웃음 ^^"), [{type:"text", value:"[[1, 2], [3, 4]] "}, {type:"code", value:"a[[i]]"}, {type:"text", value:" ^^ 웃음 ^^"}]);
   assert.equal(parseExamMarkup("```c\nint a;\n```")[0].type, "pre");
-  assert.equal(parseExamMarkup("```[A] x\nint a;\n```")[0].type, "pre", "only a bare [label] marks a region");
+  assert.equal(parseExamMarkup("```[A] x\nint a;\n```")[0].type, "pre", "an unknown region option stays a plain fence");
   // A block never fits a row of choices.
   assert.equal(choiceColumns(["가", "나", "```[A]\n다\n```"]), 1);
   assert.equal(choiceColumns(["[[가]]", "나", "다"]), 3);
@@ -243,6 +243,26 @@ test("Korean passage forms: plain and titled boxes, [A] regions, boxed words, bl
   assert.match(paper, /<div class="box plain"><div class="fit">상자 글<\/div><\/div>/);
   assert.match(paper, /<div class="align-center">제목<\/div>/);
   assert.match(paper, /<em class="dots">점<\/em> <span class="ibox blank">  <\/span>/);
+});
+
+test("left passage brackets preserve line breaks and coexist with the existing right brackets", () => {
+  const content = '앞 문장\n```[A] 왼쪽\n첫째 줄\n__둘째 줄__\n```\n```[B]\n오른쪽 구간\n```\n뒤 문장';
+  assert.deepEqual(parseExamMarkup(content), [
+    {type:"text", value:"앞 문장"},
+    {type:"region", label:"A", side:"left", children:[
+      {type:"text", value:"첫째 줄\n"}, {type:"underline", children:[{type:"text", value:"둘째 줄"}]},
+    ]},
+    {type:"region", label:"B", children:[{type:"text", value:"오른쪽 구간"}]},
+    {type:"text", value:"뒤 문장"},
+  ]);
+  assert.equal(plainExamText(content), "앞 문장 [A] 첫째 줄 둘째 줄 [B] 오른쪽 구간 뒤 문장");
+  assert.equal(choiceColumns(["가", content]), 1);
+
+  const custom = '\n```[A"&] 왼쪽\n본문\n```';
+  const paper = examHtml({...exam, passages:[{...exam.passages[0], content:content + custom}]}, "question");
+  assert.match(paper, /class="region region--left" data-label="\[A\]" style="--label-length: 1"><div class="fit">첫째 줄\n<u>둘째 줄<\/u>/);
+  assert.match(paper, /class="region" data-label="\[B\]"><div class="fit">오른쪽 구간/);
+  assert.match(paper, /data-label="\[A&quot;&amp;\]" style="--label-length: 3"/);
 });
 
 test("questions carry their own passage and inline choices that are never shuffled", () => {
