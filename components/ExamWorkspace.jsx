@@ -1,12 +1,13 @@
 "use client";
 
 import {useCallback, useEffect, useId, useRef, useState} from "react";
-import {ArrowLeft, ArrowRight, CalendarDays, CircleAlert, ClipboardList, Clock3, Copy, Download, FileText, ListChecks, NotebookPen, Plus, RefreshCw, RotateCcw, Search, Sparkles, Trash2} from "lucide-react";
+import {ArrowLeft, ArrowRight, ArrowUpDown, CalendarDays, CircleAlert, ClipboardList, Clock3, Copy, Download, FileText, ListChecks, NotebookPen, Plus, RefreshCw, RotateCcw, Search, Sparkles, Trash2} from "lucide-react";
 import ExamAttempt, {AttemptReview, GradedQuestionNumber, ReviewedQuestion} from "./ExamAttempt";
 import ExamAiGradingStatus from "./ExamAiGradingStatus.jsx";
 import ExamEditor from "./ExamEditor";
 import ExamPdfViewer from "./ExamPdfViewer.jsx";
 import MotionSkeleton from "./MotionSkeleton.jsx";
+import ReorderList from "./ReorderList.jsx";
 import {ExamText, PdfLinks, RELEASES, SUBJECTS, TYPES, dateText, examPdfUrl, method, passageInstruction, plainPreview, questionNumber, shortDateText} from "./examPresentation";
 import {readRoute, useHistoryNavigation, useStartingRoute, writeRoute} from "./urlState.js";
 import {allowsOneByOne, attemptLimit, isPdfOnlyExam, isPractice} from "../lib/exam-modes.js";
@@ -111,21 +112,43 @@ function ExamCard({exam, teacher, studentCount, onClick, busy, index}) {
   </button>;
 }
 
-function ExamIndex({exams, studentCount, teacher, loading, opening, refresh, onOpen, onCreate}) {
+// A row of 순서 바꾸기: the exam with what tells it apart, and whether students see it.
+function orderItem(exam) {
+  const [state, label] = examState(exam);
+  const pdfOnly = exam.publishedPdfOnly ?? isPdfOnlyExam(exam);
+  const practice = !pdfOnly && isPractice(exam.settings);
+  const count = exam.questionCount ?? exam.questions?.length;
+  const Icon = practice ? NotebookPen : FileText;
+  return {
+    id: exam.id, title: exam.title, icon: <Icon size={17} />,
+    detail: [exam.subjectLabel || exam.subject, pdfOnly ? "PDF 열람용" : Number.isFinite(count) && `${count}문항`, practice && "모의시험"].filter(Boolean).join(" · "),
+    tag: {label, tone: state === "draft" ? undefined : "live"},
+  };
+}
+
+function ExamIndex({exams, studentCount, teacher, loading, opening, refresh, onOpen, onCreate, onReorder}) {
   const [subject, setSubject] = useState("");
   const [search, setSearch] = useState("");
+  const [arranging, setArranging] = useState(false);
+  const heading = <header className="qb-exam-page-heading">
+    <div><h2>시험</h2><p>{teacher ? "온라인 시험을 만들고 시험지와 응시 결과를 관리합니다." : "응시할 시험과 제출한 결과를 확인합니다."}</p></div>
+    {teacher && !arranging && <button className="qb-exam-button qb-exam-primary" onClick={onCreate} type="button"><Plus size={17} /> 시험 만들기</button>}
+  </header>;
+  if (arranging) return <>
+    {heading}
+    <ReorderList items={exams.map(orderItem)} noun="시험" onCancel={() => setArranging(false)}
+      onSave={async ids => { await onReorder(ids); setArranging(false); }} />
+  </>;
   // Only the subjects that have exams are offered, each with its count; one subject needs no choice.
   const subjects = SUBJECTS.map(name => ({name, count: exams.filter(exam => exam.subject === name).length})).filter(item => item.count);
   const chosen = subjects.some(item => item.name === subject) ? subject : "";
   const hits = exams.filter(exam => (!chosen || exam.subject === chosen) && (!search.trim() || exam.title.toLocaleLowerCase("ko-KR").includes(search.trim().toLocaleLowerCase("ko-KR"))));
   return <>
-    <header className="qb-exam-page-heading">
-      <div><h2>시험</h2><p>{teacher ? "온라인 시험을 만들고 시험지와 응시 결과를 관리합니다." : "응시할 시험과 제출한 결과를 확인합니다."}</p></div>
-      {teacher && <button className="qb-exam-button qb-exam-primary" onClick={onCreate} type="button"><Plus size={17} /> 시험 만들기</button>}
-    </header>
+    {heading}
     <div className="qb-exam-list-tools">
       <label className="qb-exam-search"><Search size={17} aria-hidden="true" /><input aria-label="시험 이름 검색" placeholder="시험 이름 검색" value={search} onChange={event => setSearch(event.target.value)} /></label>
       <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label="시험 목록 새로고침" title="시험 목록 새로고침" disabled={loading} onClick={refresh}><RefreshCw size={16} /></button>
+      {teacher && exams.length > 1 && <button type="button" className="qb-exam-button" disabled={loading} onClick={() => setArranging(true)}><ArrowUpDown size={16} aria-hidden="true" /> 순서 바꾸기</button>}
       {subjects.length > 1 && <div className="qb-exam-subjects" role="group" aria-label="과목으로 거르기">
         {[{name: "", count: exams.length}, ...subjects].map(item => <button key={item.name || "all"} type="button" aria-pressed={chosen === item.name} onClick={() => setSubject(item.name)}>
           {item.name || "전체"}<small>{item.count}</small>
@@ -659,6 +682,13 @@ function ClassExams({classroom, api, notify}) {
       setStudentCount(result.studentCount ?? 0);
     });
 
+  // 순서 바꾸기: the list takes the saved order (the server refuses it if an exam came or went).
+  const reorder = useCallback(async ids => {
+    await api(`${base}/order`, method("PUT", {ids}));
+    setExams(list => ids.map(id => list.find(exam => exam.id === id)).filter(Boolean));
+    notify("시험 순서를 저장했어요.");
+  }, [api, base, notify]);
+
   const open = useCallback(async (id, {record = true, updatedExam} = {}) => {
     setError("");
     setDetailsLoading(id);
@@ -745,7 +775,7 @@ function ClassExams({classroom, api, notify}) {
   return <section className="qb-exam" aria-label="클래스 시험">
     {error && <p className="qb-exam-error" role="alert">{error}</p>}
     {(detailsLoading && view.name !== "index") || view.name === "opening" ? <div className="qb-exam-panel qb-exam-empty" role="status"><p>시험 정보를 불러오는 중입니다.</p></div> :
-      view.name === "index" ? <ExamIndex teacher={classroom.canManage} exams={exams} studentCount={studentCount} loading={loading} opening={detailsLoading} refresh={refresh} onOpen={open} onCreate={() => setView({name: "edit"})} /> :
+      view.name === "index" ? <ExamIndex teacher={classroom.canManage} exams={exams} studentCount={studentCount} loading={loading} opening={detailsLoading} refresh={refresh} onOpen={open} onCreate={() => setView({name: "edit"})} onReorder={reorder} /> :
         view.name === "edit" ? <ExamEditor key={view.exam?.id ?? "new"} base={base} exam={view.exam} api={api} onBack={view.exam?.id ? () => open(view.exam.id) : back} onSaved={saved} /> :
           view.name === "detail" ? <Details key={view.detail.exam.id} detail={view.detail} classroom={classroom} api={api} endpoint={`${base}/${view.detail.exam.id}`} notify={notify} onBack={back} onEdit={() => setView({name: "edit", exam: view.detail.exam})} onOpen={open} onRemoved={back} onBegin={options => loadAttempt(view.detail.exam.id, null, options)} onView={id => loadAttempt(view.detail.exam.id, id)} /> :
             view.attempt.status === "active" ? <ExamAttempt key={`${view.attempt.id}:${view.restarts ?? 0}`} exam={view.exam} attempt={view.attempt} api={api} endpoint={`${base}/${view.exam.id}`} onBack={next => leaveAttempt(view.exam.id, next)} onUnavailable={back}

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, BookOpen, CalendarDays, ClipboardList, Copy, Download, ImagePlus,
+  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpDown, ArrowUpRight, BookOpen, CalendarDays, ClipboardList, Copy, Download, ImagePlus,
   FileText, GripVertical, KeyRound, Layers3, Link2, Megaphone, Pencil, Plus, Radio, Search, Target, Trash2, Undo2, Upload, X,
 } from 'lucide-react'
 import { cardRecords, parseCardText } from '../lib/card-text.js'
@@ -15,6 +15,7 @@ import ClassCopyDialog from "./ClassCopyDialog.jsx"
 import CardLive from './CardLive.jsx'
 import { MaterialAiAssistant } from './AiAssistant.jsx'
 import MotionSkeleton from './MotionSkeleton.jsx'
+import ReorderList from './ReorderList.jsx'
 import './materials.css'
 
 const types = [
@@ -846,6 +847,7 @@ function MaterialsView({ classroom, user, api, notify }) {
   const shown = useRef(null)
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
+  const [arranging, setArranging] = useState(false)
   // An address naming a material shows a loading skeleton until it opens, not the list first.
   const start = useStartingRoute()
   const [arriving, setArriving] = useState(() => Boolean(start.material))
@@ -967,10 +969,34 @@ function MaterialsView({ classroom, user, api, notify }) {
     onDelete={() => { setMaterials((list) => list.filter((item) => item.id !== selection.id)); setSelection(null); writeRoute({ material: null }, { push: false }); notify('자료를 삭제했습니다.') }}
   /></div>
 
+  // 순서 바꾸기: every material of the class, drafts too, in the order students will see.
+  async function reorder(ids) {
+    await api(route + '/order', { method: 'PUT', body: { ids } })
+    setMaterials((list) => ids.map((id) => list.find((item) => item.id === id)).filter(Boolean))
+    setArranging(false)
+    notify('자료 순서를 저장했어요.')
+  }
+
   const visible = (materials ?? []).filter((material) => {
     if (filter !== 'all' && material.type !== filter) return false
     return searchText(material.title + ' ' + (material.description ?? '')).includes(searchText(query))
   })
+  if (arranging && materials) {
+    return <section className="qb-materials" aria-label="클래스 학습 자료">
+      <div className="qb-material-heading">
+        <div><h2>학습 자료</h2><p>{classroom.name}의 암기카드, 과제와 수업 자료를 확인하세요.</p></div>
+      </div>
+      <ReorderList noun="자료" onCancel={() => setArranging(false)} onSave={reorder}
+        items={materials.map((material) => {
+          const { Icon, label } = typeDetails[material.type]
+          return {
+            id: material.id, title: material.title, icon: <Icon size={17} />,
+            detail: label + (material.type === 'cards' ? ' · ' + (material.cardCount ?? material.cards?.length ?? 0) + '개' : '') + (material.description ? ' · ' + material.description : ''),
+            tag: { label: publishText(material.published), tone: material.published ? 'live' : undefined },
+          }
+        })} />
+    </section>
+  }
   return (
     <section className="qb-materials" aria-label="클래스 학습 자료">
       <div className="qb-material-heading">
@@ -988,6 +1014,7 @@ function MaterialsView({ classroom, user, api, notify }) {
           {types.map(({ key, label }) => <button className="qb-action" key={key} type="button" onClick={() => setFilter(key)} aria-pressed={filter === key}>{label}</button>)}
         </div>
         <label className="qb-material-search"><Search size={17} /><span className="qb-visually-hidden">자료 검색</span><input type="search" ref={searchRef} aria-keyshortcuts="/" placeholder="자료 검색" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+        {manage && materials?.length > 1 && <Action onClick={() => { setShowTypes(false); setArranging(true) }}><ArrowUpDown size={16} aria-hidden="true" /> 순서 바꾸기</Action>}
       </div>
       {error ? (
         <Empty title="자료를 불러오지 못했습니다."><p role="alert">{error}</p><Action onClick={() => setReload(reload + 1)}>다시 시도</Action></Empty>
