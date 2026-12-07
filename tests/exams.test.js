@@ -445,7 +445,7 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
   const fails = (fn, status) => assert.rejects(fn, {status});
 
   try {
-    for (const name of ["001-accounts", "002-exams", "003-materials", "004-credential-epoch", "008-exam-documents", "013-ai-assistant", "014-one-by-one", "015-ai-warnings", "016-attempt-notes", "017-ai-log", "018-ai-log-limited", "019-ai-log-materials", "020-class-themes", "021-material-news", "022-ai-answer-limits", "023-ai-uses", "024-ai-question-length", "025-ai-log-by-class", "026-ai-chat-history"]) {
+    for (const name of ["001-accounts", "002-exams", "003-materials", "004-credential-epoch", "008-exam-documents", "013-ai-assistant", "014-one-by-one", "015-ai-warnings", "016-attempt-notes", "017-ai-log", "018-ai-log-limited", "019-ai-log-materials", "020-class-themes", "021-material-news", "022-ai-answer-limits", "023-ai-uses", "024-ai-question-length", "025-ai-log-by-class", "026-ai-chat-history", "028-list-order"]) {
       await query(await readFile(new URL("../db/" + name + ".sql", import.meta.url), "utf8"));
     }
     await query("INSERT INTO classes(id,name,visibility) VALUES ($1,'모의고사 클래스','private')", [classId]);
@@ -2030,6 +2030,33 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       assert.deepEqual(Object.keys(threads), [itemId]);
       assert.equal(threads[itemId][0].answer, "답변");
       assert.deepEqual((await call(teacher, attemptPath + "/assistant")).threads, {});
+    });
+
+    await t.test("teachers set the order of the class's exams, which students see too", async () => {
+      const listed = async (viewer) => (await call(viewer)).exams.map((exam) => exam.id);
+      const hidden = (await call(teacher, "", "POST", examInput)).exam;
+      const before = await listed(teacher);
+      assert.equal(before[0], hidden.id);
+      assert.ok(before.length > 2);
+      const created = await Promise.all(before.map(async (id) => (await query("SELECT created_at FROM exams WHERE id=$1", [id])).rows[0].created_at.getTime()));
+      assert.deepEqual(created, [...created].sort((a, b) => b - a));
+      const reversed = [...before].reverse();
+      assert.deepEqual(await call(teacher, "/order", "PUT", {ids:reversed}), {ids:reversed});
+      assert.deepEqual(await listed(teacher), reversed);
+      const visible = await listed(student);
+      assert.ok(visible.length > 1 && !visible.includes(hidden.id));
+      assert.deepEqual(visible, reversed.filter((id) => visible.includes(id)));
+      await fails(() => call(student, "/order", "PUT", {ids:reversed}), 403);
+      await fails(() => call(outsider, "/order", "PUT", {ids:reversed}), 404);
+      await fails(() => call(teacher, "/order", "PUT", {ids:reversed.slice(1)}), 409);
+      await fails(() => call(teacher, "/order", "PUT", {ids:[...reversed.slice(1), randomUUID()]}), 409);
+      await fails(() => call(teacher, "/order", "PUT", {ids:[...reversed, reversed[0]]}), 400);
+      await fails(() => call(teacher, "/order", "PUT", {ids:["order"]}), 400);
+      await fails(() => call(teacher, "/order", "PUT", {}), 400);
+      assert.deepEqual(await call(teacher, "/order", "PUT", {ids:reversed.map((id) => id.toUpperCase())}), {ids:reversed});
+      // An exam made after the order was set comes first; the rest keep their places.
+      const fresh = (await call(teacher, "", "POST", examInput)).exam;
+      assert.deepEqual(await listed(teacher), [fresh.id, ...reversed]);
     });
   } finally {
     await getPool().end();

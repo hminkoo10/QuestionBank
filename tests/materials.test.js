@@ -74,7 +74,7 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
   }
 
   try {
-    for (const file of ['001-accounts.sql', '002-exams.sql', '003-materials.sql', '004-credential-epoch.sql', '006-card-study.sql', '009-card-modes.sql', '010-decimal-points.sql', '021-material-news.sql']) {
+    for (const file of ['001-accounts.sql', '002-exams.sql', '003-materials.sql', '004-credential-epoch.sql', '006-card-study.sql', '009-card-modes.sql', '010-decimal-points.sql', '021-material-news.sql', '028-list-order.sql']) {
       await query(await readFile(new URL(`../db/${file}`, import.meta.url), 'utf8'));
     }
     const teacher = await actor('teacher');
@@ -309,6 +309,38 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
       ] } },
     });
     assert.equal(exam.result.structuredContent.exam.title, 'MCP 시험');
+
+    // 순서 바꾸기: the teacher's order is what students see too; a list that changed meanwhile is refused.
+    {
+      const listed = async (cookie) => (await call(path, { cookie })).materials.map((item) => item.id);
+      const before = await listed(teacher.cookie);
+      assert.ok(before.length > 2);
+      const reversed = [...before].reverse();
+      assert.deepEqual(await call(`${path}/order`, { method: 'PUT', cookie: teacher.cookie, input: { ids: reversed } }), { ids: reversed });
+      assert.deepEqual(await listed(teacher.cookie), reversed);
+      const visible = await listed(student.cookie);
+      assert.ok(visible.length > 1 && visible.length < reversed.length);
+      assert.deepEqual(visible, reversed.filter((id) => visible.includes(id)));
+      const order = (input, cookie = teacher.cookie) => call(`${path}/order`, { method: 'PUT', cookie, input });
+      await fails(() => order({ ids: reversed }, student.cookie), 403);
+      await fails(() => order({ ids: reversed }, outsider.cookie), 404);
+      await fails(() => order({ ids: reversed.slice(1) }), 409);
+      await fails(() => order({ ids: [...reversed, reversed[0]] }), 400);
+      await fails(() => order({ ids: 'all' }), 400);
+      await fails(() => call(`${path}/order`, { cookie: teacher.cookie }), 405);
+      // A material made after the order was set comes first; the rest keep their places.
+      const { material: fresh } = await call(path, {
+        method: 'POST', cookie: teacher.cookie, input: { type: 'notice', title: '새 공지' }, status: 201,
+      });
+      assert.deepEqual(await listed(teacher.cookie), [fresh.id, ...reversed]);
+      const arranged = [...reversed.slice(1), fresh.id, reversed[0]];
+      assert.deepEqual((await use('materials_reorder', { classId, ids: arranged })).ids, arranged);
+      assert.deepEqual(await listed(teacher.cookie), arranged);
+      assert.equal((await rpc('tools/call', { name: 'materials_reorder', arguments: { classId, ids: arranged.slice(1) } })).result.isError, true);
+      const examId = exam.result.structuredContent.exam.id;
+      assert.deepEqual((await use('exams_reorder', { classId, ids: [examId] })).ids, [examId]);
+      assert.equal((await rpc('tools/call', { name: 'exams_reorder', arguments: { classId, ids: [] } })).result.isError, true);
+    }
 
     const { token: outsiderToken } = await call('mcp/tokens', {
       method: 'POST', cookie: outsider.cookie, input: { label: '외부 교사' }, status: 201,

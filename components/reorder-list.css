@@ -1,0 +1,101 @@
+/* 순서 바꾸기: the sortable list of a class's exams or materials. */
+.qb-reorder {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent-soft) 45%, var(--paper));
+  color: var(--ink);
+}
+.qb-reorder-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 16px; }
+.qb-reorder-head h3 { margin: 0; font-size: 16px; font-weight: 750; letter-spacing: -.01em; }
+.qb-reorder-head p { margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.qb-reorder-head p svg { vertical-align: -2px; }
+.qb-reorder-actions { display: flex; gap: 8px; margin-left: auto; }
+.qb-reorder-button {
+  min-height: 36px;
+  padding: 7px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  font: 650 13.5px/1.3 var(--font-sans);
+  cursor: pointer;
+}
+.qb-reorder-button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--ink) 22%, var(--paper)); }
+.qb-reorder-save { border-color: var(--accent); background: var(--accent); color: #fff; }
+.qb-reorder-save:hover:not(:disabled) { border-color: var(--accent-strong); background: var(--accent-strong); }
+.qb-reorder-button:disabled { opacity: .55; cursor: default; }
+.qb-reorder-error { margin: 0; padding: 9px 12px; border-radius: 8px; background: #fbeceb; color: #9a302a; font-size: 13.5px; }
+
+.qb-reorder-list { position: relative; display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.qb-reorder-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 6px 6px 6px 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+}
+.qb-reorder-dragging {
+  z-index: 2;
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--paper));
+  box-shadow: 0 10px 28px #1e232c26, 0 2px 6px #1e232c14;
+}
+.qb-reorder-list[data-dragging] { cursor: grabbing; user-select: none; }
+
+.qb-reorder-handle {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 40px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;
+}
+.qb-reorder-handle:hover:not(:disabled), .qb-reorder-dragging .qb-reorder-handle { background: var(--canvas); color: var(--ink); }
+.qb-reorder-dragging .qb-reorder-handle { cursor: grabbing; }
+.qb-reorder-handle:focus-visible, .qb-reorder-moves button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+.qb-reorder-index { flex: none; min-width: 22px; color: var(--muted); font: 650 13px/1 var(--font-sans); font-variant-numeric: tabular-nums; text-align: right; }
+.qb-reorder-icon { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); }
+.qb-reorder-text { display: grid; flex: 1; min-width: 0; gap: 2px; }
+.qb-reorder-text strong { overflow: hidden; font-size: 14.5px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.qb-reorder-text small { overflow: hidden; color: var(--muted); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.qb-reorder-tag { flex: none; padding: 3px 8px; border-radius: 999px; background: var(--canvas); color: var(--muted); font-size: 12px; font-weight: 650; }
+.qb-reorder-tag[data-tone=live] { background: #e7f4ec; color: #22663f; }
+
+.qb-reorder-moves { display: flex; flex: none; gap: 2px; }
+.qb-reorder-moves button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.qb-reorder-moves button:hover:not(:disabled) { border-color: var(--line); background: var(--canvas); color: var(--ink); }
+.qb-reorder-moves button:disabled { opacity: .3; cursor: default; }
+
+@media (max-width: 560px) {
+  .qb-reorder { padding: 12px; }
+  .qb-reorder-actions { width: 100%; }
+  .qb-reorder-actions .qb-reorder-button { flex: 1; }
+  .qb-reorder-row { gap: 8px; }
+  .qb-reorder-index { min-width: 16px; }
+  .qb-reorder-icon { display: none; }
+  /* A narrow row gives the title two lines rather than cutting it short. */
+  .qb-reorder-text strong { display: -webkit-box; font-size: 14px; line-height: 1.35; white-space: normal; overflow-wrap: anywhere; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .qb-reorder-tag { padding: 2px 6px; font-size: 11.5px; }
+}
