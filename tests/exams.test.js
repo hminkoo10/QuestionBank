@@ -445,9 +445,11 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
   const fails = (fn, status) => assert.rejects(fn, {status});
 
   try {
-    for (const name of ["001-accounts", "002-exams", "003-materials", "004-credential-epoch", "008-exam-documents", "013-ai-assistant", "014-one-by-one", "015-ai-warnings", "016-attempt-notes", "017-ai-log", "018-ai-log-limited", "019-ai-log-materials", "020-class-themes", "021-material-news", "022-ai-answer-limits", "023-ai-uses", "024-ai-question-length", "025-ai-log-by-class", "026-ai-chat-history", "028-list-order"]) {
+    for (const name of ["001-accounts", "002-exams", "003-materials", "004-credential-epoch", "006-card-study", "007-card-live", "008-exam-documents", "013-ai-assistant", "014-one-by-one", "015-ai-warnings", "016-attempt-notes", "017-ai-log", "018-ai-log-limited", "019-ai-log-materials", "020-class-themes", "021-material-news", "022-ai-answer-limits", "023-ai-uses", "024-ai-question-length", "025-ai-log-by-class", "026-ai-chat-history", "028-list-order", "029-storage-quota"]) {
       await query(await readFile(new URL("../db/" + name + ".sql", import.meta.url), "utf8"));
     }
+    // The scenarios reuse accounts but represent separate authoring sessions.
+    t.beforeEach(() => query("DELETE FROM auth_rate_limits WHERE scope LIKE 'storage-write:%'"));
     await query("INSERT INTO classes(id,name,visibility) VALUES ($1,'모의고사 클래스','private')", [classId]);
     const teacher = await fixture("teacher", "owner");
     const student = await fixture("student", "student");
@@ -1143,6 +1145,14 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       const graph = await use("graph_preview", {source:"y = x^2 - 2x\n점 A(1, -1\nx: -1 ~ 3"});
       assert.equal(graph.structuredContent.items, 1);
       assert.deepEqual(graph.structuredContent.problems.map((problem) => problem.line), [2]);
+      await query("UPDATE auth_rate_limits SET attempts = 12 WHERE scope = $1", ["graph-preview:" + teacher.id]);
+      const accountLimited = await use("graph_preview", {source:"y = x"});
+      assert.equal(accountLimited.isError, true);
+      assert.match(accountLimited.content[0].text, /요청이 너무 많습니다/);
+      await query("UPDATE auth_rate_limits SET attempts = 60 WHERE scope = 'graph-preview:site'");
+      const siteLimited = await studentUse("graph_preview", {source:"y = x"});
+      assert.equal(siteLimited.isError, true);
+      assert.match(siteLimited.content[0].text, /요청이 너무 많습니다/);
     });
 
     await t.test("한 문제씩 풀기 grades one question at a time and keeps its answer", async () => {

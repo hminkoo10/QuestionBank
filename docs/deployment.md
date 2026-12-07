@@ -55,3 +55,10 @@ unset QB_ADMIN_USERNAME QB_ADMIN_NAME QB_ADMIN_PASSWORD
 - 새 앱이 준비되지 않으면 이전 앱 이미지를 다시 시작합니다. 자동 롤백은 실패한 배포 이후에도 적용된 PostgreSQL 마이그레이션을 유지합니다. 여러 버전이 함께 사용할 수 있는 스키마 변경을 순차적으로 배포합니다.
 - 수동 앱 롤백은 `bash /opt/questionbank/current/deploy/rollback.sh /opt/questionbank 이전_릴리스_디렉터리명`으로 실행합니다. 해당 앱 이미지가 서버에 남아 있어야 합니다.
 - 별도 백업은 `bash /opt/questionbank/current/deploy/backup.sh /opt/questionbank`으로 만듭니다. DB와 업로드 PDF가 같은 PostgreSQL 볼륨에 저장됩니다. 운영 서버 디스크와 별도로 암호화한 백업 사본을 보관하고, 정기적으로 별도 데이터베이스에 복구해 검증합니다.
+
+## 저장 용량과 요청 제한
+
+- PostgreSQL의 기본 저장 한도는 서비스 전체 4 GiB, 계정당 512 MiB입니다. 자료·시험은 만든 계정에 합산해 최대 250개까지 둘 수 있습니다. 클래스는 한 계정이 최대 20개까지 소유할 수 있고, 한 시간에 5개까지 만들 수 있습니다. 자료와 시험을 저장하는 요청은 계정당 10분에 30건까지 받습니다.
+- 저장량은 PDF 원본, 자료 본문과 카드 이미지, 시험 초안과 보관된 게시 버전, 라이브 퀴즈 스냅숏, 답안·필기·과제 제출의 크기를 합산합니다. 한도를 이미 넘은 경우에도 읽기, 삭제, 저장량을 줄이는 편집을 할 수 있습니다.
+- DB 관리자는 `questionbank.storage_global_bytes`, `questionbank.storage_account_bytes`, `questionbank.storage_account_items`를 PostgreSQL의 데이터베이스 설정에서 조정할 수 있습니다. `qb_storage_capacity.used_bytes`가 앱에서 계산한 전체 저장량입니다. PostgreSQL 볼륨의 실제 사용량에는 인덱스와 WAL이 더해지며, 배포 백업은 별도 디렉터리에 저장합니다.
+- Chromium 렌더링은 동시에 3건 처리하고, 기본으로 최대 32건을 기다리게 합니다. 그래프 미리보기의 대기 한도는 4건이고, 요청은 계정당 분당 12건과 서비스 전체 분당 60건까지 받습니다. 앱 프로세스의 `QB_RENDER_MAX_PENDING`으로 PDF와 그래프의 공통 대기 한도를 0~64건 범위에서 조정할 수 있습니다.

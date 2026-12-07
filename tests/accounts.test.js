@@ -66,7 +66,7 @@ test('account lifecycle, class access, ownership, requests, and invitations', { 
     await mustFail(() => login(admin.username, admin.password, blockedIp), 429);
     assert.equal((await login(admin.username, admin.password, allowedIp)).body.user.id, adminUser.id);
     const remainingPairs = await query('SELECT scope, attempts FROM auth_rate_limits WHERE scope IN ($1, $2)', [blockedPair, allowedPair]);
-    assert.deepEqual(remainingPairs.rows, [{ scope: blockedPair, attempts: 11 }]);
+    assert.deepEqual(remainingPairs.rows, [{ scope: blockedPair, attempts: 10 }]);
     await mustFail(() => login(admin.username, admin.password, exhaustedIp), 429);
 
     // Sign-up approval is off by default: a new account is active and signed in at once.

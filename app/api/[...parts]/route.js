@@ -5,6 +5,7 @@ import { query, HttpError } from '../../../lib/db.js';
 import { routes as examsRoutes } from '../../../lib/exams.js';
 import { routes as materialsRoutes } from '../../../lib/materials.js';
 import { routes as mcpRoutes } from '../../../lib/mcp.js';
+import { storageQuotaError } from '../../../lib/storage-quota.js';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -44,11 +45,12 @@ async function handle(request, context) {
     }
     throw new HttpError(404, '요청한 페이지를 찾을 수 없습니다.');
   } catch (error) {
-    if (!(error instanceof HttpError)) {
+    const failure = storageQuotaError(error) ?? error;
+    if (!(failure instanceof HttpError)) {
       console.error('QuestionBank API error', { method: request.method, scope: parts[0], code: error.code });
     }
-    const status = error instanceof HttpError ? error.status : (parts[0] === 'health' ? 503 : 500);
-    const message = error instanceof HttpError ? error.message : '요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.';
+    const status = failure instanceof HttpError ? failure.status : (parts[0] === 'health' ? 503 : 500);
+    const message = failure instanceof HttpError ? failure.message : '요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.';
     return Response.json({ error: message }, { status, headers: { 'Cache-Control': 'no-store' } });
   }
 }
