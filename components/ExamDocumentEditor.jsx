@@ -20,11 +20,15 @@ function sizeText(size) {
 }
 
 export function ExamDocuments({draft, endpoint, pending, onUpload, onDelete, onMarking}) {
+  const questionCount = draft.questions.length;
   return <section className="qb-exam-panel qb-exam-stack qb-pdf-documents">
     <div className="qb-exam-subhead">
       <div><h3>시험 PDF</h3><p>PDF 파일당 최대 16 MB</p></div>
       <button type="button" className="qb-exam-button" disabled={Boolean(pending)} onClick={onMarking}>채점표 편집 <ArrowRight size={16} /></button>
     </div>
+    <p className="qb-exam-muted">{questionCount
+      ? `채점표에 ${questionCount}문항이 있어 학생이 온라인으로 답안을 제출할 수 있어요.`
+      : "학생이 PDF를 열람하고 다운로드할 수 있어요. 온라인 답안을 받으려면 채점표에 문항을 추가하세요."}</p>
     {documentTypes.map(([kind, label, details]) => {
       const document = draft.documents?.[kind];
       return <section className="qb-pdf-document" key={kind} aria-label={label}>

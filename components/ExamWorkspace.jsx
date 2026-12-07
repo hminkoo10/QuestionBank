@@ -9,7 +9,7 @@ import ExamPdfViewer from "./ExamPdfViewer.jsx";
 import MotionSkeleton from "./MotionSkeleton.jsx";
 import {ExamText, PdfLinks, RELEASES, SUBJECTS, TYPES, dateText, examPdfUrl, method, passageInstruction, plainPreview, questionNumber, shortDateText} from "./examPresentation";
 import {readRoute, useHistoryNavigation, useStartingRoute, writeRoute} from "./urlState.js";
-import {allowsOneByOne, attemptLimit, isPractice} from "../lib/exam-modes.js";
+import {allowsOneByOne, attemptLimit, isPdfOnlyExam, isPractice} from "../lib/exam-modes.js";
 import {gradingStatus, hasReportedScore, hasPendingGrading, useGradePolling} from "./examGrading.js";
 import "./exams.css";
 
@@ -19,6 +19,10 @@ const attemptStudent = attempt => attempt.studentName || attempt.userName || att
 function examState(exam) {
   if (!exam.publishedAt) return ["draft", "초안"];
   const now = Date.now();
+  if (exam.publishedPdfOnly ?? isPdfOnlyExam(exam)) {
+    return exam.settings.opensAt && Date.parse(exam.settings.opensAt) > now
+      ? ["soon", "공개 예정"] : ["open", "열람 가능"];
+  }
   if (exam.settings.closesAt && new Date(exam.settings.closesAt).getTime() <= now) return ["closed", "종료"];
   if (exam.settings.opensAt && new Date(exam.settings.opensAt).getTime() > now) return ["soon", "예정"];
   return ["open", "응시 가능"];
@@ -29,7 +33,9 @@ function Stat({label, children}) {
 }
 
 function scheduleText(exam, state) {
-  if (state === "soon" && exam.settings.opensAt) return `${shortDateText(exam.settings.opensAt)} 시작`;
+  const pdfOnly = exam.publishedPdfOnly ?? isPdfOnlyExam(exam);
+  if (state === "soon" && exam.settings.opensAt) return `${shortDateText(exam.settings.opensAt)} ${pdfOnly ? "공개" : "시작"}`;
+  if (pdfOnly) return "";
   if (exam.settings.closesAt) return `${shortDateText(exam.settings.closesAt)} ${state === "closed" ? "종료" : "마감"}`;
   return "";
 }
@@ -89,17 +95,18 @@ function PracticeTag() {
 
 function ExamCard({exam, teacher, studentCount, onClick, busy, index}) {
   const [state, label] = examState(exam);
-  const practice = isPractice(exam.settings);
+  const pdfOnly = exam.publishedPdfOnly ?? isPdfOnlyExam(exam);
+  const practice = !pdfOnly && isPractice(exam.settings);
   const count = exam.questionCount ?? exam.questions?.length;
   const schedule = scheduleText(exam, state);
-  const details = [exam.subjectLabel || exam.subject, Number.isFinite(count) && `${count}문항`, exam.settings.durationMinutes && `${exam.settings.durationMinutes}분`, practice && "횟수 제한 없음"].filter(Boolean).join(" · ");
+  const details = [exam.subjectLabel || exam.subject, pdfOnly ? "PDF 열람용" : Number.isFinite(count) && `${count}문항`, !pdfOnly && exam.settings.durationMinutes && `${exam.settings.durationMinutes}분`, practice && "횟수 제한 없음"].filter(Boolean).join(" · ");
   const Icon = practice ? NotebookPen : FileText;
   return <button type="button" className={`qb-exam-card${practice ? " qb-exam-card-practice" : ""}`} onClick={onClick} aria-busy={busy || undefined} style={{"--i": Math.min(index ?? 0, 12)}}>
     <div className="qb-exam-card-icon"><Icon size={20} strokeWidth="1.75" /></div>
     <div className="qb-exam-card-main"><div className="qb-exam-card-title"><h3>{exam.title}</h3>{practice && <PracticeTag />}<span className={`qb-exam-tag qb-exam-state-${state}`}>{label}</span></div>
       <p>{details}{schedule && <span className={`qb-exam-card-schedule qb-exam-schedule-${state}`}><CalendarDays size={13} aria-hidden="true" />{schedule}</span>}</p>
     </div>
-    <ExamProgress exam={exam} state={state} teacher={teacher} studentCount={studentCount} />
+    {!pdfOnly && <ExamProgress exam={exam} state={state} teacher={teacher} studentCount={studentCount} />}
     <ArrowRight className="qb-exam-card-arrow" size={18} aria-hidden="true" />
   </button>;
 }
@@ -418,12 +425,16 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
   const [examActionError, setExamActionError] = useState("");
   const [state, stateLabel] = examState(exam);
   const canManage = classroom.canManage;
-  const hasResultsTab = canManage && Boolean(exam.publishedAt || detail.attemptCount > 0);
+  const pdfOnly = isPdfOnlyExam(exam);
+  const publishedPdfOnly = exam.publishedPdfOnly ?? pdfOnly;
+  const hasResultsTab = canManage && Boolean((exam.publishedAt && !publishedPdfOnly) || detail.attemptCount > 0);
   const tab = hasResultsTab ? active : "info";
-  const practice = isPractice(exam.settings);
+  const practice = !pdfOnly && isPractice(exam.settings);
+  const hasPdf = exam.format === "pdf" && Boolean(exam.documents?.question) && (canManage || pdfOnly);
   const running = attempts.find(attempt => attempt.status === "active");
+  const showPdfLinks = canManage || (pdfOnly ? hasPdf : state === "open" && running);
   // Teachers may try a published exam at any time and as often as they like.
-  const startable = canManage ? state !== "draft" : state === "open" && attempts.length < attemptLimit(exam.settings);
+  const startable = !publishedPdfOnly && (canManage ? state !== "draft" : state === "open" && attempts.length < attemptLimit(exam.settings));
   const numberQuestions = exam.questionCount ?? exam.questions?.length;
   const finished = attempts.filter(attempt => attempt.status !== "active");
   const latest = finished[0];
@@ -505,7 +516,7 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
 
   return <div className="qb-exam-workspace">
     <header className="qb-exam-page-heading">
-      <div><button type="button" className="qb-exam-back" onClick={onBack}><ArrowLeft size={16} /> 시험 목록</button><div className="qb-exam-card-title"><h2>{exam.title}</h2>{practice && <PracticeTag />}<span className={`qb-exam-tag qb-exam-state-${state}`}>{stateLabel}</span></div><p>{exam.subjectLabel || exam.subject} · {classroom.name}</p></div>
+      <div><button type="button" className="qb-exam-back" onClick={onBack}><ArrowLeft size={16} /> 시험 목록</button><div className="qb-exam-card-title"><h2>{exam.title}</h2>{practice && <PracticeTag />}<span className={`qb-exam-tag qb-exam-state-${state}`}>{stateLabel}</span></div><p>{exam.subjectLabel || exam.subject} · {classroom.name}{pdfOnly ? " · PDF 열람용" : ""}</p></div>
       <div className="qb-exam-inline-actions">
         {canManage && <button type="button" className="qb-exam-button qb-exam-primary" onClick={onEdit}>시험 편집</button>}
         {startable && allowsOneByOne(exam.settings) && <button type="button" className="qb-exam-button qb-exam-one-by-one" disabled={Boolean(pending)} onClick={() => requestStart(true)}
@@ -558,37 +569,49 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
     {tab === "results" && <Results exam={exam} api={api} endpoint={endpoint} notify={notify} />}
     {tab === "info" && <>
       <section className="qb-exam-panel qb-exam-stack">
-        <div className="qb-exam-subhead"><h3>시험 정보</h3>{(canManage || (state === "open" && running)) && <PdfLinks endpoint={endpoint} exam={exam} teacher={canManage} attemptId={canManage ? undefined : running.id} />}</div>
+        <div className="qb-exam-subhead"><h3>시험 정보</h3>{showPdfLinks && <PdfLinks endpoint={endpoint} exam={exam} teacher={canManage} results={pdfOnly} attemptId={canManage || pdfOnly ? undefined : running.id} />}</div>
         {practice && <p className="qb-exam-practice-note"><NotebookPen size={16} aria-hidden="true" /> 모의시험은 횟수 제한 없이 언제든 다시 풀 수 있고, 제출하면 점수·정답·해설을 확인할 수 있어요. <b>한 문제씩 풀기</b>를 고르면 문항마다 채점해 줘요.</p>}
         {exam.description && <ExamText>{exam.description}</ExamText>}
-        {canManage && exam.format === "pdf" && exam.documents?.question && <>
+        {hasPdf && <>
           <button type="button" className="qb-exam-button" aria-expanded={preview} onClick={() => setPreview(value => !value)}>
-            <FileText size={16} /> {preview ? "원본 미리보기 닫기" : "원본 미리보기"}
+            <FileText size={16} aria-hidden="true" /> {canManage ? (preview ? "원본 미리보기 닫기" : "원본 미리보기") : (preview ? "시험지 닫기" : "시험지 보기")}
           </button>
           {preview && <ExamPdfViewer url={examPdfUrl(endpoint, "question")} />}
         </>}
-        <dl className="qb-exam-stats">
-          {Number.isFinite(numberQuestions) && <Stat label="문항">{numberQuestions}개</Stat>}
-          <Stat label="제한 시간"><Clock3 size={14} /> {exam.settings.durationMinutes ? `${exam.settings.durationMinutes}분` : "없음"}</Stat>
-          <Stat label="응시 횟수">{practice ? "제한 없음" : `${exam.settings.maxAttempts}회`}</Stat>
-          <Stat label="정답 공개">{practice ? RELEASES.immediate : RELEASES[exam.settings.release]}</Stat>
-        </dl>
-        <div className="qb-exam-schedule"><CalendarDays size={16} />{practice && !exam.settings.opensAt && !exam.settings.closesAt ? <span>기간 제한 없이 언제든 풀 수 있습니다</span> : <><span>시작 {dateText(exam.settings.opensAt)}</span><span>마감 {dateText(exam.settings.closesAt)}</span></>}</div>
+        {pdfOnly ? <>
+          {canManage && <p className="qb-exam-muted">온라인 답안을 받으려면 시험을 편집해 채점표에 문항을 추가하세요.</p>}
+          {!canManage && !hasPdf && <div className="qb-exam-inline-actions">
+            <p className="qb-exam-muted">공개 시각이 되면 시험지를 열 수 있어요.</p>
+            <button type="button" className="qb-exam-button" onClick={() => onOpen(exam.id, {record: false})}><RefreshCw size={15} aria-hidden="true" /> 공개 상태 확인</button>
+          </div>}
+          <div className="qb-exam-schedule"><CalendarDays size={16} aria-hidden="true" />
+            {exam.settings.opensAt && <span>시험지 공개 {dateText(exam.settings.opensAt)}</span>}
+            <span>정답·해설 공개 {exam.settings.release === "deadline" ? dateText(exam.settings.closesAt) : exam.settings.release === "immediate" ? "시험지와 함께" : exam.releasedAt ? "완료" : "선생님이 공개할 때"}</span>
+          </div>
+        </> : <>
+          <dl className="qb-exam-stats">
+            {Number.isFinite(numberQuestions) && <Stat label="문항">{numberQuestions}개</Stat>}
+            <Stat label="제한 시간"><Clock3 size={14} /> {exam.settings.durationMinutes ? `${exam.settings.durationMinutes}분` : "없음"}</Stat>
+            <Stat label="응시 횟수">{practice ? "제한 없음" : `${exam.settings.maxAttempts}회`}</Stat>
+            <Stat label="정답 공개">{practice ? RELEASES.immediate : RELEASES[exam.settings.release]}</Stat>
+          </dl>
+          <div className="qb-exam-schedule"><CalendarDays size={16} />{practice && !exam.settings.opensAt && !exam.settings.closesAt ? <span>기간 제한 없이 언제든 풀 수 있습니다</span> : <><span>시작 {dateText(exam.settings.opensAt)}</span><span>마감 {dateText(exam.settings.closesAt)}</span></>}</div>
+        </>}
       </section>
       {canManage && <section className="qb-exam-panel qb-exam-stack">
         <h3>시험 관리</h3>
         <div className="qb-exam-inline-actions">
-          {!exam.publishedAt && <button type="button" className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} onClick={() => update("publish", "시험을 게시했습니다.")}>시험 게시</button>}
+          {!exam.publishedAt && <button type="button" className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} onClick={() => update("publish", "시험을 게시했습니다.")}>{pdfOnly ? "PDF 열람용 게시" : "시험 게시"}</button>}
           {exam.publishedAt && <button type="button" className="qb-exam-button" disabled={Boolean(pending)} onClick={event => askExamAction(event, "unpublish")}>게시 취소</button>}
-          {exam.publishedAt && exam.settings.release === "manual" && <button type="button" className="qb-exam-button" disabled={Boolean(pending) || Boolean(exam.releasedAt)} onClick={() => window.confirm("시험을 제출한 학생에게 정답과 해설을 공개할까요?") && update("release", "정답과 해설을 공개했습니다.")}>{exam.releasedAt ? "정답·해설 공개됨" : "정답과 해설 공개"}</button>}
+          {exam.publishedAt && exam.settings.release === "manual" && <button type="button" className="qb-exam-button" disabled={Boolean(pending) || Boolean(exam.releasedAt)} onClick={() => window.confirm(publishedPdfOnly ? "클래스 학생에게 정답과 해설 PDF를 공개할까요?" : "시험을 제출한 학생에게 정답과 해설을 공개할까요?") && update("release", "정답과 해설을 공개했습니다.")}>{exam.releasedAt ? "정답·해설 공개됨" : "정답과 해설 공개"}</button>}
           <button type="button" disabled={Boolean(pending)} className="qb-exam-button" onClick={() => update("duplicate", "새 시험 초안으로 복제했습니다.")}><Copy size={15} /> 시험 복제</button>
           <button type="button" disabled={Boolean(pending)} className="qb-exam-button qb-exam-text-danger" onClick={event => askExamAction(event, "delete")}><Trash2 size={15} aria-hidden="true" /> 시험 삭제</button>
         </div>
       </section>}
       {/* Teachers can take a published exam like a student; their attempts stay out of the results. */}
-      {(!canManage || exam.publishedAt || attempts.length > 0) && <section className="qb-exam-panel qb-exam-stack">
+      {(attempts.length > 0 || (!publishedPdfOnly && (!canManage || exam.publishedAt))) && <section className="qb-exam-panel qb-exam-stack">
         <h3>내 응시 기록</h3>
-        {canManage && <p className="qb-exam-muted">선생님은 시작 전이나 마감 후에도 횟수 제한 없이 직접 풀어 볼 수 있습니다. 선생님의 응시는 학생 응시 결과와 통계에 포함되지 않습니다.</p>}
+        {canManage && !publishedPdfOnly && <p className="qb-exam-muted">선생님은 시작 전이나 마감 후에도 횟수 제한 없이 직접 풀어 볼 수 있습니다. 선생님의 응시는 학생 응시 결과와 통계에 포함되지 않습니다.</p>}
         {attempts.length === 0 && <p className="qb-exam-muted">{practice ? "아직 풀어 보지 않았습니다. 부담 없이 시작해 보세요." : "아직 응시하지 않았습니다."}</p>}
         {practice && (scored.length > 0 || latest?.codeGrading) && <dl className="qb-exam-stats qb-exam-practice-stats">
           <Stat label="최고 점수">{bestScore == null ? "—" : <><strong>{bestScore}</strong> / {scored[0].maxScore}점</>}</Stat>

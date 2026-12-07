@@ -190,12 +190,27 @@ function reorder(items, index, direction) {
   return updated;
 }
 
-function Settings({settings, change, pdf}) {
+function Settings({settings, change, pdf, pdfOnly}) {
   // A year outside 2000~2099 (a six-digit one while typing) is not taken; the field keeps the last good time.
   const changeDate = (key, input) => {
     if (!input) change(key, null);
     else if (inDateRange(input)) change(key, dateValue(input));
   };
+  if (pdfOnly) return <div className="qb-exam-form-grid">
+    <Field label="PDF 공개 시작 (KST, 선택)" details="비워 두면 게시하자마자 학생이 볼 수 있어요.">
+      <input type="datetime-local" {...dateInputLimits} value={draftDate(settings.opensAt)} onChange={e => changeDate("opensAt", e.target.value)} />
+    </Field>
+    <Field label="정답·해설 공개">
+      <select value={settings.release} onChange={e => change("release", e.target.value)}>
+        <option value="immediate">문제지와 함께</option>
+        <option value="deadline">정해 둔 시각에</option>
+        <option value="manual">선생님이 공개할 때</option>
+      </select>
+    </Field>
+    {settings.release === "deadline" && <Field label="정답·해설 공개 시각 (KST)" details="문제지는 이 시각이 지나도 열람할 수 있어요.">
+      <input type="datetime-local" {...dateInputLimits} value={draftDate(settings.closesAt)} onChange={e => changeDate("closesAt", e.target.value)} />
+    </Field>}
+  </div>;
   const practice = isPractice(settings);
   // A practice exam starts without a time limit; returning to an exam keeps answers hidden until the teacher releases them.
   function chooseMode(mode) {
@@ -456,6 +471,8 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
   const [status, setStatus] = useState("");
   const [undo, setUndo] = useState(null);
   const pdf = draft.format === "pdf";
+  const pdfOnly = pdf && draft.questions.length === 0;
+  const publishLabel = pdfOnly ? "PDF 열람용 게시" : exam?.publishedAt ? "변경사항 게시" : "게시하기";
   const questionIndex = draft.questions.findIndex(question => question.id === selected);
   const question = draft.questions[questionIndex];
   const rubricIndex = rubricIssue ? draft.questions.findIndex(item => item.id === rubricIssue.id && needsRubric(item)) : -1;
@@ -622,6 +639,11 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
         setError("게시하기 전에 시험지 PDF를 올려 주세요.");
         return;
       }
+      if (publish && pdfOnly && draft.settings.release === "deadline" && !draft.settings.closesAt) {
+        setTab("details");
+        setError("정답·해설을 공개할 시각을 지정해 주세요.");
+        return;
+      }
     }
     if (publish) {
       const incomplete = draft.questions.find(needsRubric);
@@ -639,7 +661,7 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
       setDirty(false);
       if (publish) {
         const published = await api(`${base}/${saved.id}/publish`, method("POST"));
-        onSaved(published.exam, exam?.publishedAt ? "시험 변경사항을 게시했습니다." : "시험을 게시했습니다.");
+        onSaved(published.exam, pdfOnly ? "PDF를 열람용으로 게시했습니다." : exam?.publishedAt ? "시험 변경사항을 게시했습니다." : "시험을 게시했습니다.");
       } else {
         onSaved(saved, "초안을 저장했습니다.");
       }
@@ -694,7 +716,7 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
       </div>
       <div className="qb-exam-inline-actions">
         <button type="button" className="qb-exam-button" disabled={Boolean(pending)} onClick={() => save(false)} aria-keyshortcuts="Control+s Meta+s" title="Ctrl 또는 ⌘ + S">초안 저장</button>
-        <button type="button" className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} onClick={() => save(true)}>{pending || (exam?.publishedAt ? "변경사항 게시" : "게시하기")}</button>
+        <button type="button" className="qb-exam-button qb-exam-primary" disabled={Boolean(pending)} onClick={() => save(true)}>{pending || publishLabel}</button>
       </div>
     </header>
     {displayError && <p role="alert" className="qb-exam-error">{displayError}</p>}
@@ -719,7 +741,7 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
             <label><input type="radio" name="exam-format" checked={pdf} onChange={() => chooseFormat("pdf")} /> PDF 시험지</label>
           </div>}
           {pdf && <div className="qb-exam-subhead">
-            <p className="qb-exam-muted">PDF를 올리고 문항 번호에 맞춰 온라인 답안표를 구성합니다.</p>
+            <p className="qb-exam-muted">PDF를 열람용으로 게시할 수 있어요. 온라인 답안을 받으려면 채점표에 문항을 추가하세요.</p>
             <button type="button" className="qb-exam-button" onClick={() => setTab("documents")}>PDF 첨부 <ArrowRight size={16} /></button>
           </div>}
         </fieldset>
@@ -733,7 +755,7 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
           <Field label="시험 안내" className="qb-exam-wide"><textarea rows="3" value={draft.description} onChange={e => change({description: e.target.value})} placeholder="학생이 응시 전에 읽을 안내를 작성하세요" /></Field>
         </div>
         <hr />
-        <Settings pdf={pdf} settings={draft.settings} change={(key, value) => change({settings: {...draft.settings, ...(typeof key === "object" ? key : {[key]: value})}})} />
+        <Settings pdf={pdf} pdfOnly={pdfOnly} settings={draft.settings} change={(key, value) => change({settings: {...draft.settings, ...(typeof key === "object" ? key : {[key]: value})}})} />
       </section>}
       {pdf && tab === "documents" && <ExamDocuments draft={draft} endpoint={`${base}/${draft.id}`} pending={pending} onUpload={uploadDocument} onDelete={deleteDocument} onMarking={() => setTab("questions")} />}
       {pdf && <div ref={questionPanel} hidden={tab !== "questions"}>

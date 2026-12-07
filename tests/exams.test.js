@@ -614,6 +614,139 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       assert.deepEqual(Buffer.from(await answerPartial.arrayBuffer()), answer.subarray(25));
     });
 
+    await t.test("PDF-only publications need an uploaded problem paper and never create answer records", async () => {
+      const input = {
+        format:"pdf", title:"열람용 시험지", subject:"국어",
+        settings:{release:"manual"}, questions:[],
+        documents:{question:{id:randomUUID(),name:"가짜 문제지.pdf",size:100}},
+      };
+      const draft = (await call(teacher, "", "POST", input)).exam;
+      const path = "/" + draft.id;
+      assert.deepEqual(draft.documents, {});
+      await assert.rejects(() => call(teacher, path + "/publish", "POST"), {status:400, message:"시험을 게시하려면 문제지 PDF를 올려 주세요."});
+      const authored = (await call(teacher, "", "POST", {...input, format:"authored"})).exam;
+      await assert.rejects(() => call(teacher, "/" + authored.id + "/publish", "POST"), {status:400, message:"시험을 게시하려면 문항을 추가해 주세요."});
+      const papers = {
+        question: uploadedPdf("reading-only question"),
+        answer: uploadedPdf("reading-only answer"),
+        explanation: uploadedPdf("reading-only explanation"),
+      };
+      for (const [type, bytes] of Object.entries(papers)) {
+        assert.equal((await upload(teacher, path + "/documents/" + type, bytes, type + ".pdf")).status, 201);
+      }
+      await fails(() => call(student, path), 404);
+      assert.deepEqual((await call(teacher, path + "/publish", "POST")).exam.questions, []);
+      const visible = await call(student, path);
+      assert.deepEqual(visible.exam.questions, []);
+      assert.equal(visible.exam.questionCount, 0);
+      assert.deepEqual(Object.keys(visible.exam.documents), ["question"]);
+      assert.deepEqual(visible.attempts, []);
+      await fails(() => call(outsider, path), 404);
+      await fails(() => download(outsider, path + "/pdf?type=question"), 404);
+      await fails(() => call(student, path + "/attempts", "POST"), 409);
+      await fails(() => download(student, path + "/pdf?type=answer"), 404);
+      await fails(() => download(student, path + "/pdf?type=explanation", {Range:"bytes=0-9"}), 404);
+
+      const original = await download(student, path + "/pdf?type=question");
+      assert.equal(original.status, 200);
+      assert.equal(original.headers.get("cache-control"), "no-store");
+      assert.deepEqual(Buffer.from(await original.arrayBuffer()), papers.question);
+      const part = await download(student, path + "/pdf?type=question", {Range:"bytes=2-10"});
+      assert.equal(part.status, 206);
+      assert.deepEqual(Buffer.from(await part.arrayBuffer()), papers.question.subarray(2, 11));
+
+      await call(teacher, path + "/release", "POST");
+      assert.deepEqual(Object.keys((await call(student, path)).exam.documents), ["question","answer","explanation"]);
+      for (const type of ["answer", "explanation"]) {
+        assert.deepEqual(Buffer.from(await (await download(student, path + "/pdf?type=" + type)).arrayBuffer()), papers[type]);
+      }
+      assert.deepEqual(await call(teacher, path + "/results"), {attempts:[], items:[]});
+      assert.equal((await query("SELECT COUNT(*)::int AS attempts FROM exam_attempts WHERE exam_id = $1", [draft.id])).rows[0].attempts, 0);
+      await call(teacher, path + "/unpublish", "POST");
+      await fails(() => call(student, path), 404);
+      for (const type of Object.keys(papers)) await fails(() => download(student, path + "/pdf?type=" + type), 404);
+      assert.deepEqual(Buffer.from(await (await download(teacher, path + "/pdf?type=question")).arrayBuffer()), papers.question);
+    });
+
+    await t.test("PDF-only solution files honor opening, deadline, and immediate release settings", async () => {
+      const current = Date.now();
+      const later = new Date(current + 3600000).toISOString();
+      const earlier = new Date(current - 3600000).toISOString();
+      const ended = new Date(current - 1800000).toISOString();
+      const input = {
+        format:"pdf", title:"공개 시점 검증", subject:"수학", questions:[],
+        settings:{release:"immediate", opensAt:later},
+      };
+      const { exam: draft } = await call(teacher, "", "POST", input);
+      const path = "/" + draft.id;
+      const question = uploadedPdf("timed reading-only question");
+      const answer = uploadedPdf("timed reading-only answer");
+      await upload(teacher, path + "/documents/question", question, "문제지.pdf");
+      await upload(teacher, path + "/documents/answer", answer, "정답지.pdf");
+      const publish = async settings => {
+        await call(teacher, path, "PUT", {...input, settings});
+        await call(teacher, path + "/publish", "POST");
+      };
+      await call(teacher, path + "/publish", "POST");
+      const upcoming = await call(student, path);
+      assert.deepEqual(upcoming.exam.documents, {});
+      await fails(() => download(student, path + "/pdf?type=question"), 404);
+      await fails(() => download(student, path + "/pdf?type=answer"), 404);
+
+      await publish({mode:"practice", release:"manual", opensAt:later, closesAt:earlier});
+      await call(teacher, path + "/release", "POST");
+      assert.deepEqual((await call(student, path)).exam.documents, {});
+      await fails(() => download(student, path + "/pdf?type=answer"), 404);
+
+      await publish({release:"immediate", opensAt:earlier});
+      assert.deepEqual(Object.keys((await call(student, path)).exam.documents), ["question","answer"]);
+      assert.deepEqual(Buffer.from(await (await download(student, path + "/pdf?type=answer")).arrayBuffer()), answer);
+      await fails(() => download(student, path + "/pdf?type=explanation"), 404);
+
+      await publish({mode:"practice", release:"deadline", opensAt:earlier, closesAt:later});
+      assert.deepEqual(Object.keys((await call(student, path)).exam.documents), ["question"]);
+      await fails(() => download(student, path + "/pdf?type=answer"), 404);
+      await publish({release:"deadline", opensAt:earlier, closesAt:ended});
+      assert.deepEqual(Object.keys((await call(student, path)).exam.documents), ["question","answer"]);
+      assert.deepEqual(Buffer.from(await (await download(student, path + "/pdf?type=answer")).arrayBuffer()), answer);
+    });
+
+    await t.test("changing a mapped PDF to PDF-only preserves older versions and attempts", async () => {
+      const input = {
+        format:"pdf", title:"채점표에서 열람으로", subject:"영어", settings:{release:"manual", maxAttempts:2},
+        questions:[{id:"choice",type:"single",number:"1",correct:[2],points:1}],
+      };
+      const { exam: draft } = await call(teacher, "", "POST", input);
+      const path = "/" + draft.id;
+      const mapped = uploadedPdf("pinned mapped paper");
+      const readOnly = uploadedPdf("current reading-only paper");
+      await upload(teacher, path + "/documents/question", mapped, "응시용.pdf");
+      await call(teacher, path + "/publish", "POST");
+      const { attempt } = await call(student, path + "/attempts", "POST");
+      const attemptPath = path + "/attempts/" + attempt.id;
+      const pinnedPaperPath = path + "/pdf?type=question&attemptId=" + attempt.id;
+      await upload(teacher, path + "/documents/question", readOnly, "열람용.pdf");
+      await call(teacher, path, "PUT", {...input, questions:[]});
+      await call(teacher, path + "/publish", "POST");
+
+      assert.deepEqual(Buffer.from(await (await download(student, path + "/pdf?type=question")).arrayBuffer()), readOnly);
+      assert.deepEqual(Buffer.from(await (await download(student, pinnedPaperPath)).arrayBuffer()), mapped);
+      await fails(() => download(classmate, pinnedPaperPath), 404);
+      await fails(() => call(classmate, path + "/attempts", "POST"), 409);
+      const resumed = await call(student, path + "/attempts", "POST");
+      assert.equal(resumed.attempt.id, attempt.id);
+      assert.equal(resumed.attempt.newAttempts, 0);
+      await fails(() => call(student, attemptPath + "/restart", "POST"), 409);
+      assert.deepEqual((await call(student, attemptPath)).exam.questions.map(item => item.id), ["choice"]);
+      assert.equal((await call(student, attemptPath + "/submit", "POST", {answers:{choice:[2]}})).attempt.status, "graded");
+      await call(teacher, path + "/release", "POST");
+      assert.equal((await call(student, attemptPath)).attempt.score, 1);
+      assert.deepEqual(Buffer.from(await (await download(student, pinnedPaperPath)).arrayBuffer()), mapped);
+      const history = await call(teacher, path + "/results");
+      assert.deepEqual(history.attempts.map(item => [item.id, item.score]), [[attempt.id, 1]]);
+      assert.deepEqual(history.items, []);
+    });
+
     await t.test("unpublishing hides exams without losing attempts, and deleting removes their records", async () => {
       const input = {
         format:"pdf", title:"게시 취소 테스트", subject:"영어",
