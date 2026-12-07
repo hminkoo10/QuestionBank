@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import pg from 'pg';
 import { parseCsv } from '../lib/material-import.js';
-import { nextReview } from '../lib/materials.js';
+import { memorizeRounds, nextReview } from '../lib/materials.js';
 
 test('card data import reads quoted commas, escaped quotes, and multiline fields', () => {
   assert.deepEqual(
@@ -24,6 +24,17 @@ test('review intervals advance after success and reset after a missed card', () 
   assert.deepEqual(nextReview(previous, 'again', now), {
     correct: 3, streak: 0, intervalDays: 0, dueAt: new Date('2026-12-02T12:05:00Z'),
   });
+});
+
+test('암기 회차 per card: 알아요 finishes the 회차, 모르겠어요 only falls short of it, 복습 never undoes one', () => {
+  assert.equal(memorizeRounds(0, 'flip', true, 1), 1);
+  assert.equal(memorizeRounds(0, 'flip', false, 1), 0);
+  assert.equal(memorizeRounds(1, 'flip', false, 1), 0);
+  assert.equal(memorizeRounds(1, 'flip', false, 2), 1);
+  assert.equal(memorizeRounds(1, 'flip', true, 2), 2);
+  assert.equal(memorizeRounds(3, 'flip', true, 2), 3);
+  assert.equal(memorizeRounds(0, 'review', true, 5), 1);
+  assert.equal(memorizeRounds(2, 'review', false, 1), 2);
 });
 
 const database = process.env.TEST_DATABASE_URL;
@@ -74,7 +85,7 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
   }
 
   try {
-    for (const file of ['001-accounts.sql', '002-exams.sql', '003-materials.sql', '004-credential-epoch.sql', '006-card-study.sql', '009-card-modes.sql', '010-decimal-points.sql', '021-material-news.sql', '028-list-order.sql']) {
+    for (const file of ['001-accounts.sql', '002-exams.sql', '003-materials.sql', '004-credential-epoch.sql', '006-card-study.sql', '009-card-modes.sql', '010-decimal-points.sql', '021-material-news.sql', '028-list-order.sql', '031-card-memorize-rounds.sql']) {
       await query(await readFile(new URL(`../db/${file}`, import.meta.url), 'utf8'));
     }
     const teacher = await actor('teacher');
@@ -134,6 +145,34 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
     const deckRow = (materials) => materials.find((item) => item.id === deck.id);
     assert.deepEqual(deckRow((await call(path, { cookie: student.cookie })).materials).progress, { reviewed: 2, mastered: 1 });
     assert.equal(deckRow((await call(path, { cookie: teacher.cookie })).materials).progress, null);
+
+    // 암기 회차: 알아요 finishes the 회차 sent for that card; 모르겠어요 in a later 회차 and 복습 keep
+    // a finished one, so a memorized card stays memorized. 초기화 starts 암기 over for the cards named.
+    const flip = (id, result, round) => call(`${deckPath}/progress`, {
+      method: 'POST', cookie: student.cookie, input: { cardId: id, mode: 'flip', result, ...(round === undefined ? {} : { round }) },
+    });
+    assert.deepEqual((await flip(cardId, 'again')).mode, { cardId, mode: 'memorize', passed: false, rounds: 0 });
+    assert.deepEqual((await flip(cardId, 'good', 1)).mode, { cardId, mode: 'memorize', passed: true, rounds: 1 });
+    assert.deepEqual((await flip(otherCardId, 'again', 2)).mode, { cardId: otherCardId, mode: 'memorize', passed: true, rounds: 1 });
+    assert.deepEqual((await flip(otherCardId, 'good', 2)).mode, { cardId: otherCardId, mode: 'memorize', passed: true, rounds: 2 });
+    const reviewed = await call(`${deckPath}/progress`, {
+      method: 'POST', cookie: student.cookie, input: { cardId: otherCardId, mode: 'review', result: 'again' },
+    });
+    assert.deepEqual(reviewed.mode, { cardId: otherCardId, mode: 'memorize', passed: true, rounds: 2 });
+    for (const round of [0, 1.5, '2', 1001]) await fails(() => flip(cardId, 'good', round), 400);
+    const roundsOf = async () => Object.fromEntries((await call(`${deckPath}/progress`, { cookie: student.cookie })).modes
+      .filter((row) => row.mode === 'memorize').map((row) => [row.cardId, row.rounds]));
+    assert.deepEqual(await roundsOf(), { [cardId]: 1, [otherCardId]: 2 });
+    const reset = (input, cookie = student.cookie) => call(`${deckPath}/progress/reset`, { method: 'POST', cookie, input });
+    await fails(() => reset({ family: 'recall', cardIds: [otherCardId] }), 400);
+    await fails(() => reset({ family: 'memorize', cardIds: [] }), 400);
+    await fails(() => reset({ family: 'memorize', cardIds: ['nope'] }), 400);
+    await fails(() => reset({ family: 'memorize', cardIds: [otherCardId] }, outsider.cookie), 404);
+    assert.deepEqual(await reset({ family: 'memorize', cardIds: [otherCardId, otherCardId.toUpperCase()] }),
+      { family: 'memorize', cardIds: [otherCardId], reset: 1 });
+    assert.deepEqual(await roundsOf(), { [cardId]: 1 });
+    assert.deepEqual((await call(`${deckPath}/report`, { cookie: teacher.cookie })).students[0].modes, { memorize: 1, recall: 0, spell: 1 });
+    await flip(otherCardId, 'good');
     const favorite = await call(`${deckPath}/favorites/${cardId}`, {
       method: 'PUT', cookie: student.cookie, input: { starred: true },
     });
