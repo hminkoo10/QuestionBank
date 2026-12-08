@@ -17,8 +17,11 @@
 }
 .qb-notice[data-important] .qb-notice-icon { animation: qb-notice-ring 2.4s ease-in-out .5s 2; }
 .qb-notice-text { min-width: 0; }
-.qb-notice-kicker { margin: 1px 0 3px; color: var(--notice); font-size: 12px; font-weight: 700; letter-spacing: .02em; }
-.qb-notice-kicker time { color: var(--muted); font-weight: 500; }
+.qb-notice-kicker { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin: 1px 0 3px; font-size: 12px; }
+.qb-notice-kicker b { color: var(--notice); font-weight: 700; letter-spacing: .02em; }
+.qb-notice-meta { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 5px; color: var(--muted); font-weight: 500; }
+.qb-notice-meta > span { white-space: nowrap; }
+.qb-notice-author { color: #3b4250; font-weight: 650; }
 .qb-notice h2 { margin: 0; color: var(--ink); font-size: 16.5px; font-weight: 700; letter-spacing: -.03em; line-height: 1.4; word-break: keep-all; overflow-wrap: anywhere; }
 .qb-notice-body {
   margin-top: 5px; color: #3b4250; font-size: 14px; line-height: 1.6;

@@ -30,10 +30,12 @@ export function NoticeText({ text }) {
   return pieces;
 }
 
-const seoulDay = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric' });
+const seoulYear = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', year: 'numeric' });
+const seoulMoment = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const seoulTime = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-const dayOf = value => seoulDay.format(new Date(value));
 const timeOf = value => seoulTime.format(new Date(value));
+// "12월 8일 오후 3:12", with the year when it is not this year's.
+const momentOf = value => seoulYear.format(new Date(value)) === seoulYear.format(new Date()) ? seoulMoment.format(new Date(value)) : timeOf(value);
 
 // A notice someone closed stays closed until an administrator changes what it says.
 const closedId = notice => `${notice.id}:${notice.updatedAt}`;
@@ -53,11 +55,20 @@ function NoticeCard({ notice, onClose, preview = false, index = 0 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const long = isLong(notice.body);
+  // updatedAt moves only when what the notice says changes (not when it is hidden or shown again).
+  const edited = new Date(notice.updatedAt) - new Date(notice.createdAt) > 60_000;
   return (
     <article className="qb-notice" data-important={notice.important || undefined} style={{ '--i': index }} aria-labelledby={`${id}-title`}>
       <span className="qb-notice-icon" aria-hidden="true"><Megaphone size={20} strokeWidth={2.1} /></span>
       <div className="qb-notice-text">
-        <p className="qb-notice-kicker">{notice.important ? '중요 공지' : '공지'}<span aria-hidden="true"> · </span><time dateTime={notice.createdAt}>{dayOf(notice.createdAt)}</time></p>
+        <p className="qb-notice-kicker">
+          <b>{notice.important ? '중요 공지' : '공지'}</b>
+          <span className="qb-notice-meta">
+            <span className="qb-notice-author">{notice.authorName ?? '관리자'}</span>
+            <span><span aria-hidden="true">· </span><time dateTime={notice.createdAt} title={`게시 ${timeOf(notice.createdAt)}`}>{momentOf(notice.createdAt)}</time></span>
+            {edited && <span><span aria-hidden="true">· </span><time dateTime={notice.updatedAt} title={`수정 ${timeOf(notice.updatedAt)}`}>{momentOf(notice.updatedAt)} 수정</time></span>}
+          </span>
+        </p>
         <h2 id={`${id}-title`}>{notice.title}</h2>
         {notice.body && <div id={`${id}-body`} className="qb-notice-body" data-clamped={long && !open ? true : undefined}><NoticeText text={notice.body} /></div>}
         {long && <button type="button" className="qb-notice-more" aria-expanded={open} aria-controls={`${id}-body`} onClick={() => setOpen(value => !value)}>
@@ -138,7 +149,7 @@ function statusOf(notice) {
 }
 
 // The administrators' editor: write a notice, change it, hide or show it again, or delete it.
-export function NoticePanel({ api, notify }) {
+export function NoticePanel({ api, notify, authorName }) {
   const id = useId();
   const [notices, setNotices] = useState(null);
   const [loadError, setLoadError] = useState('');
@@ -225,7 +236,13 @@ export function NoticePanel({ api, notify }) {
     document.getElementById(`${id}-form`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 
-  const draft = { id: 'preview', title: form.title.trim() || '공지 제목', body: form.body.trim(), important: form.important, createdAt: new Date().toISOString() };
+  const original = editing ? notices?.find(item => item.id === editing) : null;
+  const now = new Date().toISOString();
+  const draft = {
+    id: 'preview', title: form.title.trim() || '공지 제목', body: form.body.trim(), important: form.important,
+    authorName: original ? original.authorName : authorName, createdAt: original?.createdAt ?? now,
+    updatedAt: original && (original.title !== form.title.trim() || original.body !== form.body.trim() || original.important !== form.important) ? now : original?.updatedAt ?? now,
+  };
   return (
     <section className="qb-panel qb-people-panel qb-notice-admin" aria-labelledby={`${id}-heading`}>
       <header>
@@ -274,7 +291,7 @@ export function NoticePanel({ api, notify }) {
             return <li key={notice.id} data-editing={editing === notice.id || undefined}>
               <div className="qb-notice-list-text">
                 <p><span className={`qb-status ${tone}`}>{label}</span>{notice.important && <span className="qb-status qb-notice-important-chip">중요</span>}<b>{notice.title}</b></p>
-                <small>{notice.authorName ?? '알 수 없음'} · {timeOf(notice.createdAt)}{notice.endsAt ? ` · ${timeOf(notice.endsAt)}에 내림` : ''}</small>
+                <small>{notice.authorName ?? '알 수 없음(지운 계정)'} · {timeOf(notice.createdAt)} 게시{new Date(notice.updatedAt) - new Date(notice.createdAt) > 60_000 ? ` · ${timeOf(notice.updatedAt)} 수정` : ''}{notice.endsAt ? ` · ${timeOf(notice.endsAt)}에 내림` : ''}</small>
               </div>
               <div className="qb-notice-list-actions">
                 {confirming === notice.id ? <>

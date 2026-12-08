@@ -92,7 +92,9 @@ test('관리자 공지: administrators write notices, everyone signed in reads t
 
       const { notices } = await call(member, 'GET', 'notices');
       assert.deepEqual(notices.map(notice => notice.title), ['시험 일정 변경', '12월 점검 안내']);
-      assert.deepEqual(Object.keys(notices[0]).sort(), ['body', 'createdAt', 'id', 'important', 'title', 'updatedAt']);
+      assert.deepEqual(Object.keys(notices[0]).sort(), ['authorName', 'body', 'createdAt', 'id', 'important', 'title', 'updatedAt']);
+      assert.deepEqual(notices.map(notice => notice.authorName), ['운영자', '운영자']);
+      assert.equal(notices[1].createdAt, first.createdAt);
       const listed = await call(administrator, 'GET', 'admin/notices');
       assert.deepEqual(listed.notices.map(notice => notice.id), [second.id, first.id]);
     });
@@ -142,7 +144,9 @@ test('관리자 공지: administrators write notices, everyone signed in reads t
       await query('DELETE FROM users WHERE id = $1', [administrator.id]);
       const { rows: [row] } = await query('SELECT created_by FROM site_notices WHERE id = $1', [first.id]);
       assert.equal(row.created_by, null);
-      assert.equal((await call(member, 'GET', 'notices')).notices.length, 1);
+      const { notices } = await call(member, 'GET', 'notices');
+      assert.equal(notices.length, 1);
+      assert.equal(notices[0].authorName, null);
     });
   } finally {
     await getPool().end();
