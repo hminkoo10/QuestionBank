@@ -1,9 +1,12 @@
 // The AI helper's answers: short markdown (paragraphs, lists, headings, tables, quotes, code)
 // with ==highlighter== marks, read into blocks for AiMarkdown.jsx. Read while the answer
 // streams, so an unclosed block simply runs to the end of the text.
+// Two more things come from what the AI can do on the student's screen (lib/ai-assistant.js,
+// siteTools): ```퀴즈 blocks, 확인 문제 answered in the chat, and [[보기:…]]-style buttons.
 
 const itemPattern = /^(\s*)([-*+•]|\d{1,3}[.)])\s+(.*)$/;
-const fencePattern = /^\s*(```|~~~)/;
+const fencePattern = /^\s*(```|~~~)\s*([^\s`~]*)/;
+const quizFence = info => /^(퀴즈|quiz)$/i.test(info);
 const headingPattern = /^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/;
 const rulePattern = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 const tableRow = line => /^\s*\|/.test(line);
@@ -78,8 +81,10 @@ export function parseBlocks(lines, depth = 0) {
       const body = [];
       index += 1;
       while (index < lines.length && !lines[index].trim().startsWith(fence[1])) body.push(lines[index++]);
+      // Still streaming while the closing fence has not come: a 확인 문제 waits for all of it.
+      const closed = index < lines.length;
       index += 1;
-      blocks.push({type: "code", text: body.join("\n")});
+      blocks.push(quizFence(fence[2]) ? {type: "quiz", text: body.join("\n"), closed} : {type: "code", text: body.join("\n")});
       continue;
     }
     const heading = headingPattern.exec(line);
@@ -144,6 +149,95 @@ export function splitMarks(text) {
 }
 
 export const answerBlocks = text => parseBlocks(normalizeAnswer(text).split("\n"));
+
+// A 확인 문제 the AI set in a ```퀴즈 block:
+//   문제: …   ① …  ② …   정답: ②   해설: …
+// With no choices the student types the answer ("정답: 답1 또는 답2"). `valid` is false when the
+// block lacks a question or an answer the choices can check.
+const choiceLine = /^\s*([\u2460-\u246b])\s*(.*)$/;
+const fieldLine = /^\s*(문제|질문|정답|답|해설|풀이)\s*[:：]\s*(.*)$/;
+export function parseQuiz(text) {
+  const question = [];
+  const choices = [];
+  const explanation = [];
+  let answer = "";
+  let part = "question";
+  for (const line of String(text ?? "").split("\n")) {
+    const field = fieldLine.exec(line);
+    const choice = choiceLine.exec(line);
+    if (field && ["문제", "질문"].includes(field[1])) {
+      part = "question";
+      question.push(field[2]);
+    } else if (field && ["정답", "답"].includes(field[1]) && part !== "explanation") {
+      part = "answer";
+      answer = field[2].trim();
+    } else if (field) {
+      part = "explanation";
+      explanation.push(field[2]);
+    } else if (choice && (part === "question" || part === "choices")) {
+      part = "choices";
+      choices.push({mark: choice[1], text: choice[2].trim()});
+    } else if (part === "question") question.push(line);
+    else if (part === "choices" && line.trim()) choices.at(-1).text += " " + line.trim();
+    else if (part === "explanation") explanation.push(line);
+  }
+  const marks = choices.map(choice => choice.mark);
+  // The key as a mark (②), or as its number (2, 2번).
+  const correct = choices.length ? [...new Set([
+    ...[...answer].map(letter => marks.indexOf(letter)).filter(index => index >= 0),
+    ...[...answer.matchAll(/(?<!\d)(\d{1,2})(?!\d)/g)].map(match => Number(match[1]) - 1).filter(index => index >= 0 && index < choices.length && ![...answer].some(letter => marks.includes(letter))),
+  ])] : [];
+  const answers = choices.length ? [] : answer.split(/\s+또는\s+|\s*\|\s*/).map(item => item.trim()).filter(Boolean);
+  const prompt = question.join("\n").trim();
+  return {
+    question: prompt, choices, correct, answers, explanation: explanation.join("\n").trim(),
+    valid: Boolean(prompt) && (choices.length ? choices.length >= 2 && correct.length > 0 : answers.length > 0),
+  };
+}
+
+// Buttons the AI puts in its answer: [[보기:인용]] points at text on the page, [[문항:3]] moves to
+// a question, [[발음:word]] reads a word aloud, [[학습:a|b]] and [[즐겨찾기:a|b]] pick cards.
+// Other [[…]] (a boxed word in a passage) stay as they are.
+export const ACTION_KINDS = {보기: "point", 문항: "question", 발음: "pronounce", 학습: "study", 즐겨찾기: "favorite"};
+const actionPattern = /\[\[\s*(보기|문항|발음|학습|즐겨찾기)\s*[:：]\s*([^\[\]\n]+?)\s*\]\]/g;
+// The start of a button still streaming in at the end of the text, kept out of sight until it closes.
+const actionTail = /\[\[\s*(?:보기|문항|발음|학습|즐겨찾기|보|문|발|학|즐|즐겨|즐겨찾)?\s*(?:[:：][^\[\]\n]*)?\]?$/;
+
+export function splitActions(text) {
+  const parts = [];
+  let position = 0;
+  for (const match of String(text).matchAll(actionPattern)) {
+    if (match.index > position) parts.push({text: text.slice(position, match.index)});
+    parts.push({action: ACTION_KINDS[match[1]], value: match[2].replace(/^["'“”「『]+|["'“”」』]+$/g, "").trim()});
+    position = match.index + match[0].length;
+  }
+  let rest = String(text).slice(position);
+  const tail = actionTail.exec(rest);
+  if (tail && tail[0].length > 1) rest = rest.slice(0, tail.index);
+  if (rest) parts.push({text: rest});
+  return parts;
+}
+
+// The cards an [[학습:…]] or [[즐겨찾기:…]] names, by front (or else back), as the AI wrote them.
+export function namedCards(value, cards, keyOf = text => String(text ?? "").trim().toLowerCase().replace(/\s+/g, " ")) {
+  const byFront = new Map();
+  const byBack = new Map();
+  for (const card of cards) {
+    if (!byFront.has(keyOf(card.front))) byFront.set(keyOf(card.front), card);
+    if (!byBack.has(keyOf(card.back))) byBack.set(keyOf(card.back), card);
+  }
+  const find = name => byFront.get(keyOf(name)) ?? byBack.get(keyOf(name));
+  const found = [];
+  for (const piece of String(value).split("|")) {
+    const card = find(piece);
+    if (card) found.push(card);
+    else for (const part of piece.split(/[,，、]/)) {
+      const named = find(part);
+      if (named) found.push(named);
+    }
+  }
+  return [...new Set(found)];
+}
 
 // Reads `data:` events from a server-sent event stream.
 export async function* readEvents(body) {
