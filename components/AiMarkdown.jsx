@@ -1,10 +1,11 @@
 "use client";
 
-import {createContext, useContext, useMemo, useState} from "react";
+import {createContext, useContext, useEffect, useMemo, useState} from "react";
 import {ArrowRight, BookOpen, ChartSpline, Check, CircleHelp, MapPin, Star, Volume2, X} from "lucide-react";
 import {ExamInline} from "./examPresentation.jsx";
 import {answerBlocks, answerGraph, flowSteps, parseBlocks, parseQuiz, splitActions, splitMarks} from "./aiAnswer.js";
 import {answerMatches} from "../lib/card-answers.js";
+import {POINT_EVENT, clearPoint, pointedQuote} from "./aiPoint.js";
 
 // Renders the AI helper's answers: the blocks from aiAnswer.js, with ==marks== as a
 // highlighter and the exam's own inline markup (math, bold, code, underline). Tables, graphs
@@ -46,23 +47,44 @@ function actionLabel(kind, value) {
 const doneText = {point: "찾았어요", question: "이동했어요", study: "골랐어요", favorite: "담았어요"};
 const missText = {point: "화면에서 찾지 못했어요", question: "이동할 수 없어요", study: "카드를 찾지 못했어요", favorite: "카드를 찾지 못했어요"};
 
+// Whether `quote` is the one highlighted on the page now (aiPoint.js), kept up as the mark comes and goes.
+function usePointed(kind, quote) {
+  const [pointed, setPointed] = useState(false);
+  useEffect(() => {
+    if (kind !== "point") return undefined;
+    const sync = () => setPointed(pointedQuote() === quote);
+    sync();
+    window.addEventListener(POINT_EVENT, sync);
+    return () => window.removeEventListener(POINT_EVENT, sync);
+  }, [kind, quote]);
+  return pointed;
+}
+
 function ActionButton({kind, value}) {
   const actions = useContext(AiActions);
   const [state, setState] = useState(null);
+  const pointed = usePointed(kind, value);
   const {Icon, label, title, plain} = actionLabel(kind, value);
   const run = actions?.[kind];
   if (!run) return <b className="qb-ai-action-text">{plain}</b>;
   async function press() {
+    // A second press takes the highlighter off again.
+    if (pointed) {
+      clearPoint();
+      setState(null);
+      return;
+    }
     setState("busy");
     try {
       const result = await run(value);
-      setState(result === false ? "missing" : kind === "pronounce" ? null : "done");
+      setState(result === false ? "missing" : kind === "pronounce" || kind === "point" ? null : "done");
     } catch {
       setState("error");
     }
   }
-  const note = state === "done" ? doneText[kind] : state === "missing" ? missText[kind] : state === "error" ? "하지 못했어요" : "";
-  return <button type="button" className="qb-ai-action" data-kind={kind} data-state={state ?? undefined} title={note || title}
+  const note = pointed ? "다시 누르면 지워요" : state === "done" ? doneText[kind] : state === "missing" ? missText[kind] : state === "error" ? "하지 못했어요" : "";
+  return <button type="button" className="qb-ai-action" data-kind={kind} data-state={pointed ? "pointed" : state ?? undefined}
+    aria-pressed={kind === "point" ? pointed : undefined} title={pointed ? "형광펜 지우기" : note || title}
     disabled={state === "busy"} onClick={press}>
     <Icon size={13} aria-hidden="true" /><span>{label}</span>
     {note && <small role="status"> · {note}</small>}

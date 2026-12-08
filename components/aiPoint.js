@@ -2,12 +2,19 @@
 // highlighter, the way a teacher points at a line of the passage. Spacing, quotation marks and
 // case are ignored, since the AI copies the text as it reads it rather than as it is laid out.
 // The chat itself, math read-outs and hidden text are never searched.
+// The mark does not stay: it fades after a few seconds, and goes at once with a click or tap on
+// the page, Escape, or a second press of the same button.
 
 const HIGHLIGHT = "qb-ai-point";
+const FADING = "qb-ai-point-fading";
+const SHOWN_FOR = 8000;
+const FADES_FOR = 1200;
+export const POINT_EVENT = "qb-ai-point-change";
 const ignored = /[\s"'“”‘’「」『』〈〉《》·…]/u;
 const skipped = ".qb-ai-panel, .qb-ai-launcher, script, style, noscript, .katex-mathml, [aria-hidden='true'], [hidden]";
-let clearTimer = 0;
+let timers = [];
 let marked = null;
+let current = null;
 
 const squeeze = text => [...String(text ?? "")].filter(letter => !ignored.test(letter)).join("").toLocaleLowerCase();
 
@@ -54,25 +61,62 @@ function find(root, quote) {
   return null;
 }
 
-function clear() {
-  window.clearTimeout(clearTimer);
-  if (window.CSS?.highlights) CSS.highlights.delete(HIGHLIGHT);
-  marked?.classList.remove("qb-ai-pointed");
-  marked = null;
+const announce = () => window.dispatchEvent(new CustomEvent(POINT_EVENT, {detail: current}));
+
+// A click or tap anywhere but the chat, or Escape, puts the highlighter away. A swipe that only
+// scrolls the page makes no click, so the mark stays while the page moves to it.
+function dismiss(event) {
+  if (event.type === "keydown" && event.key !== "Escape") return;
+  if (event.target instanceof Element && event.target.closest(".qb-ai-panel, .qb-ai-launcher")) return;
+  clearPoint();
 }
 
-function show(range) {
-  clear();
+function listen(on) {
+  const method = on ? "addEventListener" : "removeEventListener";
+  document[method]("click", dismiss, true);
+  document[method]("keydown", dismiss, true);
+}
+
+export function clearPoint() {
+  for (const timer of timers) window.clearTimeout(timer);
+  timers = [];
+  listen(false);
+  if (window.CSS?.highlights) {
+    CSS.highlights.delete(HIGHLIGHT);
+    CSS.highlights.delete(FADING);
+  }
+  marked?.classList.remove("qb-ai-pointed");
+  marked = null;
+  if (current !== null) {
+    current = null;
+    announce();
+  }
+}
+
+// The quote now marked on the page, if any.
+export const pointedQuote = () => current;
+
+function show(range, quote) {
+  clearPoint();
   const element = range.startContainer.parentElement;
   const smooth = document.documentElement.dataset.motion !== "reduce";
   element.scrollIntoView({block: "center", behavior: smooth ? "smooth" : "auto"});
-  if (window.CSS?.highlights && typeof Highlight === "function") CSS.highlights.set(HIGHLIGHT, new Highlight(range));
-  // Where a highlight cannot be drawn, the element around the words flashes instead.
-  else {
+  if (window.CSS?.highlights && typeof Highlight === "function") {
+    CSS.highlights.set(HIGHLIGHT, new Highlight(range));
+    // A highlight cannot be animated, so it steps to a paler one before it goes.
+    timers.push(window.setTimeout(() => {
+      CSS.highlights.delete(HIGHLIGHT);
+      CSS.highlights.set(FADING, new Highlight(range));
+    }, SHOWN_FOR));
+  } else {
+    // Where a highlight cannot be drawn, the element around the words flashes instead.
     marked = element.closest("p, li, td, div") ?? element;
     marked.classList.add("qb-ai-pointed");
   }
-  clearTimer = window.setTimeout(clear, 12000);
+  timers.push(window.setTimeout(clearPoint, SHOWN_FOR + FADES_FOR));
+  current = quote;
+  announce();
+  listen(true);
 }
 
 // Points at `quote` in the first of `roots` that holds it; false when none does.
@@ -83,7 +127,7 @@ export function pointAt(quote, roots) {
     if (!root) continue;
     const range = find(root, wanted);
     if (range) {
-      show(range);
+      show(range, quote);
       return true;
     }
   }
@@ -93,12 +137,12 @@ export function pointAt(quote, roots) {
 // Moves the page to an element (a question) and flashes it.
 export function flashElement(element) {
   if (!element) return false;
-  clear();
+  clearPoint();
   const smooth = document.documentElement.dataset.motion !== "reduce";
   element.scrollIntoView({block: "start", behavior: smooth ? "smooth" : "auto"});
   marked = element;
   element.classList.add("qb-ai-pointed");
-  clearTimer = window.setTimeout(clear, 2400);
+  timers.push(window.setTimeout(clearPoint, 2400));
   return true;
 }
 
