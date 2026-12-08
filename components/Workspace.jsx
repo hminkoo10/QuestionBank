@@ -727,6 +727,21 @@ export default function Workspace({ initialUser, initialRoute = homeRoute, initi
     return () => clearTimeout(timer);
   }, [searchInput]);
 
+  // 접속 중: while the app is open and on screen, tell the server once a minute that this account
+  // is still here (and at once on coming back to the tab). A hidden tab stops, so it goes quiet.
+  useEffect(() => {
+    if (!signedIn) return;
+    function ping() {
+      if (document.visibilityState === 'visible') api('/api/auth/ping', { method: 'POST' }).catch(() => {});
+    }
+    const timer = window.setInterval(ping, 60_000);
+    document.addEventListener('visibilitychange', ping);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', ping);
+    };
+  }, [signedIn]);
+
   useEffect(() => {
     if (!user || user.mustChangePassword) return;
     function shortcut(event) {

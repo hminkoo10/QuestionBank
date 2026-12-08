@@ -128,13 +128,13 @@ test('account lifecycle, class access, ownership, requests, and invitations', { 
     const teacherUser = await requireUser(new Request('https://qbank.test', { headers: { cookie: teacherCookie } }));
     assert.equal(teacherUser.credentialEpoch, 1);
 
-    // 최근 접속: a signed-in request stamps the account, at most every five minutes, and the
+    // 최근 접속: a signed-in request stamps the account, at most once a minute, and the
     // admin's account list puts sign-up requests first, then the most recently active accounts.
     const seenOf = async username => (await query('SELECT last_seen_at FROM users WHERE username = lower($1)', [username])).rows[0].last_seen_at;
     await query("UPDATE users SET last_seen_at = now() - interval '2 hours' WHERE username = lower($1)", [student.username]);
     await call('auth/me', { cookie: studentCookie });
     assert.ok(Date.now() - (await seenOf(student.username)).getTime() < 60_000, 'a request after a while stamps 최근 접속');
-    await query("UPDATE users SET last_seen_at = now() - interval '2 minutes' WHERE username = lower($1)", [student.username]);
+    await query("UPDATE users SET last_seen_at = now() - interval '30 seconds' WHERE username = lower($1)", [student.username]);
     const recentlySeen = await seenOf(student.username);
     await call('auth/me', { cookie: studentCookie });
     assert.deepEqual(await seenOf(student.username), recentlySeen, 'requests close together write once');
@@ -151,6 +151,27 @@ test('account lifecycle, class access, ownership, requests, and invitations', { 
     assert.ok(stamps.every((value, place) => place === 0 || value === null || (stamps[place - 1] !== null && stamps[place - 1] >= value)),
       '최근 접속 순: ' + JSON.stringify(byRecency.map(row => [row.username, row.lastSeenAt])));
     await query("UPDATE users SET status = 'rejected' WHERE username = $1", [rejected.username]);
+    // 접속 중: seen in the last three minutes by an account that still has a session.
+    const onlineIn = (rows, username) => rows.find(row => row.username === username.toLowerCase()).online;
+    assert.equal(onlineIn(listed, admin.username), true);
+    assert.equal(onlineIn(listed, student.username), true, 'seen 30 seconds ago');
+    assert.equal(onlineIn(listed, teacher.username), false, 'seen a day ago');
+    assert.equal(onlineIn(listed, extraStudent.username), false, 'never signed in');
+    assert.ok(listed.every(row => !Number.isNaN(new Date(row.createdAt).getTime())), '가입일 for every account');
+    // An open app pings once a minute: a quiet account comes back to 접속 중, and signing out ends it.
+    await query("DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE username = 'waiting.user')");
+    const { cookie: waitingCookie, body: { user: { id: waitingId } } } = await login(waiting.username, waiting.password);
+    await query("UPDATE users SET last_seen_at = now() - interval '10 minutes' WHERE id = $1", [waitingId]);
+    const waitingDetail = async () => (await call(`admin/users/${waitingId}`, { cookie: adminCookie })).body.user;
+    assert.equal((await waitingDetail()).online, false, 'quiet for ten minutes');
+    assert.equal((await call('auth/ping', { method: 'POST', cookie: waitingCookie })).body.signedIn, true);
+    const pinged = await waitingDetail();
+    assert.equal(pinged.online, true, 'a ping brings back 접속 중');
+    assert.ok(Date.now() - new Date(pinged.lastSeenAt).getTime() < 60_000, 'and stamps 최근 접속');
+    assert.ok(pinged.createdAt, '가입일 in the account detail');
+    await call('auth/logout', { method: 'POST', cookie: waitingCookie });
+    assert.equal((await waitingDetail()).online, false, 'signing out ends 접속 중 at once');
+    assert.equal((await call('auth/ping', { method: 'POST' })).body.signedIn, false);
 
     const { body: { class: classroom } } = await call('classes', { cookie: adminCookie, method: 'POST', input: {
       name: '수학 실전반', visibility: 'public',
@@ -232,7 +253,10 @@ test('account lifecycle, class access, ownership, requests, and invitations', { 
     const { body: { user: edited } } = await call(studentAdminPath, {
       cookie: adminCookie, method: 'PATCH', input: { name: ` ${updatedName} `, username: ' UPDATED.STUDENT ' },
     });
-    assert.deepEqual(edited, { ...original.user, name: updatedName, username: updatedUsername });
+    // The detail adds 최근 접속 and 접속 중; a save answers with the profile alone.
+    const { lastSeenAt: _lastSeenAt, online: _online, ...originalProfile } = original.user;
+    assert.equal(typeof _online, 'boolean');
+    assert.deepEqual(edited, { ...originalProfile, name: updatedName, username: updatedUsername });
     assert.deepEqual((await details()).memberships, original.memberships);
     assert.deepEqual((await call('auth/me', { cookie: studentCookie })).body.user, edited);
     await mustFail(() => login(student.username, student.password), 401);
