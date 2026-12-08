@@ -23,6 +23,9 @@ const MODES = {
   test: { label: '테스트', Icon: ListChecks, hint: '제한 시간 안에 풀고 점수를 기록해요.' },
 }
 const FAMILIES = [['memorize', 'flip'], ['recall', 'multiple'], ['spell', 'write']]
+// The modes that go through their family's cards in 회차, picking up where the learner left off:
+// the cards already done in the 회차 under way are left out when the mode starts again.
+const PASS_FAMILIES = {flip: 'memorize', multiple: 'recall', write: 'spell', spell: 'spell', listen: 'spell'}
 const QUIZ_MODES = new Set(['multiple', 'write', 'spell', 'listen'])
 const STAGES = [['new', '미학습'], ['learning', '학습 중'], ['mastered', '암기 완료']]
 const ratings = [
@@ -535,7 +538,7 @@ const BAR_LABELS = {match: '매칭', listen: '듣기', spell: '철자'}
 
 // 학습 바: every mode in one row, kept in view at the bottom while the section list scrolls.
 // It always says which cards a mode will use.
-function ModeBar({label, count, percentOf, memorizeRound, meta, disabled, reason, onLaunch, onClear, onReset}) {
+function ModeBar({label, count, percentOf, roundOf, meta, disabled, reason, onLaunch, onClear, onReset}) {
   const groups = [['flip', 'multiple', 'write', 'spell', 'listen'], ['match', 'review', 'test']]
   return <section className="qb-fs-modebar" aria-label="학습 모드">
     <div className="qb-fs-modebar-scope" aria-live="polite">
@@ -551,11 +554,12 @@ function ModeBar({label, count, percentOf, memorizeRound, meta, disabled, reason
         {keys.map(key => {
           const {label: name, Icon, family, hint} = MODES[key]
           const percent = FAMILIES.some(([, main]) => main === key) ? percentOf(family) : null
-          // 암기 counts the 회차 under way; from 2회차 on the note names it.
-          const pass = key === 'flip' && percent != null && memorizeRound > 1 ? `${memorizeRound}회차 ` : ''
+          // 암기·리콜·스펠 count the 회차 under way; from 2회차 on the note names it.
+          const round = percent != null ? roundOf(family) : 1
+          const pass = round > 1 ? `${round}회차 ` : ''
           const note = percent != null ? (percent >= 100 ? '완료' : `${pass}${percent}%`) : meta(key)
           return <button type="button" key={key} className="qb-fs-mode" data-mode={key} data-family={family} data-done={percent >= 100 || undefined}
-            title={reason(key) || (key === 'flip' && percent != null ? `${hint} 외운 카드는 건너뛰고 이어서 해요.` : hint)} disabled={disabled(key)} onClick={() => onLaunch(key)}
+            title={reason(key) || (percent != null ? `${hint} ${key === 'flip' ? '외운' : '맞힌'} 카드는 건너뛰고 이어서 해요.` : hint)} disabled={disabled(key)} onClick={() => onLaunch(key)}
             style={percent != null ? {'--qb-fill': percent / 100} : undefined}>
             <span className="qb-fs-mode-glyph"><Icon size={19} /></span>
             <strong>{BAR_LABELS[key] ?? name}</strong>
@@ -926,10 +930,10 @@ function MatchGame({ pool, records, personal, onRecord, onDone }) {
   </div>
 }
 
-// 암기 회차 of a set of cards: the pass under way is the one after the pass every card has
-// finished, and `done` counts the cards already memorized in it. When the last card of a pass is
-// memorized, the next pass starts over with every card.
-function memorizePass(cards, levelOf) {
+// 회차 of a set of cards in 암기, 리콜 or 스펠: the pass under way is the one after the pass every
+// card has finished, and `done` counts the cards already done in it. When the last card of a pass
+// is done, the next pass starts over with every card.
+function studyPass(cards, levelOf) {
   if (!cards.length) return {round: 1, done: 0, total: 0}
   const levels = cards.map(levelOf)
   const finished = Math.min(...levels)
@@ -937,7 +941,10 @@ function memorizePass(cards, levelOf) {
 }
 
 // 암기 초기화: asked in the page, since phones and in-app browsers may not show a native confirm.
-function ResetDialog({label, count, round, busy, error, restart = true, onReset, onCancel}) {
+const OTHER_FAMILIES = {memorize: '리콜·스펠', recall: '암기·스펠', spell: '암기·리콜'}
+
+function ResetDialog({family = 'memorize', label, count, round, busy, error, restart = true, onReset, onCancel}) {
+  const name = FAMILY_NAMES[family]
   const dialog = useRef(null)
   const titleId = useId()
   const textId = useId()
@@ -951,8 +958,8 @@ function ResetDialog({label, count, round, busy, error, restart = true, onReset,
       const outside = event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom
       if (event.target === event.currentTarget && outside && !busy) onCancel()
     }}>
-    <header><h2 id={titleId}>{restart ? '암기를 처음부터 할까요?' : '암기 진도를 초기화할까요?'}</h2></header>
-    <p id={textId}><b>{label}</b> {count}장의 암기 진도{round > 1 ? `(지금 ${round}회차)` : ''}를 지우고 {restart ? '1회차부터 다시 시작합니다' : '1회차 0%로 돌립니다'}. 복습 일정과 리콜·스펠 진도는 그대로 둡니다.</p>
+    <header><h2 id={titleId}>{restart ? `${name}${family === 'memorize' ? '를' : '을'} 처음부터 할까요?` : `${name} 진도를 초기화할까요?`}</h2></header>
+    <p id={textId}><b>{label}</b> {count}장의 {name} 진도{round > 1 ? `(지금 ${round}회차)` : ''}를 지우고 {restart ? '1회차부터 다시 시작합니다' : '1회차 0%로 돌립니다'}. 복습 일정과 {OTHER_FAMILIES[family]} 진도는 그대로 둡니다.</p>
     {error && <p className="qb-error" role="alert">{error}</p>}
     <div className="qb-actions">
       <button type="button" className="qb-button" onClick={onCancel} disabled={busy} autoFocus>취소</button>
@@ -961,18 +968,19 @@ function ResetDialog({label, count, round, busy, error, restart = true, onReset,
   </dialog>
 }
 
-export default function FlashcardStudy({ material, progress = [], modes: familyRows = [], loading = false, saveResult, resetMemorize, notify, preview, api, route, header, footer, selectedIds, favoritesVersion = 0 }) {
+export default function FlashcardStudy({ material, progress = [], modes: familyRows = [], loading = false, saveResult, resetStudy, notify, preview, api, route, header, footer, selectedIds, favoritesVersion = 0 }) {
   const cards = material.cards ?? []
   const progressByCard = useMemo(() => new Map(progress.map((item) => [item.cardId, item])), [progress])
   const familyByCard = useMemo(() => {
     const map = new Map()
     for (const row of familyRows) {
-      const pass = row.mode === 'memorize' ? {memorizeRounds: row.rounds ?? Number(row.passed)} : {}
-      map.set(row.cardId, {...map.get(row.cardId), [row.mode]: row.passed, ...pass})
+      const entry = map.get(row.cardId) ?? {rounds: {}}
+      map.set(row.cardId, {...entry, [row.mode]: row.passed, rounds: {...entry.rounds, [row.mode]: row.rounds ?? Number(row.passed)}})
     }
     return map
   }, [familyRows])
-  const memorizeLevel = (card) => familyByCard.get(card.id)?.memorizeRounds ?? 0
+  // The 회차 a card has finished in a study family (암기, 리콜, 스펠).
+  const passLevel = (family) => (card) => familyByCard.get(card.id)?.rounds?.[family] ?? 0
   const isDue = (card) => {
     const item = progressByCard.get(card.id)
     return !item?.dueAt || new Date(item.dueAt) <= new Date()
@@ -994,7 +1002,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
   const [index, setIndex] = useState(0)
   const [round, setRound] = useState(1)
   const [roundTotal, setRoundTotal] = useState(0)
-  // 암기 회차 of the running 암기 (the 라운드 above repeat the cards missed within it).
+  // 회차 of the running 암기, 리콜 or 스펠 (the 라운드 above repeat the cards missed within 암기).
   const [cycle, setCycle] = useState(1)
   const [skippedCount, setSkippedCount] = useState(0)
   const [resetting, setResetting] = useState(null)
@@ -1077,6 +1085,8 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
   ), [cards])
   const recallPlan = recallPlans[present]
   const choiceReady = activeCards.some(card => canRecall(recallPlan, card))
+  // The cards a mode's 회차 goes through: 리콜 only asks the cards it can make choices for.
+  const passCardsOf = (passMode) => passMode === 'multiple' ? activeCards.filter(card => canRecall(recallPlan, card)) : activeCards
 
   function recallPresentationAvailable(presentation) {
     return mode !== 'multiple' || queue.slice(index).every(card => canRecall(recallPlans[presentation], card))
@@ -1277,22 +1287,28 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
     }
   }
 
-  // 암기 from the mode bar picks up the current 회차: the cards already memorized in it are left
-  // out, and once all of them are, the next 회차 starts with every card. `pass` sets the 회차 of a
-  // run outright (after 암기 초기화); repeating missed cards (`subset`) stays in the same 회차.
+  // 암기, 리콜 and 스펠 from the mode bar pick up the current 회차: the cards already done in it are
+  // left out (so leaving and coming back goes on where it stopped), and once all of them are, the
+  // next 회차 starts with every card. `pass` sets the 회차 of a run outright (after 처음부터);
+  // repeating missed cards (`subset`) of the running family stays in the same 회차.
   function start(nextMode, subset, nextRound = 1, pass) {
     let pool = subset ?? (nextMode === 'review' ? dueCards : activeCards)
+    const family = PASS_FAMILIES[nextMode]
     let nextCycle = pass ?? cycle
-    if (nextMode === 'flip' && !subset) {
-      nextCycle = memorizePass(activeCards, memorizeLevel).round
-      pool = activeCards.filter(card => memorizeLevel(card) < nextCycle)
+    let skipped = 0
+    if (family && pass == null && !(subset && PASS_FAMILIES[mode] === family)) {
+      const passCards = passCardsOf(nextMode)
+      nextCycle = studyPass(passCards, passLevel(family)).round
+      if (!subset) {
+        pool = passCards.filter(card => passLevel(family)(card) < nextCycle)
+        skipped = passCards.length - pool.length
+      }
     }
     const eligible = nextMode === 'multiple' ? pool.filter(card => canRecall(recallPlan, card)) : pool
     if (!eligible.length) return
-    const skipped = nextMode === 'flip' && !subset ? activeCards.length - eligible.length : 0
     transitionMode(nextMode, () => {
-      if (nextMode === 'flip') setCycle(nextCycle)
-      if (nextMode === 'flip' && !subset) setSkippedCount(skipped)
+      if (family) setCycle(nextCycle)
+      if (family && !subset) setSkippedCount(skipped)
       if (nextMode === 'match') {
         setMatchPool({id: crypto.randomUUID(), cards: eligible})
         return
@@ -1359,7 +1375,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
       const flyDirection = motion?.direction ?? (flipMode ? (correct ? 'know' : 'unknown') : null)
       const moving = mode !== 'test' || Date.now() + 300 < testRun.deadline
       const entry = { index, card: current, correct, answer: answer?.value, rating: result }
-      const saving = preview ? null : saveResult(current.id, mode, result, mode === 'flip' ? cycle : undefined)
+      const saving = preview ? null : saveResult(current.id, mode, result, PASS_FAMILIES[mode] ? cycle : undefined)
       const last = index + 1 >= nextQueue.length
       standIn = moving && flyDirection && !last && !retry && mode !== 'test' ? cardStandIn(swipeWrap.current) : null
       if (standIn) {
@@ -1556,21 +1572,24 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
   })
 
   // 암기 초기화 of the cards being studied, then 암기 again from the first card of 1회차.
+  // 처음부터 (in a run) or 암기 초기화 (the mode bar): one family's passes over the cards being
+  // studied start over, and a running mode begins again at 1회차.
   async function resetPass() {
-    setResetting({busy: true, error: ''})
+    const {family} = resetting
+    setResetting({family, busy: true, error: ''})
     try {
-      await resetMemorize(activeCards.map(card => card.id))
+      await resetStudy(family, activeCards.map(card => card.id))
     } catch (error) {
-      setResetting({busy: false, error: error.message})
+      setResetting({family, busy: false, error: error.message})
       return
     }
     setResetting(null)
     if (!mode) {
-      notify(`${activeLabel} ${activeCards.length}장의 암기 진도를 초기화했어요.`)
+      notify(`${activeLabel} ${activeCards.length}장의 ${FAMILY_NAMES[family]} 진도를 초기화했어요.`)
       return
     }
     stopAutoAdvance()
-    start('flip', activeCards, 1, 1)
+    start(mode, activeCards, 1, 1)
     setSkippedCount(0)
   }
 
@@ -1597,10 +1616,9 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
   const scopeCounts = {all: cards.length, favorites: favoriteCards.length, weak: weakCards.length, selected: selectedCards.length}
   const scopes = preview ? ['all', ...(selectedCards.length ? ['selected'] : [])]
     : ['all', 'favorites', 'weak', ...(selectedCards.length ? ['selected'] : [])]
-  const memorizeNow = memorizePass(activeCards, memorizeLevel)
-  const familyPercent = (family) => !activeCards.length ? 0
-    : family === 'memorize' ? Math.round(100 * memorizeNow.done / memorizeNow.total)
-    : Math.round(100 * activeCards.filter(card => familyByCard.get(card.id)?.[family]).length / activeCards.length)
+  // Where each family's 회차 stands for the cards being studied.
+  const passNow = Object.fromEntries(FAMILIES.map(([family, main]) => [family, studyPass(passCardsOf(main), passLevel(family))]))
+  const familyPercent = (family) => !passNow[family].total ? 0 : Math.round(100 * passNow[family].done / passNow[family].total)
   const pairCount = mode ? 0 : matchPairCount(activeCards)
   const bestMatch = history.matches.best.find(record => record.total === pairCount)
   const lastTest = history.sessions[0]
@@ -1645,7 +1663,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
             count={activeCards.length}
             onClear={scope === 'all' && activeSection != null ? () => setSection(null) : null}
             percentOf={(family) => preview || loading ? null : familyPercent(family)}
-            memorizeRound={memorizeNow.round}
+            roundOf={(family) => passNow[family].round}
             meta={(key) => key === 'match' ? (bestMatch ? `최고 ${recordText(bestMatch.durationMs ?? bestMatch.durationSeconds * 1000)}` : pairCount >= 2 ? `${pairCount}쌍` : '')
               : key === 'review' ? (loading || preview ? '' : dueCards.length ? `${dueCards.length}개` : '없음')
               : key === 'test' ? (lastTest ? `최근 ${Math.round(100 * lastTest.correct / lastTest.total)}점` : `${activeCards.length}문제`) : ''}
@@ -1654,10 +1672,10 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
               : key === 'match' && pairCount < 2 ? '카드 2장 이상 필요해요.'
               : key === 'review' && !loading && !dueCards.length ? '지금 복습할 카드가 없어요.' : ''}
             onLaunch={launch}
-            onReset={personalApi && resetMemorize && !loading && memorizeNow.round + memorizeNow.done > 1
-              ? () => setResetting({busy: false, error: ''}) : null} />}
-          {resetting && <ResetDialog label={activeLabel} count={activeCards.length} round={memorizeNow.round} busy={resetting.busy} error={resetting.error}
-            restart={false} onReset={resetPass} onCancel={() => setResetting(null)} />}
+            onReset={personalApi && resetStudy && !loading && passNow.memorize.round + passNow.memorize.done > 1
+              ? () => setResetting({family: 'memorize', busy: false, error: ''}) : null} />}
+          {resetting && <ResetDialog family={resetting.family} label={activeLabel} count={activeCards.length} round={passNow[resetting.family].round}
+            busy={resetting.busy} error={resetting.error} restart={false} onReset={resetPass} onCancel={() => setResetting(null)} />}
         </div>
         <aside className="qb-fs-hub-side">
           {scope !== 'all' && !!activeCards.length && <CardList cards={activeCards} title={activeLabel}
@@ -1687,8 +1705,10 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
   const perfect = finished && (mode === 'flip' ? remaining.length === 0 && results.length > 0
     : quizSummary ? runCards.length > 0 && mistakes.length === 0 : false)
   const score = mode === 'test' && queue.length ? Math.round(100 * (recordedTest?.correct ?? firstTryCorrect.length) / queue.length) : null
-  // Every card being studied is memorized in this 회차, so 암기 goes on with the next one.
-  const passDone = Boolean(mode === 'flip' && personalApi && activeCards.length && activeCards.every(card => memorizeLevel(card) >= cycle))
+  // Every card being studied is done in this 회차, so the mode goes on with the next one.
+  const runFamily = PASS_FAMILIES[mode]
+  const runPassCards = runFamily ? passCardsOf(mode) : []
+  const passDone = Boolean(runFamily && personalApi && runPassCards.length && runPassCards.every(card => passLevel(runFamily)(card) >= cycle))
 
   return (
     <section className="qb-study" data-view="run" ref={studyRoot} aria-label={(activeMode?.label ?? '테스트') + ' 학습'}>
@@ -1725,7 +1745,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
           <>
             <div className="qb-study-progress">
               <div className="qb-fs-progress-heading">
-                <strong>{activeMode?.label}{mode === 'flip' && cycle > 1 && <span className="qb-fs-round" data-kind="pass">{cycle}회차</span>}{mode === 'flip' && round > 1 && <span className="qb-fs-round">{round}라운드</span>}</strong>
+                <strong>{activeMode?.label}{runFamily && cycle > 1 && <span className="qb-fs-round" data-kind="pass">{cycle}회차</span>}{mode === 'flip' && round > 1 && <span className="qb-fs-round">{round}라운드</span>}</strong>
                 <div className="qb-fs-top-actions">
                   {PRESENT_MODES.has(mode) && !finished && <select className="qb-input qb-fs-present-select" aria-label="학습 방법" value={present} disabled={busy || (mode === 'multiple' && Boolean(draftAnswer))} onChange={(event) => changePresent(event.target.value)}>
                     {PRESENTATIONS.map(([key, label]) => <option key={key} value={key} disabled={(key === 'example' && !exampleCount) || !recallPresentationAvailable(key)}>{label}</option>)}
@@ -1739,13 +1759,13 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
               </div>
               <progress className="qb-visually-hidden" aria-label="학습 진도" max={queue.length || 1} value={position} />
               <div className="qb-fs-progress-track" aria-hidden="true"><span style={{width: 100 * position / (queue.length || 1) + '%'}} /></div>
-              {mode === 'flip' && personalApi && resetMemorize && !finished && (skippedCount > 0 || cycle > 1) && <div className="qb-fs-resume">
-                <span>{skippedCount > 0 ? `${cycle}회차 이어서 · 외운 ${skippedCount}장은 건너뛰었어요` : `${cycle}회차 · 카드 ${activeCards.length}장`}</span>
-                <button type="button" className="qb-fs-resume-reset" disabled={busy} onClick={() => setResetting({busy: false, error: ''})}><RotateCcw size={13} /> 처음부터</button>
+              {runFamily && personalApi && resetStudy && !finished && (skippedCount > 0 || cycle > 1) && <div className="qb-fs-resume">
+                <span>{skippedCount > 0 ? `${cycle}회차 이어서 · ${mode === 'flip' ? '외운' : '맞힌'} ${skippedCount}장은 건너뛰었어요` : `${cycle}회차 · 카드 ${runPassCards.length}장`}</span>
+                <button type="button" className="qb-fs-resume-reset" disabled={busy} onClick={() => setResetting({family: runFamily, busy: false, error: ''})}><RotateCcw size={13} /> 처음부터</button>
               </div>}
             </div>
-            {resetting && <ResetDialog label={activeLabel} count={activeCards.length} round={memorizeNow.round} busy={resetting.busy} error={resetting.error}
-              onReset={resetPass} onCancel={() => setResetting(null)} />}
+            {resetting && <ResetDialog family={resetting.family} label={activeLabel} count={activeCards.length} round={passNow[resetting.family].round}
+              busy={resetting.busy} error={resetting.error} onReset={resetPass} onCancel={() => setResetting(null)} />}
             {/* In 암기 and 복습 only the card changes from card to card; the buttons under it stay. */}
             <div className="qb-fs-card-stage" key={finished ? 'complete' : flipMode ? 'cards' : index} ref={cardStage} data-direction={cardDirection} data-complete={finished}>
               {finished ? (
@@ -1766,12 +1786,15 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
                       : `${round > 1 ? `${round}라운드 만에 ` : ''}카드 ${roundTotal || runCards.length}개를 모두 외웠어요.`}</p>}
                   </> : mode === 'review' ? <p>{results.length ? `평가한 카드 ${results.length}개 중 ${known.length}개 기억함` : `카드 ${queue.length}개를 둘러봤습니다.`}</p>
                     : mode === 'test' ? <p>{recordedTest?.correct ?? firstTryCorrect.length} / {queue.length}개 정답{testFinishedAt === testRun.deadline && index < queue.length ? ' · 제한 시간 종료' : ''}</p>
-                    : <div className="qb-fs-tally">
-                      <span data-tone="good"><strong>{firstTryCorrect.length}</strong>한 번에 정답</span>
-                      {recovered.length > 0 && <span><strong>{recovered.length}</strong>다시 풀어 정답</span>}
-                      {mistakes.length - recovered.length > 0 && <span data-tone="bad"><strong>{mistakes.length - recovered.length}</strong>오답</span>}
-                      {bestStreak >= 3 && <span data-tone="streak"><strong>{bestStreak}</strong>최대 연속</span>}
-                    </div>}
+                    : <>
+                      <div className="qb-fs-tally">
+                        <span data-tone="good"><strong>{firstTryCorrect.length}</strong>한 번에 정답</span>
+                        {recovered.length > 0 && <span><strong>{recovered.length}</strong>다시 풀어 정답</span>}
+                        {mistakes.length - recovered.length > 0 && <span data-tone="bad"><strong>{mistakes.length - recovered.length}</strong>오답</span>}
+                        {bestStreak >= 3 && <span data-tone="streak"><strong>{bestStreak}</strong>최대 연속</span>}
+                      </div>
+                      {passDone && <p>{cycle}회차를 마쳤어요. {activeLabel} {runPassCards.length}장을 모두 맞혔어요.</p>}
+                    </>}
                   {mode === 'test' && !preview && saveState && <p className="qb-fs-save-state" role="status">
                     {saveState === 'saving' ? '점수를 저장하고 있습니다.' : saveState === 'saved' ? '테스트 기록에 저장되었습니다.' : <>점수를 저장하지 못했습니다. <button type="button" className="qb-action" onClick={() => setSaveRetry(value => value + 1)}>다시 저장</button></>}
                   </p>}
@@ -1792,7 +1815,8 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
                       {passDone ? <>{cycle + 1}회차 시작 <ArrowRight size={15} /></> : personalApi ? <>이어서 학습 <ArrowRight size={15} /></> : <><RotateCcw size={15} /> 처음부터 다시</>}</button>}
                     {mode === 'review' && unknown.length > 0 && <button type="button" className="qb-action qb-primary" disabled={busy} onClick={() => start('review', unknown)}>어려운 카드 다시 보기</button>}
                     {quizSummary && mistakes.length > 0 && <button type="button" className="qb-action qb-primary" disabled={busy || saveState === 'saving'} onClick={() => start(mode === 'test' ? 'write' : mode, mistakes)}>틀린 카드 다시 학습</button>}
-                    {quizSummary && !mistakes.length && mode !== 'test' && <button type="button" className="qb-action qb-primary" disabled={busy} onClick={() => start(mode)}><RotateCcw size={15} /> 한 번 더</button>}
+                    {quizSummary && mode !== 'test' && (passDone || !mistakes.length) && <button type="button" className={'qb-action' + (mistakes.length ? '' : ' qb-primary')} disabled={busy} onClick={() => start(mode)}>
+                      {passDone ? <>{cycle + 1}회차 시작 <ArrowRight size={15} /></> : <><RotateCcw size={15} /> 한 번 더</>}</button>}
                   </div>
                 </div>
               ) : flipMode ? (
