@@ -759,7 +759,7 @@ function MaterialDetails({ material, route, api, notify, manage, user, onEdit, o
       <FlashcardStudy
         material={material} progress={study.progress} modes={study.modes} loading={study.loading}
         saveResult={saveResult} resetStudy={resetStudy} notify={notify} route={route} api={api}
-        selectedIds={studyIds} favoritesVersion={favoritesVersion}
+        selectedIds={studyIds} favoritesVersion={favoritesVersion} storageKey={user?.id ? `qbank-study-v1:${user.id}:${material.id}` : null}
         header={<>
           {detailBar}
           {heading}
