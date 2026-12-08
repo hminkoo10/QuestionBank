@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {answerBlocks, namedCards, namedQuestions, parseQuiz, readEvents, splitActions, splitMarks} from "../components/aiAnswer.js";
+import {answerBlocks, answerGraph, flowSteps, namedCards, namedQuestions, parseQuiz, readEvents, splitActions, splitMarks} from "../components/aiAnswer.js";
 import {answerLimit, chatEffort, chatModels, claudeEffort, codeAllowance, forUse, helperSystem, limitNote, materialTools, offTopicStart, parseConversation, parseSettings, questionBrief, questionTools, questionUse, signTurn, signedHistory} from "../lib/ai-assistant.js";
 import {ANSWER_LIMITS, MAX_HISTORY_MESSAGES, QUESTION_HARD_LENGTH, questionLimit} from "../lib/ai-options.js";
 
@@ -352,11 +352,11 @@ test("the helper teaches like a teacher and is told only the buttons its screen 
   assert.doesNotMatch(helperSystem("[자료]", "material", []), /\[사이트 기능\]/);
 
   // A PDF question has no text on screen to point at; an exam of one question nowhere to move.
-  assert.deepEqual(questionTools({format: "pdf", questions: [{id: "a"}]}, {id: "a"}), ["pronounce", "quiz"]);
-  assert.deepEqual(questionTools({format: "authored", questions: [{id: "a"}, {id: "b"}]}, {id: "a", prompt: "1+1"}), ["point", "question", "pronounce", "quiz"]);
-  assert.deepEqual(materialTools({type: "cards"}), ["study", "favorite", "pronounce", "quiz"]);
-  assert.deepEqual(materialTools({type: "note", content: "본문"}), ["point", "pronounce", "quiz"]);
-  assert.deepEqual(materialTools({type: "file", content: ""}), ["pronounce", "quiz"]);
+  assert.deepEqual(questionTools({format: "pdf", questions: [{id: "a"}]}, {id: "a"}), ["pronounce", "graph", "flow", "quiz"]);
+  assert.deepEqual(questionTools({format: "authored", questions: [{id: "a"}, {id: "b"}]}, {id: "a", prompt: "1+1"}), ["point", "question", "pronounce", "graph", "flow", "quiz"]);
+  assert.deepEqual(materialTools({type: "cards"}), ["study", "favorite", "pronounce", "graph", "flow", "quiz"]);
+  assert.deepEqual(materialTools({type: "note", content: "본문"}), ["point", "pronounce", "graph", "flow", "quiz"]);
+  assert.deepEqual(materialTools({type: "file", content: ""}), ["pronounce", "graph", "flow", "quiz"]);
 });
 
 test("a 확인 문제 is read from its block: choices with a key, or typed answers", () => {
@@ -412,4 +412,38 @@ test("buttons in an answer are read from [[kind:value]], and other [[…]] stay 
   assert.deepEqual(namedCards("배, apple, 없는 카드", cards).map(card => card.id), [3, 1], "by back, split on commas");
   assert.deepEqual(namedCards("apple|apple", cards).map(card => card.id), [1]);
   assert.deepEqual(namedCards("없음", cards), []);
+});
+
+test("the helper draws what words explain less easily: tables, graphs and flow charts", () => {
+  const system = helperSystem("[문제]\n최솟값", "question", ["graph", "flow", "quiz"]);
+  assert.match(system, /마크다운 표\(\| 칸 \| 칸 \|\)로/);
+  assert.ok(system.includes("```그래프\nx: -1 ~ 4"), "the graph markup, by example");
+  assert.ok(system.includes("```흐름\n조건:"), "the flow chart, by example");
+  assert.match(system, /그래프·흐름·퀴즈 블록은 코드 블록이 아니어서/);
+  // Every line of the example draws.
+  const example = /```그래프\n([\s\S]*?)\n```/.exec(system)[1];
+  assert.ok(answerGraph(example).startsWith("<svg"));
+
+  // A graph waits for its closing fence; a flow chart fills in as it streams; other fences are code.
+  assert.deepEqual(answerBlocks("보세요\n\n```그래프\ny = x^2\n```\n\n```흐름\n가\n나").map(block => [block.type, block.closed]),
+    [["paragraph", undefined], ["graph", true], ["flow", false]]);
+  assert.deepEqual(answerBlocks("```그래프\ny = x^2").map(block => [block.type, block.closed]), [["graph", false]]);
+  assert.equal(answerBlocks("```js\nlet a\n```")[0].type, "code");
+
+  // $ around a formula is dropped and lines it cannot read are left out; with none readable, no graph.
+  assert.ok(answerGraph("y = $x^2 - 1$, 이름 y=f(x)\n이건 그래프가 아님").startsWith("<svg"));
+  assert.equal(answerGraph("이건 그래프가 아님"), null);
+  assert.equal(answerGraph(""), null);
+  assert.ok(!answerGraph("y = x\n글자 (1, 1) <script>").includes("<script>"), "text in a graph is escaped");
+
+  assert.deepEqual(flowSteps("조건: $f(x)=x^2$\n1. 완전제곱식: $(x-1)^2-1$\n→ 꼭짓점\n원인 → 결과 -> 영향\n\n비율 3:2로 나눔"), [
+    {name: "조건", text: "$f(x)=x^2$"}, {name: "완전제곱식", text: "$(x-1)^2-1$"}, {name: "", text: "꼭짓점"},
+    {name: "", text: "원인"}, {name: "", text: "결과"}, {name: "", text: "영향"}, {name: "", text: "비율 3:2로 나눔"},
+  ]);
+  assert.equal(flowSteps(Array.from({length: 20}, (_, at) => `단계 ${at}`).join("\n")).length, 12);
+
+  // Long graphs and flow charts are not code, so they do not count against the code limit.
+  const lines = Array.from({length: 40}, (_, at) => `점 (${at}, ${at})`).join("\n");
+  assert.equal(answerLimit("```그래프\n" + lines + "\n```\n```흐름\n" + lines + "\n```", CODE_LINES), null);
+  assert.equal(answerLimit("```text\n" + lines + "\n```", CODE_LINES).reason, "code");
 });
