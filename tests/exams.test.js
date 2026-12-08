@@ -305,6 +305,43 @@ test("papers with formulas carry their own math font, so Greek letters print on 
   assert.match(pdf.toString("latin1"), /STIXTwoMath/);
 });
 
+test("symbols the Korean fonts lack print from the math face anywhere on the paper, not as empty boxes", async () => {
+  const prompt = "각 ϕ와 ϑ는 ≒ 30°, ∛8 = 2, x∈ℝ\n**굵게 ϕ ≒**\n`ϕ ≒ θ`\n```그래프\n글자 (1, 1) ϕ≒ℝ\n```";
+  const paper = examHtml({...exam, passages:[], questions:[{...exam.questions[0], passageId:undefined, prompt, choices:["ϕ ∼ ϑ", "ℝ ∘ ∛", "α"]}]}, "question");
+  assert.match(paper, /@font-face \{ font-family: "QB Symbols"; font-style: normal; src: url\(data:font\/woff2;base64,[^)]*\) format\("woff2"\); font-weight: 400; unicode-range: U\+/);
+  const range = paper.match(/font-family: "QB Symbols";[^}]*unicode-range: ([^;]*);/)[1];
+  const covered = (char) => range.split(",").some((part) => {
+    const [from, to = from] = part.trim().slice(2).split("-").map((hex) => parseInt(hex, 16));
+    return char.codePointAt(0) >= from && char.codePointAt(0) <= to;
+  });
+  for (const char of "ϕϑϵϖϱ≒∼∛∘ℝℕℤ𝑥") assert.ok(covered(char), `${char} takes the symbol face`);
+  for (const char of "가Aαθπ∑∫≤∈□○△①·") assert.ok(!covered(char), `${char} keeps the Korean font's look`);
+  // The face comes first, for body text, bold, code and graph names alike.
+  assert.match(paper, /body \{[^}]*font: 10pt\/1\.62 "QB Symbols", "Noto Serif CJK KR", serif;/);
+  assert.match(paper, /strong[^{]*\{ font-family: "QB Symbols", "Noto Sans CJK KR", sans-serif; \}/);
+  assert.match(paper, /code \{ font: 8\.4pt\/1\.4 "QB Code", "QB Symbols", "Noto Sans Mono CJK KR", monospace;/);
+  assert.match(paper, /font-family="'QB Symbols', 'Times New Roman'/);
+  const plain = examHtml({...exam, passages:[], questions:[{...exam.questions[0], prompt:"수식 없는 문항 α", passageId:undefined}]}, "question");
+  assert.doesNotMatch(plain, /font-family: "QB Symbols"; font-style/, "papers without such symbols stay small");
+  if (!process.env.QB_CHROMIUM_PATH) return;
+  const pdf = await examPdf({...exam, title:"기호 시험지", passages:[], questions:[{...exam.questions[0], passageId:undefined, prompt:"ϕ ≒ ℝ의 값은?"}]}, "question");
+  assert.match(pdf.toString("latin1"), /STIXTwoMath/);
+});
+
+test("math alphabets print in Chromium, which ignores MathML's mathvariant", () => {
+  const paper = examHtml({...exam, questions:[{...exam.questions[0], prompt:"$x\\in\\mathbb{R}$, $\\mathbf{v}$, $\\boldsymbol{\\alpha}$, $\\mathcal{L}$, $\\mathbb{Z}\\mathbb{1}$, $\\mathrm{d}x$, $\\textbf{굵게}$, $n∈ℕ$"}]}, "question");
+  assert.match(paper, /<mi mathvariant="normal">ℝ<\/mi>/);
+  assert.match(paper, /<mi mathvariant="normal">𝐯<\/mi>/);
+  assert.match(paper, /<mi mathvariant="normal">𝜶<\/mi>/);
+  assert.match(paper, /<mi mathvariant="normal">ℒ<\/mi>/);
+  assert.match(paper, /ℤ<\/mi>/);
+  assert.match(paper, /𝟙<\/m[in]>/);
+  assert.match(paper, /<mi mathvariant="normal">ℕ<\/mi>/, "ℕ typed straight in keeps its double stroke");
+  assert.match(paper, /<mi mathvariant="normal">d<\/mi>/, "upright letters stay as they were");
+  assert.match(paper, /<mtext style="font-weight: bold">굵게<\/mtext>/);
+  assert.doesNotMatch(paper, /mathvariant="(bold|double-struck|script|bold-italic)"/);
+});
+
 function uploadedPdf(label) {
   const pdf = ["%PDF-1.4\n", "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n", "2 0 obj\n<< /Type /Pages /Count 0 /Kids [] >>\nendobj\n"];
   const offset = pdf.join("").length;
