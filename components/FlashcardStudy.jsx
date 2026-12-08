@@ -154,6 +154,48 @@ const sectionPresets = [10, 20, 30, 50]
 const SECTION_MIN = 5
 const SECTION_MAX = 200
 const validSectionSize = (value) => Number.isInteger(value) && value >= SECTION_MIN && value <= SECTION_MAX
+
+// Where a learner is in a deck, kept in this browser per account and deck (`storageKey`): the
+// 구간 or 학습할 카드 last opened, a 테스트 left unfinished and a 매칭 game left unfinished. Coming
+// back to the deck picks these up. Storage can be unavailable (a private window), so every access
+// is guarded and the study works without it.
+function readStored(key) {
+  if (!key) return null
+  try {
+    return JSON.parse(window.localStorage.getItem(key) || 'null')
+  } catch {
+    return null
+  }
+}
+
+function writeStored(key, value) {
+  if (!key) return
+  try {
+    if (value == null) window.localStorage.removeItem(key)
+    else window.localStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    // Nothing is kept for next time; the current study goes on.
+  }
+}
+
+// A short fingerprint of a set of cards, so a saved game resumes only on the same cards.
+function cardSetKey(cards) {
+  let hash = 0
+  for (const id of cards.map(card => card.id).sort()) {
+    for (let at = 0; at < id.length; at += 1) hash = (Math.imul(hash, 31) + id.charCodeAt(at)) | 0
+  }
+  return cards.length + ':' + (hash >>> 0).toString(36)
+}
+
+// A paused 테스트 that still fits the deck: every card it asks is still in it.
+function resumableTest(saved, cards) {
+  if (!saved || saved.v !== 1 || !Array.isArray(saved.queue) || !saved.queue.length || !Array.isArray(saved.results)) return null
+  const ids = new Set(cards.map(card => card.id))
+  if (!saved.queue.every(id => ids.has(id)) || !saved.results.every(result => ids.has(result.cardId))) return null
+  if (!Number.isInteger(saved.index) || saved.index < 0 || saved.index >= saved.queue.length) return null
+  if (!(saved.limitSeconds > 0) || !(saved.elapsedMs >= 0) || saved.elapsedMs >= saved.limitSeconds * 1000) return null
+  return saved
+}
 // 학습 방법: what a card shows as the question. 예문 제시 blanks the card's word out of its example
 // sentence; a card without an example shows its meaning instead.
 const PRESENTATIONS = [
@@ -787,10 +829,22 @@ function dealBoard(pool) {
   const close = anchor ? distinctMatchPairs([anchor, ...neighbors.map(card => byCard.get(card))]) : []
   const fallback = playableMatchPairs(entries)
   const chosen = (close.length >= fallback.length ? close : fallback).map(entry => entry.card)
-  const tiles = shuffled(chosen.flatMap(card => [
-    {key: card.id + ':front', cardId: card.id, side: 'front', text: card.front, image: card.frontImage},
-    {key: card.id + ':back', cardId: card.id, side: 'back', text: card.back, image: card.backImage},
-  ]))
+  const tiles = shuffled(chosen.flatMap(card => [matchTile(card, 'front'), matchTile(card, 'back')]))
+  return {id: crypto.randomUUID(), cards: chosen, tiles}
+}
+
+function matchTile(card, side) {
+  return {key: card.id + ':' + side, cardId: card.id, side, text: card[side], image: card[side + 'Image']}
+}
+
+// The board of a game left unfinished, laid out as it was, if all its cards are still in the pool.
+function restoreBoard(saved, pool) {
+  if (!saved || !Array.isArray(saved.cards) || !Array.isArray(saved.tiles)) return null
+  const byId = new Map(pool.map(card => [card.id, card]))
+  const chosen = saved.cards.map(id => byId.get(id))
+  const tiles = saved.tiles.map(([cardId, side]) => byId.has(cardId) && (side === 'front' || side === 'back') ? matchTile(byId.get(cardId), side) : null)
+  if (chosen.length < 2 || chosen.some(card => !card) || tiles.some(tile => !tile) || tiles.length !== chosen.length * 2
+    || new Set(tiles.map(tile => tile.key)).size !== tiles.length || tiles.some(tile => !saved.cards.includes(tile.cardId))) return null
   return {id: crypto.randomUUID(), cards: chosen, tiles}
 }
 
@@ -800,24 +854,40 @@ export function matchPairCount(pool) {
 
 // Timed pairs game: every word and meaning is a tile, the clock starts on the first
 // pick and each wrong pair adds a second. Records are kept per board size.
-function MatchGame({ pool, records, personal, onRecord, onDone }) {
-  const [board, setBoard] = useState(() => dealBoard(pool))
+// A game left unfinished (`saved`) comes back as it was; its clock stood still while the learner
+// was away and runs again from the next pick. `onSave` keeps the game in progress, or null once
+// it is over or dealt anew.
+function MatchGame({ pool, saved, records, personal, onRecord, onSave, onDone }) {
+  const [resume] = useState(() => {
+    const restored = restoreBoard(saved, pool)
+    return restored ? {board: restored, matched: saved.matched.filter(id => restored.cards.some(card => card.id === id)), penalty: Math.max(0, Number(saved.penalty) || 0), elapsed: Math.max(0, Number(saved.elapsedMs) || 0)} : null
+  })
+  const [board, setBoard] = useState(() => resume?.board ?? dealBoard(pool))
   const [selected, setSelected] = useState(null)
-  const [matched, setMatched] = useState(() => new Set())
+  const [matched, setMatched] = useState(() => new Set(resume?.matched))
   const [wrong, setWrong] = useState([])
   const [startedAt, setStartedAt] = useState(null)
+  // Time played before this visit, counted again once the next pick starts the clock.
+  const [carried, setCarried] = useState(resume?.elapsed ?? 0)
   const [now, setNow] = useState(0)
-  const [penalty, setPenalty] = useState(0)
+  const [penalty, setPenalty] = useState(resume?.penalty ?? 0)
   const [penaltyFlash, setPenaltyFlash] = useState(0)
   const [finished, setFinished] = useState(null)
   const [saveState, setSaveState] = useState(null)
   const tileRefs = useRef(new Map())
   const resultHeading = useRef(null)
   const wrongTimer = useRef(null)
+  const snapshot = useRef(null)
   const pairs = board.cards.length
   const best = records.best.find(record => record.total === pairs)
   const bestMs = best ? best.durationMs ?? best.durationSeconds * 1000 : null
-  const elapsed = finished ? finished.durationMs : startedAt ? now - startedAt + penalty : 0
+  const elapsed = finished ? finished.durationMs : startedAt ? now - startedAt + penalty : carried + penalty
+  const resumed = Boolean(resume) && carried > 0 && !startedAt
+  const playing = !finished && (startedAt || carried > 0 || matched.size > 0)
+  snapshot.current = playing ? () => ({
+    v: 1, pool: cardSetKey(pool), cards: board.cards.map(card => card.id), tiles: board.tiles.map(tile => [tile.cardId, tile.side]),
+    matched: [...matched], penalty, elapsedMs: startedAt ? Date.now() - startedAt : carried,
+  }) : null
 
   useEffect(() => {
     if (!startedAt || finished) return
@@ -831,6 +901,26 @@ function MatchGame({ pool, records, personal, onRecord, onDone }) {
     if (finished) resultHeading.current?.focus({preventScroll: true})
   }, [finished])
 
+  // Kept after every pair and miss, and again with the time so far when the game is left: back to
+  // the modes, to another page, or by closing the tab.
+  useEffect(() => {
+    if (finished) onSave?.(null)
+    else if (snapshot.current) onSave?.(snapshot.current())
+  }, [finished, matched, penalty, startedAt]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    // A kept game whose cards have changed since cannot be laid out again; a new one is dealt.
+    if (saved && !resume) onSave?.(null)
+    const keep = () => { if (snapshot.current) onSave?.(snapshot.current()) }
+    const hidden = () => { if (document.visibilityState === 'hidden') keep() }
+    window.addEventListener('pagehide', keep)
+    document.addEventListener('visibilitychange', hidden)
+    return () => {
+      window.removeEventListener('pagehide', keep)
+      document.removeEventListener('visibilitychange', hidden)
+      keep()
+    }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
   function replay() {
     window.clearTimeout(wrongTimer.current)
     setBoard(dealBoard(pool))
@@ -838,13 +928,15 @@ function MatchGame({ pool, records, personal, onRecord, onDone }) {
     setMatched(new Set())
     setWrong([])
     setStartedAt(null)
+    setCarried(0)
     setPenalty(0)
     setFinished(null)
     setSaveState(null)
+    onSave?.(null)
   }
 
-  async function finish(time, misses) {
-    const durationMs = time - startedAt + misses * 1000
+  async function finish(time, start, misses) {
+    const durationMs = time - start + misses * 1000
     const result = {durationMs, misses, isBest: bestMs == null || durationMs < bestMs, previousBest: bestMs}
     setFinished(result)
     if (!personal) return
@@ -860,8 +952,9 @@ function MatchGame({ pool, records, personal, onRecord, onDone }) {
   function pick(tile) {
     if (finished || matched.has(tile.cardId) || wrong.length) return
     const time = Date.now()
+    const start = startedAt ?? time - carried
     if (!startedAt) {
-      setStartedAt(time)
+      setStartedAt(start)
       setNow(time)
     }
     if (!selected) return setSelected(tile)
@@ -872,7 +965,7 @@ function MatchGame({ pool, records, personal, onRecord, onDone }) {
       setMatched(next)
       setSelected(null)
       if (next.size === pairs) {
-        finish(time, penalty / 1000)
+        finish(time, start, penalty / 1000)
         return
       }
       if (tileRefs.current.get(tile.key) === document.activeElement || tileRefs.current.get(selected.key) === document.activeElement) {
@@ -911,8 +1004,10 @@ function MatchGame({ pool, records, personal, onRecord, onDone }) {
       </span>
       <span className="qb-fs-match-count">{matched.size} / {pairs}쌍</span>
       {bestMs != null && <span className="qb-fs-match-best"><Trophy size={15} /> 최고 {recordText(bestMs)}</span>}
+      {resumed && <button type="button" className="qb-action qb-fs-match-new" onClick={replay}><RotateCcw size={14} /> 새 게임</button>}
     </div>
-    <p className="qb-fs-match-hint" aria-live="polite">{wrong.length ? '짝이 아니에요. 1초가 더해졌어요.' : startedAt ? '앞면과 뒷면을 차례로 눌러 짝을 맞추세요.' : '카드를 누르면 시간이 흐르기 시작해요.'}</p>
+    <p className="qb-fs-match-hint" aria-live="polite">{wrong.length ? '짝이 아니에요. 1초가 더해졌어요.' : startedAt ? '앞면과 뒷면을 차례로 눌러 짝을 맞추세요.'
+      : resumed ? '하던 게임을 이어서 해요. 카드를 누르면 시간이 다시 흘러요.' : '카드를 누르면 시간이 흐르기 시작해요.'}</p>
     <div className="qb-fs-match-grid" data-size={board.tiles.length}>
       {board.tiles.map((tile, position) => {
         const done = matched.has(tile.cardId)
@@ -968,7 +1063,7 @@ function ResetDialog({family = 'memorize', label, count, round, busy, error, res
   </dialog>
 }
 
-export default function FlashcardStudy({ material, progress = [], modes: familyRows = [], loading = false, saveResult, resetStudy, notify, preview, api, route, header, footer, selectedIds, favoritesVersion = 0 }) {
+export default function FlashcardStudy({ material, progress = [], modes: familyRows = [], loading = false, saveResult, resetStudy, notify, preview, api, route, header, footer, selectedIds, favoritesVersion = 0, storageKey = null }) {
   const cards = material.cards ?? []
   const progressByCard = useMemo(() => new Map(progress.map((item) => [item.cardId, item])), [progress])
   const familyByCard = useMemo(() => {
@@ -1024,6 +1119,13 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
   const [testFinishedAt, setTestFinishedAt] = useState(null)
   const [saveState, setSaveState] = useState(null)
   const [saveRetry, setSaveRetry] = useState(0)
+  // A 테스트 or 매칭 game left unfinished in this deck, as kept in the browser.
+  const [savedTest, setSavedTest] = useState(null)
+  const [savedMatch, setSavedMatch] = useState(null)
+  const placeKey = storageKey && storageKey + ':place'
+  const testKey = storageKey && storageKey + ':test'
+  const matchKey = storageKey && storageKey + ':match'
+  const testSnapshot = useRef(null)
   const answerId = useId()
   const cardFace = useRef(null)
   const swipeWrap = useRef(null)
@@ -1074,6 +1176,8 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
   const activeCards = scope === 'favorites' ? favoriteCards : scope === 'weak' ? weakCards
     : scope === 'selected' ? selectedCards : activeSection != null ? sections[activeSection] : cards
   const dueCards = activeCards.filter(isDue)
+  const pausedTest = useMemo(() => resumableTest(savedTest, cards), [savedTest, cards])
+  const pausedLeft = pausedTest ? Math.ceil((pausedTest.limitSeconds * 1000 - pausedTest.elapsedMs) / 1000) : 0
   const activeLabel = scope !== 'all' ? scopeLabels[scope]
     : activeSection != null ? `${activeSection + 1}구간 · ${activeSection * preferences.sectionSize + 1}–${activeSection * preferences.sectionSize + activeCards.length}번` : '전체 카드'
   const currentResult = results.find(result => result.index === index)
@@ -1107,19 +1211,32 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
   }, [])
 
   useEffect(() => {
+    let sectionSize = defaultPreferences.sectionSize
     try {
       const saved = JSON.parse(window.localStorage.getItem(preferenceKey) || 'null')
-      if (saved) setPreferences({
-        present: PRESENTATIONS.some(([key]) => key === saved.present) ? saved.present : saved.startSide === 'back' ? 'back' : 'front',
-        shuffle: saved.shuffle === true,
-        autoplay: saved.autoplay === true,
-        retry: saved.retry !== false,
-        sectionSize: validSectionSize(saved.sectionSize) ? saved.sectionSize : defaultPreferences.sectionSize,
-      })
+      if (saved) {
+        sectionSize = validSectionSize(saved.sectionSize) ? saved.sectionSize : defaultPreferences.sectionSize
+        setPreferences({
+          present: PRESENTATIONS.some(([key]) => key === saved.present) ? saved.present : saved.startSide === 'back' ? 'back' : 'front',
+          shuffle: saved.shuffle === true,
+          autoplay: saved.autoplay === true,
+          retry: saved.retry !== false,
+          sectionSize,
+        })
+      }
     } catch {
       // Storage can be unavailable in a private browser session.
     }
-  }, [])
+    // The 구간 or 학습할 카드 open when the learner last left this deck (cards picked in the deck's
+    // card list, applied just below, still come first). A 구간 counts only with the same 구간 size.
+    const place = readStored(placeKey)
+    if (place && ['all', 'favorites', 'weak'].includes(place.scope)) {
+      setScope(place.scope)
+      if (place.scope === 'all' && Number.isInteger(place.section) && place.section >= 0 && place.sectionSize === sectionSize) setSection(place.section)
+    }
+    setSavedTest(readStored(testKey))
+    setSavedMatch(readStored(matchKey))
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!selectedIds?.length) {
@@ -1150,6 +1267,22 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
       if (root.dataset.qbFocus === 'study') delete root.dataset.qbFocus
     }
   }, [studying])
+
+  function choosePlace(nextScope, nextSection) {
+    setScope(nextScope)
+    setSection(nextSection)
+    if (nextScope !== 'selected') writeStored(placeKey, {scope: nextScope, section: nextSection, sectionSize: preferences.sectionSize})
+  }
+
+  function storeTest(value) {
+    setSavedTest(value)
+    writeStored(testKey, value)
+  }
+
+  function storeMatch(value) {
+    setSavedMatch(value)
+    writeStored(matchKey, value)
+  }
 
   function changePreferences(change) {
     const next = {...preferences, ...change}
@@ -1198,6 +1331,32 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
     const handle = window.setInterval(tick, 250)
     return () => window.clearInterval(handle)
   }, [mode, testFinishedAt, testRun])
+
+  // A 테스트 under way is kept after every answer, and again with the time used so far whenever it
+  // is left (back to the modes, another page, a closed tab). Its clock stands still until it is
+  // taken up again. Once it ends, by the last answer or the time running out, it is let go.
+  testSnapshot.current = mode === 'test' && testRun && !testFinishedAt && index < queue.length ? () => ({
+    v: 1, id: testRun.id, label: testRun.label, limitSeconds: testRun.limitSeconds, answerSide: testRun.answerSide, present,
+    elapsedMs: Math.min(Math.max(0, Date.now() - testRun.startedAt), testRun.limitSeconds * 1000),
+    queue: queue.map(card => card.id), index,
+    results: results.map(result => ({index: result.index, cardId: result.card.id, correct: result.correct, answer: result.answer ?? '', rating: result.rating})),
+  }) : null
+  useEffect(() => {
+    if (mode !== 'test' || !testRun) return
+    if (testSnapshot.current) storeTest(testSnapshot.current())
+    else storeTest(null)
+  }, [index, mode, results, testFinishedAt, testRun]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const keep = () => { if (testSnapshot.current) writeStored(testKey, testSnapshot.current()) }
+    const hidden = () => { if (document.visibilityState === 'hidden') keep() }
+    window.addEventListener('pagehide', keep)
+    document.addEventListener('visibilitychange', hidden)
+    return () => {
+      window.removeEventListener('pagehide', keep)
+      document.removeEventListener('visibilitychange', hidden)
+      keep()
+    }
+  }, [testKey])
 
   useEffect(() => {
     if (!personalApi || mode !== 'test' || !testRun || !testFinishedAt || !finished || queue.length === 0) return
@@ -1310,7 +1469,9 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
       if (family) setCycle(nextCycle)
       if (family && !subset) setSkippedCount(skipped)
       if (nextMode === 'match') {
-        setMatchPool({id: crypto.randomUUID(), cards: eligible})
+        // A game left unfinished on these same cards goes on where it stopped.
+        const saved = savedMatch?.v === 1 && savedMatch.pool === cardSetKey(eligible) ? savedMatch : null
+        setMatchPool({id: crypto.randomUUID(), cards: eligible, saved})
         return
       }
       const shuffleDeck = nextMode === 'test' || preferences.shuffle
@@ -1318,7 +1479,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
       if (nextMode === 'test') {
         const startedAt = Date.now()
         const limitSeconds = minutes * 60
-        setTestRun({id: crypto.randomUUID(), startedAt, deadline: startedAt + limitSeconds * 1000, limitSeconds, answerSide: otherSide(side)})
+        setTestRun({id: crypto.randomUUID(), startedAt, deadline: startedAt + limitSeconds * 1000, limitSeconds, answerSide: otherSide(side), label: activeLabel})
         setTestRemaining(limitSeconds)
         setTestFinishedAt(null)
         setSaveState(null)
@@ -1332,6 +1493,34 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
       setBestStreak(0)
       setCardDirection('start')
       prepareCard(items[0], nextMode)
+    })
+  }
+
+  // Takes up a paused 테스트 at the question it stopped on, with the time it had left and the
+  // 학습 방법 it was asked in.
+  function resumeTest() {
+    const saved = pausedTest
+    if (!saved || busy) return
+    const byId = new Map(cards.map(card => [card.id, card]))
+    const items = saved.queue.map(id => byId.get(id))
+    const presentation = PRESENTATIONS.some(([key]) => key === saved.present) && (saved.present !== 'example' || exampleCount) ? saved.present : present
+    transitionMode('test', () => {
+      const startedAt = Date.now() - saved.elapsedMs
+      setTestRun({id: saved.id, startedAt, deadline: startedAt + saved.limitSeconds * 1000, limitSeconds: saved.limitSeconds,
+        answerSide: saved.answerSide === 'front' ? 'front' : 'back', label: saved.label})
+      setTestRemaining(Math.ceil((saved.limitSeconds * 1000 - saved.elapsedMs) / 1000))
+      setTestFinishedAt(null)
+      setSaveState(null)
+      if (presentation !== present) changePreferences({present: presentation})
+      setQueue(items)
+      setResults(saved.results.map(result => ({index: result.index, card: byId.get(result.cardId), correct: Boolean(result.correct), answer: result.answer, rating: result.rating})))
+      setIndex(saved.index)
+      setRound(1)
+      setRoundTotal(items.length)
+      setStreak(0)
+      setBestStreak(0)
+      setCardDirection('start')
+      prepareCard(items[saved.index], 'test', presentation)
     })
   }
 
@@ -1594,10 +1783,12 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
   }
 
   function exit() {
-    if (mode === 'test' && !finished && !window.confirm('테스트를 중단할까요? 중단하면 테스트 점수는 기록되지 않습니다.')) return
+    const pausing = testSnapshot.current
+    if (pausing) storeTest(pausing())
     if ('speechSynthesis' in window) window.speechSynthesis.cancel()
     stopAutoAdvance()
     transitionMode(null)
+    if (pausing) notify('테스트를 멈췄어요. 테스트를 다시 누르면 남은 시간부터 이어서 풀 수 있어요.')
   }
 
   async function recordMatch({cardIds, durationMs}) {
@@ -1621,6 +1812,9 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
   const familyPercent = (family) => !passNow[family].total ? 0 : Math.round(100 * passNow[family].done / passNow[family].total)
   const pairCount = mode ? 0 : matchPairCount(activeCards)
   const bestMatch = history.matches.best.find(record => record.total === pairCount)
+  // The 매칭 game left unfinished on the cards being studied, which 매칭 picks up again.
+  const matchWaiting = !mode && savedMatch?.v === 1 && Array.isArray(savedMatch.matched) && Array.isArray(savedMatch.cards)
+    && savedMatch.pool === cardSetKey(activeCards) ? savedMatch : null
   const lastTest = history.sessions[0]
 
   function modeDisabled(key) {
@@ -1646,7 +1840,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
             goal={material.studyGoal} deckMastered={deckMastered} preview={preview} loading={loading} />
           {!!cards.length && <div className="qb-fs-toolbar">
             {scopes.length > 1 && <div className="qb-fs-scopes" role="group" aria-label="학습할 카드">
-              {scopes.map(key => <button type="button" className="qb-action" key={key} aria-pressed={scope === key} onClick={() => { setScope(key); setSection(null) }}>
+              {scopes.map(key => <button type="button" className="qb-action" key={key} aria-pressed={scope === key} onClick={() => choosePlace(key, null)}>
                 {key === 'favorites' && <Star size={15} />} {scopeLabels[key]} <span>{scopeCounts[key]}</span>
               </button>)}
             </div>}
@@ -1655,18 +1849,19 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
           {!cards.length && <p className="qb-empty">아직 학습할 카드가 없습니다.</p>}
           {!!cards.length && !activeCards.length && <p className="qb-empty">{scope === 'favorites' ? '구간을 펼친 카드 목록이나 학습 중에 별표를 눌러 즐겨찾기에 담을 수 있습니다.' : '틀렸거나 어렵다고 표시한 카드가 여기에 모입니다.'}</p>}
           {sections.length > 0 && <SectionList groups={sections} size={preferences.sectionSize} total={cards.length} active={activeSection}
-            onSelect={setSection} onSize={(size) => changePreferences({sectionSize: size})} familyByCard={familyByCard} progressByCard={progressByCard}
+            onSelect={(place) => choosePlace('all', place)} onSize={(size) => changePreferences({sectionSize: size})} familyByCard={familyByCard} progressByCard={progressByCard}
             favorites={favorites} canStar={Boolean(personalApi)} starSaving={starSaving} onStar={toggleFavorite} notify={notify} preview={preview} loading={loading} />}
           {!!cards.length && <PracticeSettings value={preferences} onChange={changePreferences} />}
           {!!activeCards.length && <ModeBar
             label={scope !== 'all' ? scopeLabels[scope] : activeSection != null ? `${activeSection + 1}구간` : '전체 카드'}
             count={activeCards.length}
-            onClear={scope === 'all' && activeSection != null ? () => setSection(null) : null}
+            onClear={scope === 'all' && activeSection != null ? () => choosePlace('all', null) : null}
             percentOf={(family) => preview || loading ? null : familyPercent(family)}
             roundOf={(family) => passNow[family].round}
-            meta={(key) => key === 'match' ? (bestMatch ? `최고 ${recordText(bestMatch.durationMs ?? bestMatch.durationSeconds * 1000)}` : pairCount >= 2 ? `${pairCount}쌍` : '')
+            meta={(key) => key === 'match' ? (matchWaiting ? `이어서 ${matchWaiting.matched.length}/${matchWaiting.cards.length}쌍`
+                : bestMatch ? `최고 ${recordText(bestMatch.durationMs ?? bestMatch.durationSeconds * 1000)}` : pairCount >= 2 ? `${pairCount}쌍` : '')
               : key === 'review' ? (loading || preview ? '' : dueCards.length ? `${dueCards.length}개` : '없음')
-              : key === 'test' ? (lastTest ? `최근 ${Math.round(100 * lastTest.correct / lastTest.total)}점` : `${activeCards.length}문제`) : ''}
+              : key === 'test' ? (pausedTest ? `이어서 ${timeText(pausedLeft)}` : lastTest ? `최근 ${Math.round(100 * lastTest.correct / lastTest.total)}점` : `${activeCards.length}문제`) : ''}
             disabled={modeDisabled}
             reason={(key) => key === 'multiple' && !choiceReady ? '서로 다른 정답을 가진 비교 카드가 필요해요.'
               : key === 'match' && pairCount < 2 ? '카드 2장 이상 필요해요.'
@@ -1725,21 +1920,27 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
       <div className="qb-fs-scene" ref={modeStage} key={mode}>
         {mode === 'test-setup' ? (
           <form className="qb-study-prompt qb-fs-test-setup" onSubmit={event => {event.preventDefault(); start('test')}}>
+            {pausedTest && <div className="qb-fs-test-resume" role="group" aria-labelledby={answerId + '-resume'}>
+              <strong id={answerId + '-resume'}>풀던 테스트가 있어요</strong>
+              <span>{pausedTest.label ? pausedTest.label + ' · ' : ''}{pausedTest.index} / {pausedTest.queue.length}문제 풀었어요 · 남은 시간 {timeText(pausedLeft)}</span>
+              <button type="button" className="qb-action qb-primary" disabled={busy} onClick={resumeTest} autoFocus>이어서 풀기 <ArrowRight size={15} /></button>
+              <small>새로 시작하면 풀던 테스트는 지워져요.</small>
+            </div>}
             <Clock3 size={24} />
-            <h3>테스트 시작</h3>
+            <h3>{pausedTest ? '새 테스트' : '테스트 시작'}</h3>
             <p>{activeLabel} · 카드 {activeCards.length}개 · {PRESENTATIONS.find(([key]) => key === present)[1]}</p>
             <PresentPicker value={present} exampleCount={exampleCount} total={cards.length} onChange={changePresent} />
             <label htmlFor={answerId}>제한 시간</label>
             <select id={answerId} className="qb-input" value={minutes} onChange={event => setMinutes(Number(event.target.value))}>
               {[1, 3, 5, 10, 15, 30].map(value => <option key={value} value={value}>{value}분</option>)}
             </select>
-            <button type="submit" className="qb-action qb-primary" disabled={busy}>테스트 시작 <ArrowRight size={15} /></button>
+            <button type="submit" className={'qb-action' + (pausedTest ? '' : ' qb-primary')} disabled={busy}>{pausedTest ? '새로 시작' : '테스트 시작'} <ArrowRight size={15} /></button>
           </form>
         ) : mode === 'match' ? (
           <>
             <div className="qb-study-progress"><div><strong>{MODES.match.label}</strong><span>{activeLabel}</span></div></div>
-            <MatchGame key={matchPool.id} pool={matchPool.cards} records={history.matches} personal={Boolean(personalApi)}
-              onRecord={recordMatch} onDone={() => transitionMode(null)} />
+            <MatchGame key={matchPool.id} pool={matchPool.cards} saved={matchPool.saved} records={history.matches} personal={Boolean(personalApi)}
+              onRecord={recordMatch} onSave={storeMatch} onDone={() => transitionMode(null)} />
           </>
         ) : (
           <>

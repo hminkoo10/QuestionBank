@@ -754,6 +754,17 @@ html[data-qb-focus='study'] .qb-app .qb-main { padding-top: clamp(18px, 3vw, 34p
 .qb-fs-test-setup label { font-weight: 670; }
 .qb-study .qb-fs-test-setup > select { width: min(180px, 100%); }
 .qb-study .qb-fs-test-setup p, .qb-study .qb-fs-save-state { margin: 0; color: var(--muted); font-size: 13px; }
+/* A 테스트 left unfinished: taken up again from the setup, above starting a new one. */
+.qb-fs-test-resume {
+  display: grid; justify-items: center; gap: 8px;
+  width: min(440px, 100%); margin-bottom: 10px; padding: 16px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 7%, var(--paper));
+  text-align: center; word-break: keep-all;
+}
+.qb-fs-test-resume > strong { font-size: 15.5px; }
+.qb-fs-test-resume > span { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.qb-fs-test-resume > small { color: var(--muted); font-size: 12px; }
 .qb-study kbd {
   padding: 1px 5px;
   border: 1px solid currentColor;
@@ -821,6 +832,8 @@ html[data-qb-focus='study'] .qb-app .qb-main { padding-top: clamp(18px, 3vw, 34p
 .qb-fs-match-time { position: relative; display: inline-flex; align-items: center; gap: 6px; color: var(--accent); font-size: 22px; font-weight: 780; font-variant-numeric: tabular-nums; letter-spacing: -.02em; min-width: 104px; }
 .qb-fs-match-count { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .qb-fs-match-best { display: inline-flex; align-items: center; gap: 5px; margin-inline-start: auto; color: #b35a1f; font-size: 13px; font-weight: 680; font-variant-numeric: tabular-nums; }
+.qb-fs-match-bar .qb-fs-match-new { min-height: 32px; margin-inline-start: auto; padding: 0 11px; font-size: 13px; }
+.qb-fs-match-bar .qb-fs-match-best + .qb-fs-match-new { margin-inline-start: 0; }
 .qb-fs-penalty {
   position: absolute; left: 24px; bottom: 100%;
   color: var(--qb-bad); font-weight: 800; font-size: 14px;
