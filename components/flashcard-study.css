@@ -699,6 +699,23 @@ html[data-qb-focus='study'] .qb-app .qb-main { padding-top: clamp(18px, 3vw, 34p
 .qb-study .qb-study-choices .qb-action[data-state='right'] { opacity: 1; color: var(--qb-good); background: var(--qb-good-soft); border-color: var(--qb-good); animation: qb-fs-pop .36s var(--qb-ease-spring, ease) both; }
 .qb-study .qb-study-choices .qb-action[data-state='wrong'] { opacity: 1; color: var(--qb-bad); background: var(--qb-bad-soft); border-color: var(--qb-bad); animation: qb-fs-shake .42s ease both; }
 .qb-study .qb-study-choices .qb-action[data-state='dim'] { opacity: .45; }
+/* After a miss each wrong choice shows its own card's other face, so the dimmed ones stay readable. */
+.qb-study .qb-study-choices[data-paired] .qb-action[data-state='dim'] { opacity: .72; }
+.qb-study-choice-pair {
+  flex: 0 1 auto;
+  max-width: 48%;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: right;
+  overflow-wrap: anywhere;
+  animation: qb-fade-in .24s ease both;
+}
+.qb-study .qb-study-choices .qb-action[data-state='wrong'] .qb-study-choice-pair { color: color-mix(in srgb, var(--qb-bad) 72%, var(--muted)); }
+.qb-fs-feedback-text { display: grid; gap: 3px; min-width: 0; }
+.qb-fs-typed-pair { color: var(--muted); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+.qb-fs-typed-pair b { color: var(--ink); font-weight: 650; }
 .qb-study .qb-input[data-state='right'] { border-color: var(--qb-good); background: var(--qb-good-soft); }
 .qb-study .qb-input[data-state='wrong'] { border-color: var(--qb-bad); background: var(--qb-bad-soft); animation: qb-fs-shake .42s ease both; }
 .qb-study .qb-spell-answer { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; font-size: 20px; font-weight: 700; }

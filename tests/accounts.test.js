@@ -128,6 +128,30 @@ test('account lifecycle, class access, ownership, requests, and invitations', { 
     const teacherUser = await requireUser(new Request('https://qbank.test', { headers: { cookie: teacherCookie } }));
     assert.equal(teacherUser.credentialEpoch, 1);
 
+    // 최근 접속: a signed-in request stamps the account, at most every five minutes, and the
+    // admin's account list puts sign-up requests first, then the most recently active accounts.
+    const seenOf = async username => (await query('SELECT last_seen_at FROM users WHERE username = lower($1)', [username])).rows[0].last_seen_at;
+    await query("UPDATE users SET last_seen_at = now() - interval '2 hours' WHERE username = lower($1)", [student.username]);
+    await call('auth/me', { cookie: studentCookie });
+    assert.ok(Date.now() - (await seenOf(student.username)).getTime() < 60_000, 'a request after a while stamps 최근 접속');
+    await query("UPDATE users SET last_seen_at = now() - interval '2 minutes' WHERE username = lower($1)", [student.username]);
+    const recentlySeen = await seenOf(student.username);
+    await call('auth/me', { cookie: studentCookie });
+    assert.deepEqual(await seenOf(student.username), recentlySeen, 'requests close together write once');
+    await query("UPDATE users SET last_seen_at = now() - interval '1 day' WHERE username = $1", [teacher.username]);
+    await query("UPDATE users SET status = 'pending' WHERE username = $1", [rejected.username]);
+    const listed = (await call('admin/users', { cookie: adminCookie })).body.users;
+    assert.equal(listed[0].username, rejected.username, 'a sign-up request waiting for approval stays first');
+    const byRecency = listed.slice(1);
+    const order = username => byRecency.findIndex(row => row.username === username.toLowerCase());
+    assert.ok(order(admin.username) < order(teacher.username) && order(student.username) < order(teacher.username));
+    assert.equal(byRecency.find(row => row.username === extraStudent.username).lastSeenAt, null);
+    assert.ok(order(teacher.username) < order(extraStudent.username), 'accounts never used come last');
+    const stamps = byRecency.map(row => row.lastSeenAt && new Date(row.lastSeenAt).getTime());
+    assert.ok(stamps.every((value, place) => place === 0 || value === null || (stamps[place - 1] !== null && stamps[place - 1] >= value)),
+      '최근 접속 순: ' + JSON.stringify(byRecency.map(row => [row.username, row.lastSeenAt])));
+    await query("UPDATE users SET status = 'rejected' WHERE username = $1", [rejected.username]);
+
     const { body: { class: classroom } } = await call('classes', { cookie: adminCookie, method: 'POST', input: {
       name: '수학 실전반', visibility: 'public',
     }, status: 201 });

@@ -235,6 +235,7 @@ fieldset { min-width: 0; }
 .qb-table :is(th, td) { white-space: nowrap; }
 .qb-table td small { white-space: normal; }
 .qb-status { white-space: nowrap; }
+.qb-last-seen { color: var(--muted); font-size: 13px; white-space: nowrap; }
 .qb-table tr[data-open] > td { border-bottom-color: transparent; background: var(--accent-soft, #eef3fa); }
 .qb-table .qb-row-panel > td { padding: 4px 8px 12px; white-space: normal; background: var(--accent-soft, #eef3fa); }
 .qb-table .qb-row-panel .qb-reset { margin-top: 4px; }
