@@ -5,6 +5,7 @@ import { query, HttpError } from '../../../lib/db.js';
 import { routes as examsRoutes } from '../../../lib/exams.js';
 import { routes as materialsRoutes } from '../../../lib/materials.js';
 import { routes as mcpRoutes } from '../../../lib/mcp.js';
+import { routes as noticeRoutes } from '../../../lib/site-notices.js';
 import { storageQuotaError } from '../../../lib/storage-quota.js';
 
 export const runtime = 'nodejs';
@@ -36,7 +37,7 @@ async function handle(request, context) {
       if (origin !== expectedOrigin) throw new HttpError(403, '허용되지 않은 요청입니다.');
     }
 
-    for (const route of [mcpRoutes, assistantRoutes, aiLogRoutes, examsRoutes, materialsRoutes, accountsRoutes]) {
+    for (const route of [mcpRoutes, assistantRoutes, aiLogRoutes, noticeRoutes, examsRoutes, materialsRoutes, accountsRoutes]) {
       const response = await route(ctx, parts);
       if (response) {
         response.headers.set('Cache-Control', 'no-store');

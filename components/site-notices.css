@@ -1,0 +1,100 @@
+/* 관리자 공지: the board at the top of 내 클래스 and the administrators' editor. */
+.qb-notices { display: grid; gap: 10px; margin-bottom: 20px; }
+.qb-notice {
+  --notice: var(--accent);
+  --notice-soft: var(--accent-soft);
+  position: relative;
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 14px;
+  padding: 15px 50px 15px 16px; border: 1px solid color-mix(in srgb, var(--notice) 22%, var(--line));
+  border-radius: 12px; background: linear-gradient(100deg, var(--notice-soft) 0%, var(--paper) 72%);
+  box-shadow: inset 4px 0 0 var(--notice);
+  animation: qb-notice-in 380ms cubic-bezier(.2, .9, .3, 1) both; animation-delay: calc(var(--i, 0) * 70ms);
+}
+.qb-notice[data-important] { --notice: #b42318; --notice-soft: #fdeeec; }
+.qb-notice-icon {
+  display: grid; place-items: center; width: 38px; height: 38px; border-radius: 10px;
+  background: var(--notice); color: #fff;
+}
+.qb-notice[data-important] .qb-notice-icon { animation: qb-notice-ring 2.4s ease-in-out .5s 2; }
+.qb-notice-text { min-width: 0; }
+.qb-notice-kicker { margin: 1px 0 3px; color: var(--notice); font-size: 12px; font-weight: 700; letter-spacing: .02em; }
+.qb-notice-kicker time { color: var(--muted); font-weight: 500; }
+.qb-notice h2 { margin: 0; color: var(--ink); font-size: 16.5px; font-weight: 700; letter-spacing: -.03em; line-height: 1.4; word-break: keep-all; overflow-wrap: anywhere; }
+.qb-notice-body {
+  margin-top: 5px; color: #3b4250; font-size: 14px; line-height: 1.6;
+  white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere;
+}
+.qb-notice-body[data-clamped] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.qb-notice-body a { color: var(--notice); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.qb-notice-more, .qb-notice-all {
+  display: inline-flex; align-items: center; gap: 3px; margin-top: 5px; padding: 2px 0;
+  border: 0; background: none; color: var(--notice); font: inherit; font-size: 13px; font-weight: 650; cursor: pointer;
+}
+.qb-notice-all { justify-self: start; margin: 0 0 0 4px; color: var(--muted); }
+.qb-notice-more:hover, .qb-notice-all:hover { text-decoration: underline; }
+.qb-notice-close {
+  position: absolute; top: 10px; right: 10px; display: grid; place-items: center; width: 30px; height: 30px;
+  border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer;
+}
+.qb-notice-close:hover { background: color-mix(in srgb, var(--notice) 10%, transparent); color: var(--ink); }
+
+@keyframes qb-notice-in { from { opacity: 0; transform: translateY(-8px); } }
+@keyframes qb-notice-ring {
+  0%, 40%, 100% { transform: rotate(0); }
+  8% { transform: rotate(-13deg); } 16% { transform: rotate(11deg); } 24% { transform: rotate(-7deg); } 32% { transform: rotate(4deg); }
+}
+html[data-motion=reduce] .qb-notice { animation-name: qb-fade-in; animation-duration: .2s; animation-delay: 0s; }
+html[data-motion=reduce] .qb-notice-icon { animation: none !important; }
+
+@media (max-width: 640px) {
+  .qb-notice { gap: 11px; padding: 13px 44px 13px 14px; }
+  .qb-notice-icon { width: 30px; height: 30px; border-radius: 8px; }
+  .qb-notice-icon svg { width: 16px; height: 16px; }
+  .qb-notice h2 { font-size: 15.5px; }
+}
+
+/* The editor on the 관리 page. */
+.qb-notice-admin { margin-bottom: 14px; }
+.qb-notice-admin > header h2 { display: inline-flex; align-items: center; gap: 7px; }
+.qb-notice-admin > header h2 svg { color: var(--accent); }
+.qb-notice-form { max-width: 680px; margin-bottom: 22px; }
+.qb-notice-form label small { color: var(--muted); font-weight: 400; }
+.qb-notice-form textarea { resize: vertical; min-height: 96px; }
+.qb-notice-editing {
+  display: flex; align-items: center; gap: 6px; margin: 0; padding: 8px 11px; border-radius: 8px;
+  background: #fbf0dc; color: #75561e; font-size: 13px; font-weight: 600;
+}
+.qb-notice-options { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: end; gap: 12px; }
+.qb-form .qb-notice-check {
+  grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 10px; padding: 11px 12px;
+  border: 1px solid var(--line); border-radius: 10px; font-weight: 400; cursor: pointer; transition: border-color .15s ease, background .15s ease;
+}
+.qb-form .qb-notice-check:has(input:checked) { border-color: #d9a39d; background: #fdeeec; }
+.qb-form .qb-notice-check input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: #b42318; }
+.qb-notice-check b { display: block; font-weight: 700; }
+.qb-notice-check small { display: block; margin-top: 2px; font-size: 12.5px; }
+.qb-notice-end-row { display: flex; align-items: center; gap: 6px; }
+.qb-notice-end-row input { min-width: 0; flex: 1; }
+.qb-notice-preview { display: grid; gap: 6px; }
+.qb-notice-preview > span { color: var(--muted); font-size: 12px; font-weight: 650; }
+.qb-notice-preview .qb-notice { padding-right: 16px; animation: none; }
+.qb-notice-list-title { margin: 0 0 8px; font-size: 15px; font-weight: 700; }
+.qb-notice-none { margin: 0; color: var(--muted); font-size: 14px; }
+.qb-notice-list { display: grid; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.qb-notice-list li {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px;
+  padding: 11px 4px; border-bottom: 1px solid var(--line);
+}
+.qb-notice-list li[data-editing] { background: #fffaf0; }
+.qb-notice-list-text { display: grid; gap: 3px; min-width: 0; flex: 1 1 260px; }
+.qb-notice-list-text p { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
+.qb-notice-list-text b { min-width: 0; overflow-wrap: anywhere; }
+.qb-notice-list-text small { color: var(--muted); font-size: 12.5px; }
+.qb-notice-important-chip { background: #fdeeec; color: #b42318; }
+.qb-notice-list-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.qb-notice-list-actions .qb-button { display: inline-flex; align-items: center; gap: 4px; }
+.qb-button.qb-notice-danger { border-color: #b42318; background: #b42318; color: #fff; }
+
+@media (max-width: 640px) {
+  .qb-notice-options { grid-template-columns: minmax(0, 1fr); }
+}
