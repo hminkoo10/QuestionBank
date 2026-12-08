@@ -1,12 +1,17 @@
 // The AI helper's answers: short markdown (paragraphs, lists, headings, tables, quotes, code)
 // with ==highlighter== marks, read into blocks for AiMarkdown.jsx. Read while the answer
 // streams, so an unclosed block simply runs to the end of the text.
-// Two more things come from what the AI can do on the student's screen (lib/ai-assistant.js,
-// siteTools): ```퀴즈 blocks, 확인 문제 answered in the chat, and [[보기:…]]-style buttons.
+// More comes from what the AI can do on the student's screen (lib/ai-assistant.js, siteTools):
+// ```퀴즈 blocks, 확인 문제 answered in the chat; ```그래프 blocks, drawn as the exam draws its
+// graphs; ```흐름 blocks, steps joined by arrows; and [[보기:…]]-style buttons.
+
+import {graphSvg, parseGraph} from "../lib/exam-graph.js";
 
 const itemPattern = /^(\s*)([-*+•]|\d{1,3}[.)])\s+(.*)$/;
 const fencePattern = /^\s*(```|~~~)\s*([^\s`~]*)/;
-const quizFence = info => /^(퀴즈|quiz)$/i.test(info);
+// What a fence's info string makes of it: a quiz, a graph, a flow chart, or else code.
+const drawnFences = [[/^(퀴즈|quiz)$/i, "quiz"], [/^(그래프|graph)$/i, "graph"], [/^(흐름|흐름도|flow)$/i, "flow"]];
+const fenceType = info => drawnFences.find(([pattern]) => pattern.test(info))?.[1] ?? "code";
 const headingPattern = /^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/;
 const rulePattern = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 const tableRow = line => /^\s*\|/.test(line);
@@ -81,10 +86,11 @@ export function parseBlocks(lines, depth = 0) {
       const body = [];
       index += 1;
       while (index < lines.length && !lines[index].trim().startsWith(fence[1])) body.push(lines[index++]);
-      // Still streaming while the closing fence has not come: a 확인 문제 waits for all of it.
+      // Still streaming while the closing fence has not come: a 확인 문제 or a graph waits for all of it.
       const closed = index < lines.length;
       index += 1;
-      blocks.push(quizFence(fence[2]) ? {type: "quiz", text: body.join("\n"), closed} : {type: "code", text: body.join("\n")});
+      const type = fenceType(fence[2]);
+      blocks.push(type === "code" ? {type, text: body.join("\n")} : {type, text: body.join("\n"), closed});
       continue;
     }
     const heading = headingPattern.exec(line);
@@ -193,6 +199,34 @@ export function parseQuiz(text) {
     question: prompt, choices, correct, answers, explanation: explanation.join("\n").trim(),
     valid: Boolean(prompt) && (choices.length ? choices.length >= 2 && correct.length > 0 : answers.length > 0),
   };
+}
+
+// A ```그래프 block as SVG, in the exam's graph markup (lib/exam-graph.js); null when no line of
+// it could be read. Lines it cannot read are left out, and $ around a formula is dropped, since
+// the AI writes its math that way everywhere else.
+export function answerGraph(text) {
+  try {
+    const graph = parseGraph(String(text ?? "").replace(/\$/g, ""));
+    return graph.items.length ? graphSvg(graph) : null;
+  } catch {
+    return null;
+  }
+}
+
+// The steps of a ```흐름 block: one a line, or several on a line joined by →. A step may start with
+// a short name ("원인: …"), and list markers or arrows in front of it are dropped.
+const flowMarker = /^\s*(?:[-*•▶➜⇒→]|\d{1,2}[.)]|[\u2460-\u2473])\s*/;
+const flowName = /^([^\d$:：]{1,12}?)\s*[:：]\s+(\S.*)$/;
+export function flowSteps(text) {
+  return String(text ?? "").split("\n")
+    .flatMap(line => line.split(/\s+(?:→|->|⇒|➜)\s+/))
+    .map(step => step.replace(flowMarker, "").trim())
+    .filter(Boolean)
+    .slice(0, 12)
+    .map(step => {
+      const named = flowName.exec(step);
+      return named ? {name: named[1].trim(), text: named[2]} : {name: "", text: step};
+    });
 }
 
 // Buttons the AI puts in its answer: [[보기:인용]] points at text on the page, [[문항:3]] moves to

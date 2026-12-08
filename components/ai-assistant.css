@@ -115,10 +115,13 @@
 .qb-ai-message .qb-ai-md pre code { padding: 0; background: none; font-size: inherit; }
 .qb-ai-message .qb-ai-md blockquote { margin: 6px 0 9px; padding: 7px 11px; border-left: 3px solid var(--accent); border-radius: 0 7px 7px 0; background: var(--accent-soft); }
 .qb-ai-message .qb-ai-md hr { margin: 10px 0; border: 0; border-top: 1px solid var(--line); }
-.qb-ai-md-table { margin: 6px 0 9px; overflow-x: auto; }
-.qb-ai-message .qb-ai-md table { border-collapse: collapse; font-size: 13px; line-height: 1.45; }
-.qb-ai-message .qb-ai-md :is(th, td) { padding: 5px 9px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
-.qb-ai-message .qb-ai-md th { background: #f2f4f7; font-weight: 700; }
+.qb-ai-md-table { margin: 8px 0 10px; overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
+/* Cells keep a few letters' width, so a narrow chat scrolls a wide table instead of breaking words. */
+.qb-ai-message .qb-ai-md table { width: 100%; border-collapse: collapse; border-style: hidden; font-size: 13px; line-height: 1.45; }
+.qb-ai-message .qb-ai-md :is(th, td) { min-width: 3.2em; padding: 6px 10px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+.qb-ai-message .qb-ai-md th { background: var(--accent-soft); color: var(--accent-strong); font-weight: 720; white-space: nowrap; }
+.qb-ai-message .qb-ai-md tbody tr:nth-child(even) td { background: #f8f9fb; }
+.qb-ai-message .qb-ai-md tbody td:first-child { font-weight: 650; }
 .qb-ai-message .qb-ai-md .katex-display { margin: .4em 0; overflow-x: auto; overflow-y: hidden; }
 
 /* Buttons in an answer: point at the page, move to a question, read aloud, pick cards. */
@@ -182,6 +185,30 @@
 .qb-ai-quiz-next { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .qb-ai-quiz-next button { padding: 0 10px; background: var(--paper); color: var(--accent-strong); }
 .qb-ai-quiz-next button:hover:not(:disabled) { background: var(--accent-soft); }
+
+/* A graph drawn as on the exam paper, and a flow chart of steps joined by arrows. */
+.qb-ai-graph { margin: 8px 0 10px; padding: 10px 8px 6px; border: 1px solid var(--line); border-radius: 12px; background: #fff; color: #1b1f27; line-height: 1; text-align: center; }
+.qb-ai-graph > svg { display: inline-block; max-width: 100%; height: auto; font-size: 15px; --qb-graph-paper: #fff; }
+.qb-ai-graph text { -webkit-user-select: none; user-select: none; }
+.qb-ai-figure-pending { display: flex; align-items: center; gap: 6px; margin: 8px 0 10px; padding: 11px 12px; border: 1px dashed var(--line); border-radius: 12px; color: var(--muted); font-size: 13px; }
+.qb-ai-message .qb-ai-md .qb-ai-flow { display: grid; gap: 22px; margin: 8px 0 10px; padding: 0; list-style: none; counter-reset: qb-ai-flow; }
+.qb-ai-message .qb-ai-md .qb-ai-flow > li {
+  position: relative; display: grid; gap: 2px; margin: 0; padding: 8px 12px 8px 40px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--line)); border-radius: 10px;
+  background: var(--accent-soft); line-height: 1.5; counter-increment: qb-ai-flow;
+}
+.qb-ai-flow > li::before {
+  content: counter(qb-ai-flow); position: absolute; top: 50%; left: 11px; display: grid; place-items: center;
+  width: 20px; height: 20px; margin-top: -10px; border-radius: 50%; background: var(--accent); color: #fff;
+  font-size: 11.5px; font-weight: 760; font-variant-numeric: tabular-nums;
+}
+/* The arrow down to the next step: a short line and its head. */
+.qb-ai-flow > li + li::after {
+  content: ""; position: absolute; top: -20px; left: 50%; width: 12px; height: 18px; margin-left: -6px;
+  background: linear-gradient(var(--accent), var(--accent)) center top / 2px 12px no-repeat,
+    conic-gradient(from -45deg at 50% 100%, var(--accent) 90deg, transparent 0) center bottom / 12px 6px no-repeat;
+}
+.qb-ai-flow-name { color: var(--accent-strong); font-size: 12px; font-weight: 760; }
 
 /* The words an answer points at, on the page itself. */
 ::highlight(qb-ai-point) { background-color: #ffe066; color: inherit; }

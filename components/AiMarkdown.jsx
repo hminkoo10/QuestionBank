@@ -1,13 +1,14 @@
 "use client";
 
-import {createContext, useContext, useState} from "react";
-import {ArrowRight, BookOpen, Check, CircleHelp, MapPin, Star, Volume2, X} from "lucide-react";
+import {createContext, useContext, useMemo, useState} from "react";
+import {ArrowRight, BookOpen, ChartSpline, Check, CircleHelp, MapPin, Star, Volume2, X} from "lucide-react";
 import {ExamInline} from "./examPresentation.jsx";
-import {answerBlocks, parseBlocks, parseQuiz, splitActions, splitMarks} from "./aiAnswer.js";
+import {answerBlocks, answerGraph, flowSteps, parseBlocks, parseQuiz, splitActions, splitMarks} from "./aiAnswer.js";
 import {answerMatches} from "../lib/card-answers.js";
 
 // Renders the AI helper's answers: the blocks from aiAnswer.js, with ==marks== as a
-// highlighter and the exam's own inline markup (math, bold, code, underline).
+// highlighter and the exam's own inline markup (math, bold, code, underline). Tables, graphs
+// (drawn as on the exam) and flow charts let the AI show what words explain less easily.
 // What the AI can do on the student's screen comes in through AiActions: each kind of button
 // (point, question, pronounce, study, favorite) works only where the chat supplies it, and shows
 // as plain text elsewhere; `ask` sends a follow-up question from a 확인 문제.
@@ -112,12 +113,36 @@ function Quiz({text, closed}) {
   </div>;
 }
 
+// A graph appears once its block has closed, so a half-written one does not flicker in. A block
+// with no line the graph markup reads is shown as written.
+function Graph({text, closed}) {
+  const svg = useMemo(() => closed ? answerGraph(text) : null, [text, closed]);
+  if (!closed) return <div className="qb-ai-figure-pending" role="status"><ChartSpline size={16} aria-hidden="true" /> 그래프를 그리는 중…</div>;
+  if (!svg) return <pre><code>{text}</code></pre>;
+  return <figure className="qb-ai-graph" role="img" aria-label={`그래프: ${text.split("\n").filter(line => line.trim()).join(", ")}`}
+    dangerouslySetInnerHTML={{__html: svg}} />;
+}
+
+// Steps joined by arrows, filled in as they stream.
+function Flow({text}) {
+  const steps = flowSteps(text);
+  if (!steps.length) return null;
+  return <ol className="qb-ai-flow" aria-label="흐름도">
+    {steps.map((step, index) => <li key={index}>
+      {step.name && <span className="qb-ai-flow-name"><Inline text={step.name} /></span>}
+      <span><Inline text={step.text} /></span>
+    </li>)}
+  </ol>;
+}
+
 function Block({block}) {
   switch (block.type) {
     case "heading": return <p className="qb-ai-md-heading"><Inline text={block.text} /></p>;
     case "rule": return <hr />;
     case "code": return <pre><code>{block.text}</code></pre>;
     case "quiz": return <Quiz text={block.text} closed={block.closed} />;
+    case "graph": return <Graph text={block.text} closed={block.closed} />;
+    case "flow": return <Flow text={block.text} />;
     case "quote": return <blockquote><Blocks blocks={block.children} /></blockquote>;
     case "table": return <div className="qb-ai-md-table"><table>
       {block.head && <thead><tr>{block.head.map((cell, index) => <th key={index} scope="col"><Inline text={cell} /></th>)}</tr></thead>}
