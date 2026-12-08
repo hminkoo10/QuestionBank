@@ -54,7 +54,7 @@ function MathText({value, displayMode}) {
   try {
     return <span dangerouslySetInnerHTML={{__html: renderExamMath(value, {display: displayMode, large, throwOnError: true})}} />;
   } catch {
-    return <span>{value}</span>;
+    return <span className="qb-exam-math-error">{value}</span>;
   }
 }
 
@@ -228,11 +228,14 @@ export function ChoiceLegend({question, marksOnly}) {
 }
 
 // The choices under a question; inline choices are only numbers, since their text sits in the passage.
-export function ChoiceList({question}) {
+// `showAnswer` marks the correct choices, for the teacher's preview.
+export function ChoiceList({question, showAnswer = false}) {
   if (!["single", "multiple"].includes(question.type)) return null;
-  if (question.inlineChoices) return <p className="qb-exam-inline-choices-preview">{question.choices.map((_, index) => <span key={index}>{NUMBERS[index] ?? index + 1}</span>)}</p>;
+  const correct = index => showAnswer && question.correct?.includes(index) ? "qb-exam-preview-correct" : undefined;
+  const title = index => correct(index) && "정답";
+  if (question.inlineChoices) return <p className="qb-exam-inline-choices-preview">{question.choices.map((_, index) => <span key={index} className={correct(index)} title={title(index) || undefined}>{NUMBERS[index] ?? index + 1}</span>)}</p>;
   return <ol className="qb-exam-preview-choices" data-columns={choiceColumns(question.choices)}>
-    {question.choices.map((choice, index) => <li key={index}><span className="qb-exam-choice-mark">{NUMBERS[index] ?? index + 1}</span><ExamText>{choice}</ExamText></li>)}
+    {question.choices.map((choice, index) => <li key={index} className={correct(index)}><span className="qb-exam-choice-mark" title={title(index) || undefined}>{NUMBERS[index] ?? index + 1}</span><ExamText>{choice}</ExamText></li>)}
   </ol>;
 }
 

@@ -1,17 +1,16 @@
 "use client";
 
 import {cloneElement, useEffect, useEffectEvent, useId, useRef, useState} from "react";
-import {ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bold, ChartSpline, Code, Copy, Eye, Plus, RotateCcw, SquareDashed, Trash2, Underline, X} from "lucide-react";
+import {ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Copy, Eye, PanelRightClose, PanelRightOpen, Pencil, Plus, RotateCcw, Trash2, X} from "lucide-react";
 import {useUnsavedWarning} from "./workspaceNavigation.js";
-import {ChoiceList, NUMBERS, QuestionBody, RELEASES, SUBJECTS, TYPES, method, plainPreview} from "./examPresentation";
-import {countChoiceMarks, parseExamMarkup} from "../lib/exam-markup.js";
-import {CODE_LANGUAGES} from "../lib/code-highlight.js";
+import {NUMBERS, RELEASES, SUBJECTS, TYPES, method, plainPreview} from "./examPresentation";
+import {countChoiceMarks} from "../lib/exam-markup.js";
 import {ExamDocuments, ExamMarkingMap, nextPdfNumber} from "./ExamDocumentEditor";
 import {EssayPartialCreditSwitch, EssayRubricField} from "./EssayGradingFields.jsx";
 import {newPdfQuestion} from "./pdfAnswerKey";
 import DecimalInput from "./DecimalInput.jsx";
-import GraphDialog, {NEW_GRAPH} from "./GraphDialog.jsx";
-import {graphBlockAt} from "../lib/exam-graph.js";
+import MarkupToolbar from "./MarkupToolbar.jsx";
+import {PassagePreview, QuestionPreview} from "./QuestionPreview.jsx";
 import {PRACTICE_ATTEMPT_LIMIT, isPractice} from "../lib/exam-modes.js";
 import {dateInputLimits, inDateRange} from "../lib/date-input.js";
 
@@ -44,144 +43,24 @@ function IconButton({label, icon: Icon, ...props}) {
   return <button type="button" className="qb-exam-button qb-exam-icon-button" aria-label={label} title={label} {...props}><Icon size={15} aria-hidden="true" /></button>;
 }
 
-function nextRegionLabel(text) {
-  const used = new Set(parseExamMarkup(text).filter(token => token.type === "region").map(token => token.label.toUpperCase()));
-  // Keep existing labels intact and use A–Z, then AA, AB, … if the passage needs more.
-  for (let number = 0; ; number++) {
-    let label = "";
-    for (let index = number; index >= 0; index = Math.floor(index / 26) - 1) {
-      label = String.fromCharCode(65 + index % 26) + label;
-    }
-    if (!used.has(label)) return label;
-  }
+// A text field the shared formatting bar (MarkupToolbar) writes into. `block` fields take boxes,
+// graphs and code; `marks` lets ① 선지 number a choice inside the text.
+function MarkupField({label, marks = false, inline = false, className = "", ...props}) {
+  const Tag = inline ? "input" : "textarea";
+  return <Tag data-markup={inline ? "inline" : "block"} data-marks={marks || undefined} data-markup-label={label} className={`qb-markup-field ${className}`.trim()} {...props} />;
 }
 
-// A textarea with buttons for the exam text markup. Edits go through insertText so the browser's undo still works.
-function MarkupArea({value, onChange, marks = false, ...props}) {
-  const area = useRef(null);
-  function apply(edit) {
-    const textarea = area.current;
-    if (!textarea) return;
-    const {selectionStart: start, selectionEnd: end} = textarea;
-    const text = textarea.value;
-    const {insert, select} = edit(text.slice(start, end), text.slice(0, start), text.slice(end));
-    textarea.focus();
-    textarea.setSelectionRange(start, end);
-    if (!document.execCommand?.("insertText", false, insert)) onChange(text.slice(0, start) + insert + text.slice(end));
-    requestAnimationFrame(() => textarea.setSelectionRange(start + select[0], start + select[1]));
-  }
-  // Spaces at the edges of a selection stay outside the markers, which need text right inside them.
-  const wrap = (marker, fallback, close = marker) => apply(selected => {
-    const lead = selected.match(/^\s*/)[0];
-    const trail = selected.slice(lead.length).match(/\s*$/)[0];
-    const inner = selected.trim() || fallback;
-    const from = lead.length + marker.length;
-    const after = from + inner.length + close.length;
-    // Wrapped text keeps the caret after it; the placeholder word is selected so typing replaces it.
-    return {insert: lead + marker + inner + close + trail, select: selected.trim() ? [after, after] : [from, from + inner.length]};
-  });
-  const choice = () => apply((selected, before) => {
-    const mark = NUMBERS[Math.min(countChoiceMarks(before), NUMBERS.length - 1)];
-    if (!selected.trim()) return {insert: mark, select: [mark.length, mark.length]};
-    const lead = selected.match(/^\s*/)[0];
-    const insert = `${lead}${mark}__${selected.trim()}__${selected.slice(lead.length).match(/\s*$/)[0]}`;
-    return {insert, select: [insert.length, insert.length]};
-  });
-  // A fenced block around the selection, on lines of its own: ```보기, ```박스, ```[A], ```python …
-  const fence = (info, placeholder) => apply((selected, before, after) => {
-    const name = typeof info === "function" ? info(before + selected + after) : info;
-    const open = (before && !before.endsWith("\n") ? "\n" : "") + "```" + name + "\n";
-    const inner = selected.replace(/\n$/, "") || placeholder;
-    const lineBreak = (after ? !after.startsWith("\n") : selected.endsWith("\n")) ? "\n" : "";
-    return {insert: `${open}${inner}\n\`\`\`${lineBreak}`, select: [open.length, open.length + inner.length]};
-  });
-  const box = () => fence("보기", "보기 내용");
-  // A code editor box for one language (```python), or a terminal box for a program's output or input.
-  const code = language => fence(language, {출력: "실행 결과", 입력: "입력 내용"}[language] ?? "코드");
-  const region = (side = "") => fence(text => `[${nextRegionLabel(text)}]${side}`, "표시할 부분");
-  const formats = {
-    박스: () => fence("박스", "상자에 넣을 글"),
-    자료: () => fence("박스 자료", "자료 내용"),
-    "구간-왼쪽": () => region(" 왼쪽"),
-    구간: () => region(),
-    네모: () => wrap("[[", "글자", "]]"),
-    빈칸: () => apply(() => ({insert: "[[    ]]", select: [8, 8]})),
-    드러냄: () => wrap("^^", "글자"),
-    가운데: () => fence("가운데", "가운데에 놓을 줄"),
-    오른쪽: () => fence("오른쪽", "- 지은이, 「작품」 -"),
-  };
-  // A graph: written in a dialog, kept in the text as a ```그래프 fence. With the caret in one, it is edited.
-  const [graph, setGraph] = useState(null);
-  function openGraph() {
-    const textarea = area.current;
-    if (!textarea) return;
-    const block = graphBlockAt(textarea.value, textarea.selectionStart);
-    const caret = textarea.selectionEnd;
-    setGraph(block ? {...block, editing: true} : {start: caret, end: caret, source: NEW_GRAPH, editing: false});
-  }
-  function saveGraph(body) {
-    const textarea = area.current;
-    if (!textarea || !graph) return;
-    const {start, end, editing} = graph;
-    const text = textarea.value;
-    let insert = "```그래프\n" + body + "\n```";
-    if (!editing) insert = (start && text[start - 1] !== "\n" ? "\n" : "") + insert + (end < text.length && text[end] !== "\n" ? "\n" : "");
-    textarea.focus();
-    textarea.setSelectionRange(start, end);
-    if (!document.execCommand?.("insertText", false, insert)) onChange(text.slice(0, start) + insert + text.slice(end));
-    requestAnimationFrame(() => textarea.setSelectionRange(start + insert.length, start + insert.length));
-  }
-  const keep = event => event.preventDefault();
-  return <div className="qb-markup-area">
-    {graph && <GraphDialog source={graph.source} editing={graph.editing} onSave={saveGraph} onClose={() => setGraph(null)} />}
-    <div className="qb-markup-tools" role="toolbar" aria-label="서식">
-      <button type="button" onPointerDown={keep} onClick={() => wrap("__", "밑줄")} title="밑줄 (Ctrl+U) · __글자__"><Underline size={14} aria-hidden="true" /><span>밑줄</span></button>
-      <button type="button" onPointerDown={keep} onClick={() => wrap("**", "굵게")} title="굵게 (Ctrl+B) · **글자**"><Bold size={14} aria-hidden="true" /><span>굵게</span></button>
-      {marks && <button type="button" onPointerDown={keep} onClick={choice} title="선택한 부분 앞에 다음 번호를 붙이고 밑줄을 긋습니다">① 선지</button>}
-      <button type="button" onPointerDown={keep} onClick={box} title="<보기> 상자">&lt;보기&gt;</button>
-      <button type="button" onPointerDown={keep} onClick={openGraph} title="그래프 넣기 · 커서를 그래프(```그래프) 안에 두고 누르면 고치기"><ChartSpline size={14} aria-hidden="true" /><span>그래프</span></button>
-      <label className="qb-markup-code" title="글상자, 왼쪽·오른쪽 [A] 구간 표시, 네모 칸, 드러냄표, 글 정렬을 넣습니다">
-        <SquareDashed size={14} aria-hidden="true" />
-        <select value="" aria-label="지문 서식 넣기" onChange={event => formats[event.target.value]?.()}>
-          <option value="">지문 서식</option>
-          <optgroup label="상자">
-            <option value="박스">글상자 (```박스)</option>
-            <option value="자료">제목 있는 상자 &lt;자료&gt;</option>
-          </optgroup>
-          <optgroup label="표시">
-            <option value="구간-왼쪽">왼쪽 [A] 구간 표시</option>
-            <option value="구간">오른쪽 [A] 구간 표시</option>
-            <option value="네모">네모 칸 글자 [[글자]]</option>
-            <option value="빈칸">빈 네모 칸 [[    ]]</option>
-            <option value="드러냄">드러냄표 ^^글자^^</option>
-          </optgroup>
-          <optgroup label="정렬">
-            <option value="가운데">가운데 정렬 (제목)</option>
-            <option value="오른쪽">오른쪽 정렬 (출처)</option>
-          </optgroup>
-        </select>
-      </label>
-      <label className="qb-markup-code" title="코드 상자 · ```python 처럼 언어를 붙이면 편집기 모양, ```출력은 터미널 모양">
-        <Code size={14} aria-hidden="true" />
-        <select value="" aria-label="코드 상자 넣기" onChange={event => event.target.value && code(event.target.value)}>
-          <option value="">코드</option>
-          <optgroup label="코드 편집기">
-            {CODE_LANGUAGES.map(language => <option key={language.id} value={language.id}>{language.name}</option>)}
-          </optgroup>
-          <optgroup label="터미널">
-            <option value="출력">출력 (실행 결과)</option>
-            <option value="입력">입력</option>
-          </optgroup>
-        </select>
-      </label>
+// 편집/미리보기 on a narrow screen; on a wide one the preview sits beside the form and can be hidden.
+function PreviewControls({view, setView, side, setSide}) {
+  return <>
+    <div className="qb-question-view" role="group" aria-label="편집과 미리보기">
+      <button type="button" aria-pressed={view === "edit"} onClick={() => setView("edit")}><Pencil size={14} aria-hidden="true" /> 편집</button>
+      <button type="button" aria-pressed={view === "preview"} onClick={() => setView("preview")}><Eye size={14} aria-hidden="true" /> 미리보기</button>
     </div>
-    <textarea ref={area} value={value} onChange={event => onChange(event.target.value)} onKeyDown={event => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
-      const key = event.key.toLowerCase();
-      if (key === "u") { event.preventDefault(); wrap("__", "밑줄"); }
-      if (key === "b") { event.preventDefault(); wrap("**", "굵게"); }
-    }} {...props} />
-  </div>;
+    <button type="button" className="qb-exam-button qb-question-side-toggle" aria-pressed={side} onClick={() => setSide(!side)} title={side ? "오른쪽 미리보기를 접고 편집 칸을 넓게" : "학생에게 보이는 모양을 오른쪽에 나란히"}>
+      {side ? <PanelRightClose size={15} aria-hidden="true" /> : <PanelRightOpen size={15} aria-hidden="true" />} 미리보기 {side ? "접기" : "펼치기"}
+    </button>
+  </>;
 }
 
 function reorder(items, index, direction) {
@@ -328,15 +207,19 @@ function Options({question, update, remember, found}) {
     <legend>선택지와 정답</legend>
     <label className="qb-exam-check"><input type="checkbox" checked={false} onChange={() => setInline(true)} /> 선지를 문제·지문 안에 넣기</label>
     {!multiple && <SeveralAnswers checked={several} onChange={setSeveral} />}
-    <p>{several ? "정답으로 인정할 선택지를 모두 표시하세요." : "정답인 선택지의 번호를 표시하세요."}</p>
-    {question.choices.map((choice, index) => <div className="qb-exam-input-row" key={index}>
-      <label className="qb-exam-choice-mark">
-        <input aria-label={`선택지 ${index + 1}번을 정답으로 지정`} type={many ? "checkbox" : "radio"} checked={question.correct.includes(index)} name={many ? undefined : `correct-${question.id}`} onChange={() => toggle(index)} />
-        {NUMBERS[index] ?? index + 1}
-      </label>
-      <input aria-label={`선택지 ${index + 1}`} value={choice} onChange={e => update({choices: question.choices.map((value, i) => i === index ? e.target.value : value)})} />
-      <IconButton label="선택지 삭제" icon={Trash2} onClick={() => remove(index)} disabled={question.choices.length <= 2} />
-    </div>)}
+    <p>{several ? "정답으로 인정할 선택지의 번호를 모두 누르세요." : multiple ? "정답인 선택지의 번호를 모두 누르세요." : "정답인 선택지의 번호를 누르세요."} 초록색 번호가 정답이에요.</p>
+    {question.choices.map((choice, index) => {
+      const correct = question.correct.includes(index);
+      const mark = NUMBERS[index] ?? index + 1;
+      return <div className={correct ? "qb-exam-input-row qb-choice-row qb-choice-row-correct" : "qb-exam-input-row qb-choice-row"} key={index}>
+        <label className="qb-choice-key" title={correct ? "정답 · 누르면 해제" : "정답으로 표시"}>
+          <input aria-label={`선택지 ${index + 1}번을 정답으로 지정`} type={many ? "checkbox" : "radio"} checked={correct} name={many ? undefined : `correct-${question.id}`} onChange={() => toggle(index)} />
+          <span aria-hidden="true">{mark}</span>
+        </label>
+        <MarkupField inline label={`${mark} 선택지`} aria-label={`선택지 ${index + 1}`} placeholder={`${index + 1}번 선택지`} value={choice} onChange={e => update({choices: question.choices.map((value, i) => i === index ? e.target.value : value)})} />
+        <IconButton label="선택지 삭제" icon={Trash2} onClick={() => remove(index)} disabled={question.choices.length <= 2} />
+      </div>;
+    })}
     <button className="qb-exam-button" type="button" disabled={question.choices.length >= 12} onClick={() => update({choices: [...question.choices, ""]})}><Plus size={15} /> 선택지 추가</button>
   </fieldset>;
 }
@@ -359,7 +242,7 @@ function TableEditor({rows, update}) {
   return <div className="qb-exam-table-editor">
     {rows.length > 0 && <div className="qb-exam-table-wrap">
       <table aria-label="표 편집"><tbody>{rows.map((row, y) => <tr key={y}>
-        {row.map((cell, x) => <td key={x}><input aria-label={`${y + 1}행 ${x + 1}열`} value={cell} onChange={e => update(rows.map((r, index) => index === y ? r.map((c, index) => index === x ? e.target.value : c) : r))} /></td>)}
+        {row.map((cell, x) => <td key={x}><MarkupField inline label={`표 ${y + 1}행 ${x + 1}열`} aria-label={`${y + 1}행 ${x + 1}열`} value={cell} onChange={e => update(rows.map((r, index) => index === y ? r.map((c, index) => index === x ? e.target.value : c) : r))} /></td>)}
         <td><IconButton label={`${y + 1}행 삭제`} icon={Trash2} onClick={() => update(rows.filter((_, index) => index !== y))} /></td>
       </tr>)}</tbody></table>
     </div>}
@@ -373,13 +256,13 @@ function TableEditor({rows, update}) {
   </div>;
 }
 
-function QuestionEditor({question, passages, update, showError, remember, rubricIssue}) {
-  const [preview, setPreview] = useState(false);
+function QuestionEditor({question, number, passages, update, showError, remember, rubricIssue}) {
+  const form = useRef(null);
   const choiceType = ["single", "multiple"].includes(question.type);
   const [imageError, setImageError] = useState("");
-  useEffect(() => {
-    if (rubricIssue) setPreview(false);
-  }, [rubricIssue]);
+  // A question's own passage is out of the way until it is needed.
+  const [ownPassage, setOwnPassage] = useState(() => Boolean(question.passage));
+  const passage = passages.find(item => item.id === question.passageId);
   function changeType(type) {
     update({type, partialCredit: type === "essay" ? false : undefined, correct: [],
       choices: ["single", "multiple"].includes(type) && question.choices.length < 2 ? ["", "", "", "", ""] : question.choices});
@@ -398,63 +281,74 @@ function QuestionEditor({question, passages, update, showError, remember, rubric
     reader.readAsDataURL(file);
   }
 
-  return <div className="qb-exam-question-edit">
-    <button type="button" className="qb-exam-button qb-exam-preview-toggle" onClick={() => setPreview(!preview)}><Eye size={16} /> {preview ? "편집으로 돌아가기" : "미리보기"}</button>
-    {preview ? <div className="qb-exam-preview">
-      <QuestionBody question={question} passage={passages.find(passage => passage.id === question.passageId)} />
-      <ChoiceList question={question} />
-    </div> : <>
-      <div className="qb-exam-form-grid">
+  function addOwnPassage() {
+    setOwnPassage(true);
+    requestAnimationFrame(() => form.current?.querySelector('[data-markup-label="이 문항의 지문"]')?.focus());
+  }
+
+  return <div className="qb-question-workbench">
+    <div className="qb-question-form" ref={form}>
+      <MarkupToolbar scope={form} />
+      <div className="qb-question-basics">
         <Field label="문항 유형"><select value={question.type} onChange={e => changeType(e.target.value)}>
           {Object.entries(TYPES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></Field>
-        <Field label="배점" details="소수점 둘째 자리까지 (예: 2.5)"><DecimalInput min={0.01} max={100} value={question.points} onValue={points => update({points})} /></Field>
-        <Field label="공통 지문" className="qb-exam-wide"><select value={question.passageId || ""} onChange={e => update({passageId: e.target.value || null})}>
-          <option value="">연결된 지문 없음</option>
-          {passages.map((passage, index) => <option key={passage.id} value={passage.id}>{passage.title || `지문 ${index + 1}`}</option>)}
+        <Field label="배점" details="예: 2, 2.5"><DecimalInput min={0.01} max={100} value={question.points} onValue={points => update({points})} /></Field>
+        <Field label="공통 지문"><select value={question.passageId || ""} onChange={e => update({passageId: e.target.value || null})}>
+          <option value="">연결 안 함</option>
+          {passages.map((item, index) => <option key={item.id} value={item.id}>{item.title || `지문 ${index + 1}`}</option>)}
         </select></Field>
-        <Field label="문제" details="수식은 $…$·$$…$$, 밑줄은 __글자__, 굵게는 **글자**, 네모 칸은 [[글자]], 드러냄표는 ^^글자^^, 코드는 ```python처럼 언어를 붙여 백틱 3개로 감싸세요(```출력은 실행 결과). 글상자, 왼쪽·오른쪽 [A] 구간, 정렬은 '지문 서식'에서, 그래프는 '그래프' 버튼으로 넣어요." className="qb-exam-wide">
-          <MarkupArea marks={choiceType} rows="4" placeholder="예) 다음 글의 밑줄 친 부분 중, 어법상 틀린 것은?" value={question.prompt} onChange={prompt => update({prompt})} />
-        </Field>
-        <Field label="문항 지문" details="이 문항에만 쓰는 지문입니다. 여러 문항이 함께 보는 지문은 '공통 지문'에서 만드세요." className="qb-exam-wide">
-          <MarkupArea marks={choiceType} rows={question.passage ? 8 : 3} placeholder="지문이 필요하면 입력하세요" value={question.passage ?? ""} onChange={passage => update({passage})} />
-        </Field>
       </div>
-      {choiceType && <Options question={question} update={update} remember={remember} found={countChoiceMarks(question.prompt, question.passage ?? "", passages.find(passage => passage.id === question.passageId)?.content ?? "")} />}
+      <Field label="문제" details="수식·기호는 위 막대의 '수식·기호'에서 골라 넣어요. 쓰는 법은 막대 오른쪽 ? 를 누르세요.">
+        <MarkupField label="문제" marks={choiceType} className="qb-markup-prompt" placeholder="예) 다음 글의 밑줄 친 부분 중, 어법상 틀린 것은?" value={question.prompt} onChange={e => update({prompt: e.target.value})} />
+      </Field>
+      {ownPassage || question.passage ? <Field label="이 문항의 지문" details="이 문항에만 쓰는 지문이에요. 여러 문항이 함께 보는 지문은 '공통 지문' 탭에서 만들어요.">
+        <MarkupField label="이 문항의 지문" marks={choiceType} className="qb-markup-passage" placeholder="지문을 입력하세요" value={question.passage ?? ""} onChange={e => update({passage: e.target.value})} />
+      </Field> : <button type="button" className="qb-question-add" onClick={addOwnPassage}><Plus size={15} aria-hidden="true" /> 이 문항에만 쓰는 지문 넣기</button>}
+      {choiceType && <Options question={question} update={update} remember={remember} found={countChoiceMarks(question.prompt, question.passage ?? "", passage?.content ?? "")} />}
       {question.type === "short" && <Field label="허용 정답" details="정답으로 인정할 표현을 한 줄에 하나씩 입력하세요.">
         <textarea rows="3" value={question.correct.join("\n")} onChange={e => update({correct: e.target.value.split("\n")})} />
       </Field>}
       {question.type === "code" && <CodeCases cases={question.testCases ?? []} update={testCases => update({testCases, language: "javascript"})} />}
-      <details className="qb-exam-editor-details">
-        <summary>이미지와 표</summary>
+      <details className="qb-exam-editor-details" open={Boolean(question.imageUrl || question.table?.length) || undefined}>
+        <summary>그림과 표 넣기{(question.imageUrl || question.table?.length > 0) && <small> · {[question.imageUrl && "그림", question.table?.length > 0 && "표"].filter(Boolean).join("·")} 있음</small>}</summary>
         <div className="qb-exam-stack">
-          <Field label="이미지 파일"><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={e => {
+          <Field label="그림 파일"><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={e => {
             upload(e.target.files?.[0]);
             e.target.value = "";
           }} /></Field>
           {imageError && <p role="alert" className="qb-exam-error">{imageError}</p>}
-          {question.imageUrl && <div className="qb-exam-inline-actions"><IconButton label="이미지 제거" icon={Trash2} onClick={() => update({imageUrl: ""})} /></div>}
+          {question.imageUrl && <div className="qb-exam-inline-actions"><IconButton label="그림 제거" icon={Trash2} onClick={() => update({imageUrl: ""})} /></div>}
           <TableEditor rows={question.table ?? []} update={table => update({table})} />
         </div>
       </details>
       <Field label={question.type === "essay" ? "모범 답안" : "정답 해설"} details={question.type === "essay" ? "정답이 공개되면 학생도 봅니다." : undefined}>
-        <MarkupArea rows="3" placeholder={question.type === "essay" ? "모범 답안이나 풀이를 입력하세요" : "정답 근거 또는 풀이를 입력하세요"} value={question.explanation} onChange={explanation => update({explanation})} />
+        <MarkupField label={question.type === "essay" ? "모범 답안" : "해설"} className="qb-markup-explanation" placeholder={question.type === "essay" ? "모범 답안이나 풀이를 입력하세요" : "정답 근거 또는 풀이를 입력하세요"} value={question.explanation} onChange={e => update({explanation: e.target.value})} />
       </Field>
       {question.type === "essay" && <>
         <EssayPartialCreditSwitch question={question} update={update} />
         <EssayRubricField question={question} update={update} focusRequest={rubricIssue} />
       </>}
-    </>}
+    </div>
+    <QuestionPreview question={question} number={number} passage={passage} />
   </div>;
 }
 
 function PassageEditor({passages, update, remove}) {
-  return <div className="qb-exam-stack">
+  const form = useRef(null);
+  const change = (id, partial) => update(passages.map(item => item.id === id ? {...item, ...partial} : item));
+  return <div className="qb-exam-stack" ref={form}>
+    {passages.length > 0 && <MarkupToolbar scope={form} />}
     {passages.length === 0 && <p className="qb-exam-muted">지문을 추가한 뒤 각 문제에서 지문을 연결할 수 있습니다.</p>}
     {passages.map((passage, index) => <div className="qb-exam-edit-passage" key={passage.id}>
       <div className="qb-exam-subhead"><h4>지문 {index + 1}</h4><IconButton label={`지문 ${index + 1} 삭제`} icon={Trash2} onClick={() => remove(passage.id)} /></div>
-      <Field label="지문 제목"><input value={passage.title} onChange={e => update(passages.map(item => item.id === passage.id ? {...item, title: e.target.value} : item))} /></Field>
-      <Field label="지문 내용"><MarkupArea marks rows="7" value={passage.content} onChange={content => update(passages.map(item => item.id === passage.id ? {...item, content} : item))} /></Field>
+      <div className="qb-question-workbench">
+        <div className="qb-question-form">
+          <Field label="지문 제목" details="비워 두면 학생 화면에 제목 없이 보여요."><input value={passage.title} onChange={e => change(passage.id, {title: e.target.value})} placeholder="예: [1~3] 다음 글을 읽고 물음에 답하시오." /></Field>
+          <Field label="지문 내용"><MarkupField label={`지문 ${index + 1}`} marks className="qb-markup-passage" value={passage.content} onChange={e => change(passage.id, {content: e.target.value})} /></Field>
+        </div>
+        <PassagePreview passage={passage} />
+      </div>
     </div>)}
     <button type="button" className="qb-exam-button" disabled={passages.length >= 100} onClick={() => update([...passages, {id: crypto.randomUUID(), title: "", content: ""}])}><Plus size={15} /> 지문 추가</button>
   </div>;
@@ -470,6 +364,21 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
   const [rubricIssue, setRubricIssue] = useState(null);
   const [status, setStatus] = useState("");
   const [undo, setUndo] = useState(null);
+  // The live preview: beside the form on a wide screen (remembered), behind 편집/미리보기 on a narrow one.
+  const [view, setView] = useState("edit");
+  const [side, setSideState] = useState(() => {
+    try {
+      return localStorage.getItem("qb-editor-preview") !== "off";
+    } catch {
+      return true;
+    }
+  });
+  function setSide(on) {
+    setSideState(on);
+    try {
+      localStorage.setItem("qb-editor-preview", on ? "on" : "off");
+    } catch {}
+  }
   const pdf = draft.format === "pdf";
   const pdfOnly = pdf && draft.questions.length === 0;
   const publishLabel = pdfOnly ? "PDF 열람용 게시" : exam?.publishedAt ? "변경사항 게시" : "게시하기";
@@ -491,13 +400,22 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
     observer.observe(bar);
     return () => observer.disconnect();
   }, []);
+  // The editor takes the whole screen, like an exam being taken: the class header and side menu step aside.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.qbFocus = "editor";
+    return () => {
+      if (root.dataset.qbFocus === "editor") delete root.dataset.qbFocus;
+    };
+  }, []);
   const titleInput = useRef(null);
   const operationLock = useRef(false);
   const alternateDrafts = useRef({});
   useUnsavedWarning("저장하지 않은 시험 변경사항이 있습니다. 나갈까요?", dirty || Boolean(pending));
 
   function focusQuestion() {
-    requestAnimationFrame(() => questionPanel.current?.querySelector('textarea')?.focus());
+    setView("edit");
+    requestAnimationFrame(() => questionPanel.current?.querySelector("textarea")?.focus());
   }
 
   const keyboard = useEffectEvent(event => {
@@ -650,6 +568,7 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
       if (incomplete) {
         setError("");
         setRubricIssue({id: incomplete.id});
+        setView("edit");
         setTab("questions");
         if (!pdf) setSelected(incomplete.id);
         return;
@@ -733,7 +652,7 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
           <button type="button" aria-pressed={tab === id} key={id} onClick={() => setTab(id)}>{label}</button>
         )}
       </div>
-      {tab === "details" && <section className="qb-exam-panel qb-exam-stack">
+      {tab === "details" && <section className="qb-exam-panel qb-exam-stack qb-exam-details-panel">
         <fieldset className="qb-pdf-format-switch">
           <legend>시험 제작 방식</legend>
           {draft.id ? <p>{pdf ? "PDF 시험지" : "직접 출제"}</p> : <div>
@@ -761,7 +680,11 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
       {pdf && <div ref={questionPanel} hidden={tab !== "questions"}>
         <ExamMarkingMap questions={draft.questions} onChange={questions => change({questions})} onAdd={newItem} CodeCases={CodeCases} rubricIssue={activeRubricIssue} />
       </div>}
-      {!pdf && tab === "passages" && <section className="qb-exam-panel">
+      {!pdf && tab === "passages" && <section className="qb-exam-panel qb-question-panel" data-view={view} data-side={side ? "on" : "off"}>
+        {draft.passages.length > 0 && <div className="qb-exam-subhead">
+          <h3>공통 지문 {draft.passages.length}개</h3>
+          <div className="qb-exam-inline-actions"><PreviewControls view={view} setView={setView} side={side} setSide={setSide} /></div>
+        </div>}
         <PassageEditor passages={draft.passages} update={passages => change({passages})} remove={id => {
           remember(`${draft.passages.findIndex(item => item.id === id) + 1}번 지문을 삭제했습니다.`);
           change({
@@ -777,18 +700,19 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
             <span>{String(index + 1).padStart(2, "0")}</span><span>{plainPreview(item.prompt.trim().split("\n")[0]) || TYPES[item.type]}<small>{TYPES[item.type]} · {item.points}점</small></span>
           </button>)}
         </aside>
-        <section className="qb-exam-panel" ref={questionPanel}>
+        <section className="qb-exam-panel qb-question-panel" ref={questionPanel} data-view={view} data-side={side ? "on" : "off"}>
           {question ? <>
             <div className="qb-exam-subhead">
               <h3>문항 {questionIndex + 1}</h3>
               <div className="qb-exam-inline-actions">
+                <PreviewControls view={view} setView={setView} side={side} setSide={setSide} />
                 <IconButton label="문항 위로 이동" icon={ArrowUp} disabled={questionIndex === 0} onClick={() => change({questions: reorder(draft.questions, questionIndex, -1)})} />
                 <IconButton label="문항 아래로 이동" icon={ArrowDown} disabled={questionIndex === draft.questions.length - 1} onClick={() => change({questions: reorder(draft.questions, questionIndex, 1)})} />
                 <IconButton label="문항 복제" icon={Copy} disabled={draft.questions.length >= 100} onClick={duplicateItem} />
                 <IconButton label="문항 삭제" icon={Trash2} onClick={deleteItem} />
               </div>
             </div>
-            <QuestionEditor key={selected} question={question} passages={draft.passages} update={updateQuestion} showError={setError} remember={remember}
+            <QuestionEditor key={selected} question={question} number={questionIndex + 1} passages={draft.passages} update={updateQuestion} showError={setError} remember={remember}
               rubricIssue={activeRubricIssue?.id === selected ? activeRubricIssue : null} />
           </> : <div className="qb-exam-empty"><h3>아직 문항이 없습니다</h3><p>문항을 추가해 시험지를 구성하세요.</p><button type="button" className="qb-exam-button" onClick={newItem}><Plus size={16} /> 첫 문항 추가</button></div>}
         </section>
