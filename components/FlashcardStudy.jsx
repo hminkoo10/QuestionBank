@@ -329,11 +329,22 @@ function canRecall(plan, card) {
   return Boolean(entry?.keys.length && entry.group.playable)
 }
 
+// Each choice keeps the other face of the card it came from (`pair`), shown beside a choice
+// once the card is missed, so the student also learns what the wrong choices mean.
 function recallOptions(card, plan) {
   const { group } = plan.byCard.get(card.id)
   const pool = plan.entries.filter(entry => entry.group !== group).map(entry => entry.card)
   const distractors = chooseCardDistractors(card, shuffled(pool), { answerSide: plan.answerSide, validAnswers: [...group.answers] })
-  return shuffled([card, ...distractors].map(option => option[plan.answerSide]))
+  const pairSide = otherSide(plan.answerSide)
+  return shuffled([card, ...distractors].map(option => ({ text: option[plan.answerSide], pair: option[pairSide]?.trim() || '' })))
+}
+
+// The other face of a deck card (other than `card`) that a wrong answer belongs to, as in a
+// meaning typed for the wrong word: "banana" → "바나나".
+function answerPair(cards, value, answerSide, card) {
+  if (!String(value ?? '').trim()) return ''
+  const owner = cards.find(other => other.id !== card?.id && other[answerSide] && answerMatches(value, other[answerSide]))
+  return owner?.[otherSide(answerSide)]?.trim() || ''
 }
 
 const stageOf = (item) => !item ? 'new' : item.streak >= 3 ? 'mastered' : 'learning'
@@ -1017,11 +1028,27 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
   const autoAdvance = useRef(null)
   const studyRoot = useRef(null)
   const keysDialog = useRef(null)
+  // Whether focus last moved with a pointer press rather than Tab. A control clicked with the
+  // mouse keeps focus, and the browser outlines it (a blue box) as soon as a key is pressed;
+  // the study shortcuts still apply then, as they do with nothing focused.
+  const pointerFocus = useRef(false)
+  useEffect(() => {
+    const pointer = () => { pointerFocus.current = true }
+    const tab = (event) => { if (event.key === 'Tab') pointerFocus.current = false }
+    window.addEventListener('pointerdown', pointer, true)
+    window.addEventListener('keydown', tab, true)
+    return () => {
+      window.removeEventListener('pointerdown', pointer, true)
+      window.removeEventListener('keydown', tab, true)
+    }
+  }, [])
 
   const exampleCount = cards.filter(hasExample).length
   const present = preferences.present === 'example' && !exampleCount ? 'back' : preferences.present
   // The side a card asks with; 예문 제시 asks for the front, like 의미 제시.
   const side = present === 'front' ? 'front' : 'back'
+  // The face a typed or picked answer is checked against (듣고 쓰기 always asks for the front).
+  const answerSide = mode === 'listen' ? 'front' : otherSide(side)
   const current = queue[index]
   const flipMode = mode === 'flip' || mode === 'review'
   const quizMode = QUIZ_MODES.has(mode)
@@ -1378,7 +1405,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
     if (progressLock.current || draftAnswer || !current) return
     const expected = mode === 'listen' ? current.front : answerOf(current, side)
     const correct = (mode === 'multiple' && value === expected) || answerMatches(value, expected)
-    const feedback = { value, expected, correct }
+    const feedback = { value, expected, correct, pair: correct ? '' : answerPair(cards, value, answerSide, current) }
     if (mode === 'test') {
       confirmCard(correct ? 'good' : 'again', feedback)
       return
@@ -1427,7 +1454,11 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
       if (target.closest?.('dialog, [role="dialog"]') || studyRoot.current?.querySelector('.qb-ai-panel:not([hidden])')) return
       const inStudy = target === document.body || target === document.documentElement || target.closest?.('.qb-study')
       if (!inStudy) return
-      const typing = Boolean(target.matches?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])'))
+      // Text boxes always keep their keys. A list, check box or slider keeps them only when reached
+      // with the keyboard; clicked with the mouse (to change 학습 방법, say), the shortcuts win.
+      const textEntry = target.matches?.('input:not([type=checkbox], [type=radio], [type=range], [type=button], [type=submit], [type=reset]), textarea, [contenteditable]:not([contenteditable="false"])')
+      const picker = target.matches?.('select, input:is([type=checkbox], [type=radio], [type=range])')
+      const typing = Boolean(textEntry || (picker && !pointerFocus.current))
       const key = event.key
       const letter = key.length === 1 ? key.toLocaleLowerCase() : ''
       const press = (action) => {
@@ -1480,8 +1511,9 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
 
       if (flipMode) {
         // Space flips from anywhere, except on a control reached with the keyboard, where it
-        // keeps activating that control (the card itself flips on its own click).
-        const keyboardControl = target.matches?.('button, a, summary') && target.matches?.(':focus-visible')
+        // keeps activating that control (the card itself flips on its own click). A button last
+        // clicked with the mouse matches :focus-visible once a key is down, so that cannot tell.
+        const keyboardControl = target.matches?.('button, a, summary') && !pointerFocus.current
         const flipKey = (key === ' ' && !keyboardControl) || key === 'ArrowUp' || key === 'ArrowDown'
         if (flipKey) return press(() => setFlipped(value => !value))
         // On a Korean layout the letter changes, but the A/D key positions do not.
@@ -1516,7 +1548,7 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
       }
 
       if (mode === 'multiple' && !draftAnswer && /^[1-4]$/.test(key) && choices[Number(key) - 1] != null) {
-        return press(() => submitAnswer(choices[Number(key) - 1]))
+        return press(() => submitAnswer(choices[Number(key) - 1].text))
       }
     }
     window.addEventListener('keydown', handleKey, true)
@@ -1747,7 +1779,8 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
                     <ul>
                       {(mode === 'flip' ? remaining : mode === 'review' ? unknown : mistakes).map(card => {
                         const answer = answersByCard.get(card.id)?.find(item => !item.correct)?.answer
-                        return <li key={card.id}><strong>{card.front}</strong><span>{card.back}{answer ? ' · 내 답안 ' + answer : mode === 'test' && !lastOf(card) ? ' · 미응답' : ''}</span></li>
+                        const pair = answer ? answerPair(cards, answer, answerSide, card) : ''
+                        return <li key={card.id}><strong>{card.front}</strong><span>{card.back}{answer ? ' · 내 답안 ' + answer + (pair ? ` (= ${pair})` : '') : mode === 'test' && !lastOf(card) ? ' · 미응답' : ''}</span></li>
                       })}
                     </ul>
                   )}
@@ -1802,11 +1835,15 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
                       <FaceText face={face} as="h3" reveal={Boolean(draftAnswer)} />
                     </>
                   })()}
-                  {mode === 'multiple' ? <div className="qb-study-choices">
-                    {choices.map((choice, shortcut) => {
+                  {mode === 'multiple' ? <div className="qb-study-choices" data-paired={draftAnswer && !draftAnswer.correct ? '' : undefined}>
+                    {choices.map(({text: choice, pair}, shortcut) => {
                       const state = !draftAnswer ? undefined : normalize(choice) === normalize(draftAnswer.expected) ? 'right' : draftAnswer.value === choice ? 'wrong' : 'dim'
+                      // A missed card shows what each wrong choice means; the right one is the card itself.
+                      const showPair = Boolean(pair) && draftAnswer && !draftAnswer.correct && state !== 'right'
                       return <button key={choice} type="button" className="qb-action" data-state={state} aria-keyshortcuts={String(shortcut + 1)} aria-pressed={draftAnswer?.value === choice} onClick={() => submitAnswer(choice)} disabled={!!draftAnswer || busy}>
-                        <kbd aria-hidden="true">{shortcut + 1}</kbd><span>{choice}</span>{state === 'right' && <Check size={17} aria-label="정답" />}{state === 'wrong' && <X size={17} aria-label="오답" />}
+                        <kbd aria-hidden="true">{shortcut + 1}</kbd><span>{choice}</span>
+                        {showPair && <small className="qb-study-choice-pair"><span className="qb-visually-hidden">짝: </span>{pair}</small>}
+                        {state === 'right' && <Check size={17} aria-label="정답" />}{state === 'wrong' && <X size={17} aria-label="오답" />}
                       </button>
                     })}
                   </div> : mode === 'spell' ? <>
@@ -1823,7 +1860,10 @@ export default function FlashcardStudy({ material, progress = [], modes: familyR
                   </>}
                   {!draftAnswer && <KeyHint mode={mode} star={Boolean(personalApi)} onOpen={openKeys} />}
                   {draftAnswer && <div className="qb-study-feedback" data-correct={draftAnswer.correct} aria-live="polite">
-                    <p>{draftAnswer.correct ? <><Check size={16} /> 정답입니다.{mode !== 'multiple' && normalize(draftAnswer.value) !== normalize(draftAnswer.expected) && <span className="qb-fs-exact"> 카드 표기 · {draftAnswer.expected}</span>}</> : <><X size={16} /> 정답 · {draftAnswer.expected}</>}</p>
+                    <div className="qb-fs-feedback-text">
+                      <p>{draftAnswer.correct ? <><Check size={16} /> 정답입니다.{mode !== 'multiple' && normalize(draftAnswer.value) !== normalize(draftAnswer.expected) && <span className="qb-fs-exact"> 카드 표기 · {draftAnswer.expected}</span>}</> : <><X size={16} /> 정답 · {draftAnswer.expected}</>}</p>
+                      {!draftAnswer.correct && mode !== 'multiple' && draftAnswer.pair && <small className="qb-fs-typed-pair">내 답 <b>{draftAnswer.value.trim()}</b> = {draftAnswer.pair}</small>}
+                    </div>
                     <button type="button" ref={nextAnswer} className="qb-action qb-primary" data-auto={autoAdvancePending || undefined}
                       style={{'--qb-fs-auto-delay': AUTO_ADVANCE_MS + 'ms'}} onClick={() => confirmCard(draftAnswer.correct ? 'good' : 'again')} disabled={busy}>
                       {!draftAnswer.correct && preferences.retry && (answersByCard.get(current.id)?.length ?? 0) < 2 ? '나중에 다시' : index + 1 === queue.length ? '결과 보기' : '다음 카드'} <ArrowRight size={15} />

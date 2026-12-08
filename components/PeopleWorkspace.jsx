@@ -17,6 +17,18 @@ function Panel({ title, action, children }) {
   return <section className="qb-panel qb-people-panel"><header><h2>{title}</h2>{action}</header>{children}</section>;
 }
 
+// 최근 접속 as people say it (방금 전, 12분 전, 3시간 전, 5일 전), then the date; the exact time is in the tooltip.
+function LastSeen({ value }) {
+  if (!value) return <small className="qb-last-seen">기록 없음</small>;
+  const at = new Date(value);
+  const minutes = Math.max(0, Math.floor((Date.now() - at.getTime()) / 60000));
+  const hours = Math.floor(minutes / 60);
+  const days = Math.floor(hours / 24);
+  const text = minutes < 1 ? '방금 전' : minutes < 60 ? `${minutes}분 전` : hours < 24 ? `${hours}시간 전`
+    : days < 7 ? `${days}일 전` : at.toLocaleDateString('ko-KR');
+  return <time className="qb-last-seen" dateTime={at.toISOString()} title={at.toLocaleString('ko-KR')}>{text}</time>;
+}
+
 function AccountRow({ account, onChange, onRemove, index }) {
   return (
     <fieldset className="qb-account-fields">
@@ -371,9 +383,10 @@ export function AccountPanel({ api, notify }) {
           <label className="qb-account-search"><Search size={16} aria-hidden="true" /><span className="qb-visually-hidden">계정 검색</span><input type="search" ref={searchInput} value={query} onChange={event => setQuery(event.target.value)} placeholder="실명 또는 아이디 검색" /></label>
         </div>
         {rows?.length ? <div className="qb-table-scroll"><table className="qb-table">
-          <thead><tr><th scope="col">실명 / 아이디</th><th scope="col">계정</th><th scope="col">상태</th><th scope="col">관리</th></tr></thead>
+          <thead><tr><th scope="col">실명 / 아이디</th><th scope="col">계정</th><th scope="col">상태</th><th scope="col">최근 접속</th><th scope="col">관리</th></tr></thead>
           <tbody>{rows.map(item => <Fragment key={item.id}><tr data-open={reset?.id === item.id || undefined}>
             <td><b>{item.name}</b><small>{item.username}</small></td><td>{roles[item.role]}</td><td><span className={`qb-status qb-status-${item.status}`}>{statuses[item.status]}</span></td>
+            <td><LastSeen value={item.lastSeenAt} /></td>
             <td>{item.role !== 'admin' && <div className="qb-actions">
               <button type="button" className="qb-button small" disabled={busy} aria-haspopup="dialog" aria-label={`${item.name} 학습 기록`}
                 onClick={event => { accountDialogTrigger.current = event.currentTarget; setReset(null); setLearning(item); }}><History size={14} aria-hidden="true" /> 학습 기록</button>
@@ -385,13 +398,13 @@ export function AccountPanel({ api, notify }) {
               <button className="qb-button small" disabled={busy} onClick={() => setDeletion(item)}>계정 삭제</button>
             </div>}</td>
           </tr>
-          {reset?.id === item.id && <tr className="qb-row-panel"><td colSpan={4}>
+          {reset?.id === item.id && <tr className="qb-row-panel"><td colSpan={5}>
             <ResetPassword key={reset.id} item={reset} onSave={temporaryPassword => change(reset, { temporaryPassword })} onCancel={() => setReset(null)} busy={busy} />
           </td></tr>}</Fragment>)}</tbody>
         </table></div> : loadError ? <div className="qb-load-error" role="alert"><p>{loadError}</p><button className="qb-button small" onClick={load}>다시 시도</button></div>
           : <p role="status">{rows ? '해당하는 계정이 없습니다.' : '계정을 불러오는 중입니다.'}</p>}
         {editing && <EditAccountDialog key={editing.id} item={editing} api={api}
-          onUpdated={user => setUsers(current => current.map(row => row.id === user.id ? user : row))}
+          onUpdated={user => setUsers(current => current.map(row => row.id === user.id ? { ...row, ...user } : row))}
           onClose={closeAccountDialog} />}
         {learning && <StudentLearningDialog key={learning.id} student={learning} api={api} onClose={closeAccountDialog} />}
         {deletion && <ConfirmAccountDeletion item={deletion} onDelete={() => remove(deletion)} onCancel={() => setDeletion(null)} busy={busy} />}
