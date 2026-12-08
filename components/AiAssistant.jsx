@@ -8,6 +8,7 @@ import {chatCoversPage, flashElement, pointAt} from "./aiPoint.js";
 import {speakText} from "./speech.js";
 import {questionNumber} from "./examPresentation";
 import {HISTORY_ANSWER_LENGTH, MAX_HISTORY_MESSAGES, QUESTION_HARD_LENGTH, WARNING_LIMIT} from "../lib/ai-options.js";
+import {fitFrame, moveFrame, readFrame, resizeFrame} from "../lib/panel-frame.js";
 import "./ai-assistant.css";
 
 // The AI helper, like a support chat on a website. On an exam's results a small launcher at the
@@ -444,9 +445,106 @@ export function MaterialAiAssistant({material, route, card = null, enabled = tru
   </>;
 }
 
+// On a wide screen the chat moves by its header and is sized from its edges and corners, and
+// stays where it was put next time (a per-browser convenience). Double-clicking the header puts
+// it back in the corner. A phone keeps it as a sheet from the bottom (ai-assistant.css).
+const FRAME_KEY = "qb-ai-frame";
+const EDGES = ["n", "e", "s", "w", "nw", "ne", "sw", "se"];
+// The room a fixed box has: the window less its scrollbar. (With the page's stable scrollbar
+// gutter, documentElement.clientWidth still counts the scrollbar in.)
+function viewport() {
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:fixed;inset:0;visibility:hidden;pointer-events:none";
+  document.body.append(probe);
+  const {width, height} = probe.getBoundingClientRect();
+  probe.remove();
+  return {width, height};
+}
+const floating = () => window.matchMedia?.("(min-width: 641px)").matches ?? true;
+const controls = "button, select, input, textarea, a, label";
+
+function storedFrame() {
+  try {
+    return readFrame(JSON.parse(window.localStorage.getItem(FRAME_KEY)));
+  } catch {
+    return null;
+  }
+}
+
+function storeFrame(frame) {
+  try {
+    if (frame) window.localStorage.setItem(FRAME_KEY, JSON.stringify(frame));
+    else window.localStorage.removeItem(FRAME_KEY);
+  } catch {
+    // Without storage the chat is put back in the corner next time.
+  }
+}
+
+const frameStyle = frame => ({"--qb-ai-x": `${frame.x}px`, "--qb-ai-y": `${frame.y}px`, "--qb-ai-w": `${frame.width}px`, "--qb-ai-h": `${frame.height}px`});
+
+function usePanelFrame(panel) {
+  const [frame, setFrame] = useState(null);
+  const placed = frame !== null;
+  useEffect(() => {
+    const saved = storedFrame();
+    if (saved) setFrame(fitFrame(saved, viewport()));
+  }, []);
+  useEffect(() => {
+    if (!placed) return undefined;
+    const fit = () => setFrame(value => value && fitFrame(value, viewport()));
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [placed]);
+
+  // While the pointer moves, the panel is restyled directly; the frame is kept once it lets go.
+  function drag(event, edge = null) {
+    const element = panel.current;
+    if (event.button !== 0 || !element || !floating()) return;
+    if (!edge && event.target.closest(controls)) return;
+    event.preventDefault();
+    const box = element.getBoundingClientRect();
+    const start = {x: box.left, y: box.top, width: box.width, height: box.height};
+    const from = {x: event.clientX, y: event.clientY};
+    const handle = event.currentTarget;
+    const root = document.documentElement;
+    const view = viewport();
+    let latest = null;
+    handle.setPointerCapture?.(event.pointerId);
+    root.dataset.qbAiDrag = edge ?? "move";
+    const move = moved => {
+      const dx = moved.clientX - from.x;
+      const dy = moved.clientY - from.y;
+      latest = edge ? resizeFrame(start, edge, dx, dy, view) : moveFrame(start, dx, dy, view);
+      for (const [name, value] of Object.entries(frameStyle(latest))) element.style.setProperty(name, value);
+      element.dataset.placed = "";
+    };
+    const end = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", end);
+      handle.removeEventListener("pointercancel", end);
+      delete root.dataset.qbAiDrag;
+      if (!latest) return;
+      setFrame(latest);
+      storeFrame(latest);
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", end);
+    handle.addEventListener("pointercancel", end);
+  }
+
+  function reset(event) {
+    if (event.target.closest(controls) || !placed) return;
+    setFrame(null);
+    storeFrame(null);
+  }
+
+  return {frame, drag, reset};
+}
+
 function ChatPanel({open, chatId, chats, status, picker, topic, welcome, notes, scope, suggestions, actions = null, onSend, onClear, onClose}) {
   const titleId = useId();
   const panel = useRef(null);
+  const {frame, drag, reset} = usePanelFrame(panel);
   const log = useRef(null);
   const input = useRef(null);
   const pinned = useRef(true);
@@ -499,13 +597,16 @@ function ChatPanel({open, chatId, chats, status, picker, topic, welcome, notes, 
   }
 
   return <section ref={panel} className="qb-ai-panel" role="dialog" aria-labelledby={titleId} hidden={!open} tabIndex={-1}
+    data-placed={frame ? "" : undefined} style={frame ? frameStyle(frame) : undefined}
     onKeyDown={event => {
       if (event.key === "Escape" && !event.isComposing) {
         event.preventDefault();
         onClose();
       }
     }}>
-    <header className="qb-ai-head">
+    {EDGES.map(edge => <span key={edge} className="qb-ai-grip" data-edge={edge} aria-hidden="true" onPointerDown={event => drag(event, edge)} />)}
+    <header className="qb-ai-head" title="끌어서 옮기기 · 가장자리를 끌면 크기 조절 · 두 번 누르면 원래 자리로"
+      onPointerDown={event => drag(event)} onDoubleClick={reset}>
       <span className="qb-ai-avatar" aria-hidden="true"><Sparkles size={17} /></span>
       <div>
         <h2 id={titleId}>AI 도우미</h2>

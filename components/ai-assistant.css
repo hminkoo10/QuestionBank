@@ -18,7 +18,9 @@
   right: max(20px, env(safe-area-inset-right)); bottom: max(20px, env(safe-area-inset-bottom));
   display: flex; flex-direction: column;
   width: min(410px, calc(100vw - 32px)); height: min(640px, calc(100dvh - 40px));
-  overflow: hidden; border: 1px solid #d9dde4; border-radius: 16px; background: var(--paper);
+  /* Not clipped, so the handles that size it reach a little past its rounded edge; the header and
+     the footer round their own corners instead. */
+  border: 1px solid #d9dde4; border-radius: 16px; background: var(--paper);
   box-shadow: 0 22px 60px #1e232c2e, 0 2px 8px #1e232c14;
   font-family: var(--font-sans); color: var(--ink);
   transform-origin: bottom right; animation: qb-ai-in .24s cubic-bezier(.2, .8, .3, 1);
@@ -29,7 +31,7 @@
 .qb-ai-panel:focus { outline: none; }
 
 .qb-ai-head {
-  display: flex; align-items: center; gap: 10px; padding: 11px 10px 11px 14px;
+  display: flex; align-items: center; gap: 10px; padding: 11px 10px 11px 14px; border-radius: 15px 15px 0 0;
   border-bottom: 1px solid var(--line); background: linear-gradient(180deg, var(--accent-soft), var(--paper));
 }
 .qb-ai-head > div { flex: 1; min-width: 0; display: grid; gap: 1px; }
@@ -140,6 +142,8 @@
 .qb-ai-action[data-state=missing] > small, .qb-ai-action[data-state=error] > small { color: #a2650c; }
 .qb-ai-action[data-kind=point] { border-color: #ecd27a; background: #fff6d6; color: #6b4e00; }
 .qb-ai-action[data-kind=point]:hover:not(:disabled) { border-color: #d9ad1f; background: #ffefb3; }
+.qb-ai-action[data-kind=point][data-state=pointed] { border-color: #d9ad1f; background: #ffe27a; }
+.qb-ai-action[data-state=pointed] > small { color: #6b4e00; }
 .qb-ai-action-text { font-weight: 650; }
 
 /* A 확인 문제 answered in the chat. */
@@ -210,8 +214,12 @@
 }
 .qb-ai-flow-name { color: var(--accent-strong); font-size: 12px; font-weight: 760; }
 
-/* The words an answer points at, on the page itself. */
-::highlight(qb-ai-point) { background-color: #ffe066; color: inherit; }
+/* The words an answer points at, on the page itself: dark ink on the paper's highlighter, and on a
+   dark code block a see-through one that leaves the code its own colours. It pales before it goes. */
+::highlight(qb-ai-point) { background-color: #ffe27a; color: #1e232c; }
+::highlight(qb-ai-point-fading) { background-color: #fff3c2; color: #1e232c; }
+.qb-code ::highlight(qb-ai-point) { background-color: rgb(255 204 64 / .34); color: currentcolor; }
+.qb-code ::highlight(qb-ai-point-fading) { background-color: rgb(255 204 64 / .14); color: currentcolor; }
 .qb-ai-pointed { border-radius: 6px; animation: qb-ai-pointed 2.4s ease-out; }
 @keyframes qb-ai-pointed {
   0%, 30% { box-shadow: 0 0 0 3px #ffd43b, 0 0 0 9px #ffd43b40; }
@@ -262,7 +270,7 @@ html[data-motion=reduce] .qb-ai-pointed { animation: none; outline: 3px solid #f
 .qb-ai-count[data-over], .qb-ai-count[data-over] b { color: #b3373b; }
 .qb-ai-compose textarea[aria-invalid="true"] { border-color: #d9898c; }
 .qb-ai-compose textarea[aria-invalid="true"]:focus { border-color: #c6484c; box-shadow: 0 0 0 3px #c6484c22; }
-.qb-ai-foot { margin: 0; padding: 2px 14px max(9px, env(safe-area-inset-bottom)); background: var(--paper); color: var(--muted); font-size: 11.5px; text-align: center; }
+.qb-ai-foot { margin: 0; padding: 2px 14px max(9px, env(safe-area-inset-bottom)); border-radius: 0 0 15px 15px; background: var(--paper); color: var(--muted); font-size: 11.5px; text-align: center; }
 
 /* The button beside an explanation (also inside the exam's serif sheet) */
 .qb-ai-ask, .qb-exam .qb-ai-ask {
@@ -288,9 +296,50 @@ html[data-motion=reduce] .qb-ai-pointed { animation: none; outline: 3px solid #f
     border-width: 1px 0 0; border-radius: 18px 18px 0 0; transform-origin: bottom center;
     animation-name: qb-ai-sheet;
   }
+  .qb-ai-head { border-radius: 17px 17px 0 0; }
+  .qb-ai-foot { border-radius: 0; }
   .qb-ai-message { max-width: 94%; }
 }
 @keyframes qb-ai-sheet { from { transform: translateY(40%); opacity: .4; } }
+
+/* On a wide screen the chat moves by its header and is sized from its edges and corners
+   (AiAssistant.jsx); once moved it sits where it was put. */
+@media (min-width: 641px) {
+  .qb-ai-panel[data-placed] {
+    top: var(--qb-ai-y); left: var(--qb-ai-x); right: auto; bottom: auto;
+    width: var(--qb-ai-w); height: var(--qb-ai-h); transform-origin: center;
+  }
+  .qb-ai-head { cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
+  .qb-ai-head :is(button, select) { cursor: pointer; }
+  .qb-ai-head .qb-ai-icon-button:disabled { cursor: default; }
+  /* Each handle sits half outside the edge, so the edge itself is easy to catch. */
+  .qb-ai-grip { position: absolute; z-index: 3; touch-action: none; }
+  .qb-ai-grip:is([data-edge=n], [data-edge=s]) { left: 14px; right: 14px; height: 10px; cursor: ns-resize; }
+  .qb-ai-grip:is([data-edge=e], [data-edge=w]) { top: 14px; bottom: 14px; width: 10px; cursor: ew-resize; }
+  .qb-ai-grip[data-edge=n] { top: -6px; }
+  .qb-ai-grip[data-edge=s] { bottom: -6px; }
+  .qb-ai-grip[data-edge=e] { right: -6px; }
+  .qb-ai-grip[data-edge=w] { left: -6px; }
+  .qb-ai-grip:is([data-edge=nw], [data-edge=ne], [data-edge=sw], [data-edge=se]) { width: 22px; height: 22px; }
+  .qb-ai-grip[data-edge=nw] { top: -6px; left: -6px; cursor: nwse-resize; }
+  .qb-ai-grip[data-edge=se] { right: -6px; bottom: -6px; cursor: nwse-resize; }
+  .qb-ai-grip[data-edge=ne] { top: -6px; right: -6px; cursor: nesw-resize; }
+  .qb-ai-grip[data-edge=sw] { bottom: -6px; left: -6px; cursor: nesw-resize; }
+  /* A small mark in the corner away from the screen's, where the chat starts out. */
+  .qb-ai-grip[data-edge=nw]::after {
+    content: ""; position: absolute; top: 10px; left: 10px; width: 7px; height: 7px;
+    border-top: 2px solid #9aa3b2; border-left: 2px solid #9aa3b2; border-top-left-radius: 4px; opacity: .55;
+  }
+  .qb-ai-panel:hover .qb-ai-grip[data-edge=nw]::after { opacity: 1; }
+}
+@media (max-width: 640px) { .qb-ai-grip { display: none; } }
+/* While the chat is moved or sized, nothing on the page is selected and the cursor stays put. */
+html[data-qb-ai-drag], html[data-qb-ai-drag] * { -webkit-user-select: none !important; user-select: none !important; }
+html[data-qb-ai-drag=move] * { cursor: grabbing !important; }
+html:is([data-qb-ai-drag=n], [data-qb-ai-drag=s]) * { cursor: ns-resize !important; }
+html:is([data-qb-ai-drag=e], [data-qb-ai-drag=w]) * { cursor: ew-resize !important; }
+html:is([data-qb-ai-drag=nw], [data-qb-ai-drag=se]) * { cursor: nwse-resize !important; }
+html:is([data-qb-ai-drag=ne], [data-qb-ai-drag=sw]) * { cursor: nesw-resize !important; }
 @media (pointer: coarse) {
   /* Below 16px, phones zoom into the box on focus. */
   .qb-ai-compose textarea { font-size: 16px; }
