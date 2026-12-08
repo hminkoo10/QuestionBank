@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { compileFormula, graphBlockAt, graphSvg, numberValue, parseGraph } from "../lib/exam-graph.js";
-import { renderExamMath } from "../lib/exam-math.js";
+import { renderExamMath, typedMath } from "../lib/exam-math.js";
 import { parseExamMarkup, plainExamText } from "../lib/exam-markup.js";
 
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} ≠ ${expected}`);
@@ -115,7 +115,7 @@ test("a graph's lines become its items, and the lines it cannot read are listed"
 test("a graph is drawn as one SVG, sized in em, with nothing from the text left unescaped", () => {
   const svg = graphSvg("y = x^2, 이름 <b>&\n점 A(1, 1), 보조선\n색칠 x^2, 0, 0 ≤ x ≤ 1");
   assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" class="qb-graph" viewBox="0 0 300 [\d.]+"/);
-  assert.match(svg, /style="width: 18\.75em; max-width: 100%; height: auto" role="img" aria-label="그래프"/);
+  assert.match(svg, /style="width: 18\.75em; max-width: 100%; height: auto; overflow: visible" role="img" aria-label="그래프"/);
   assert.ok(svg.endsWith("</svg>"));
   assert.ok(!svg.includes("<b>"), "the label's markup is escaped");
   assert.ok(svg.includes("<tspan>&lt;</tspan>") && svg.includes("<tspan>&gt;&amp;</tspan>"), "the label's text is kept");
@@ -205,4 +205,28 @@ test("KaTeX fallbacks display escaped original TeX for an invalid copied formula
     const html = renderExamMath(source, { ...options, throwOnError: false });
     assert.match(html, /^<span class="katex-error"[^>]*>\\frac\{H₁ ₂ &lt;x&gt; &amp;<\/span>$/);
   }
+});
+
+test("graph names are never cut off: one past the edge widens the picture, and text may overflow it", () => {
+  const viewOf = (svg) => svg.match(/viewBox="([-\d.]+) ([-\d.]+) ([\d.]+) ([\d.]+)" width/).slice(1).map(Number);
+  // A long name set to the right of a point at the edge, and text placed on the top corner.
+  const svg = graphSvg("x: 0 ~ 4\ny: 0 ~ 4\n글자 (4, 2) 오른쪽 끝\n글자 (0, 4) 넓이가 가장 큰 곳\n글자 (2, 4.6) 위\n글자 (2, -0.5) 아래");
+  const [x, y, width, height] = viewOf(svg);
+  assert.ok(x < -40 && y < 0 && width + x > 300 && height + y > 302, `the picture took in all four: ${[x, y, width, height]}`);
+  assert.match(svg, new RegExp(`width="${width}" height="${height}" style="width: ${Math.round(width / 16 * 100) / 100}em;`));
+  assert.match(svg, /overflow: visible/);
+  // An ordinary graph keeps its size, so the ink students drew over it stays in place.
+  const [x0, y0, plain] = viewOf(graphSvg("y = x^2 - 2x, 이름 y=f(x)\n점 A(1, -1)"));
+  assert.deepEqual([x0, y0, plain], [0, 0, 300]);
+});
+
+test("symbols typed straight into a formula are set as TeX sets them", () => {
+  assert.equal(typedMath("x∈ℝ, n∈ℕ"), "x∈\\mathbb{R}, n∈\\mathbb{N}");
+  assert.equal(typedMath("√2+√x+√(x+1)+∛8+√{a+b}"), "\\sqrt{2}+\\sqrt{x}+\\sqrt{x+1}+\\sqrt[3]{8}+\\sqrt{a+b}");
+  assert.equal(typedMath("√\\pi + √\\frac{1}{2}"), "\\sqrt{\\pi} + √\\frac{1}{2}", "a sign whose operand is unclear stays as typed");
+  assert.equal(typedMath("\\text{ℝ의 원소 √2} + ℝ"), "\\text{ℝ의 원소 √2} + \\mathbb{R}");
+  const html = renderExamMath("x∈ℝ, √2", { output: "mathml", strict: "ignore" });
+  assert.match(html, /<mi mathvariant="double-struck">R<\/mi>/);
+  assert.match(html, /<msqrt><mn>2<\/mn><\/msqrt>/);
+  assert.match(html, /<annotation encoding="application\/x-tex">x∈ℝ, √2<\/annotation>/, "the source stays as typed");
 });
