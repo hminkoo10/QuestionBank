@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {answerBlocks, namedQuestions, readEvents, splitMarks} from "../components/aiAnswer.js";
-import {answerLimit, chatEffort, chatModels, claudeEffort, codeAllowance, forUse, helperSystem, limitNote, offTopicStart, parseConversation, parseSettings, questionBrief, questionUse, signTurn, signedHistory} from "../lib/ai-assistant.js";
+import {answerBlocks, namedCards, namedQuestions, parseQuiz, readEvents, splitActions, splitMarks} from "../components/aiAnswer.js";
+import {answerLimit, chatEffort, chatModels, claudeEffort, codeAllowance, forUse, helperSystem, limitNote, materialTools, offTopicStart, parseConversation, parseSettings, questionBrief, questionTools, questionUse, signTurn, signedHistory} from "../lib/ai-assistant.js";
 import {ANSWER_LIMITS, MAX_HISTORY_MESSAGES, QUESTION_HARD_LENGTH, questionLimit} from "../lib/ai-options.js";
 
 const ANSWER_LENGTH = ANSWER_LIMITS.answerLength.default;
@@ -336,4 +336,80 @@ test("an answer is cut only when it runs long: code past the question's own leng
   assert.equal(codeAllowance({type: "short", prompt: "출력은?"}, "3", {content: "```java\n" + code(50) + "\n```"}), 60);
   assert.equal(codeAllowance({type: "essay", prompt: "설명하세요"}, "답", null, 100), 100, "the administrator's limit, when higher");
   assert.equal(codeAllowance({type: "code", prompt: "합을 구하세요"}, code(45), null, 10), 55);
+});
+
+test("the helper teaches like a teacher and is told only the buttons its screen can work", () => {
+  const system = helperSystem("[문제]\n두 수의 합", "question", questionTools({format: "authored", questions: [{id: "a"}, {id: "b"}]}, {id: "a", prompt: "두 수의 합"}));
+  assert.match(system, /선생님처럼 답합니다/);
+  assert.match(system, /\[선생님처럼 가르치기\]/);
+  assert.match(system, /문제가 묻는 것과 주어진 조건/);
+  assert.match(system, /\[사이트 기능\]/);
+  for (const mark of ["[[보기:", "[[문항:3]]", "[[발음:", "```퀴즈"]) assert.ok(system.includes(mark), mark);
+  assert.ok(!system.includes("[[학습:") && !system.includes("[[즐겨찾기:"), "an exam has no cards to pick");
+  assert.ok(system.indexOf("[사이트 기능]") < system.indexOf("[코드]"));
+  assert.ok(system.trimEnd().endsWith("[[OFF_TOPIC]] 대신 문항 선택을 안내합니다."));
+  // No tools, no section.
+  assert.doesNotMatch(helperSystem("[자료]", "material", []), /\[사이트 기능\]/);
+
+  // A PDF question has no text on screen to point at; an exam of one question nowhere to move.
+  assert.deepEqual(questionTools({format: "pdf", questions: [{id: "a"}]}, {id: "a"}), ["pronounce", "quiz"]);
+  assert.deepEqual(questionTools({format: "authored", questions: [{id: "a"}, {id: "b"}]}, {id: "a", prompt: "1+1"}), ["point", "question", "pronounce", "quiz"]);
+  assert.deepEqual(materialTools({type: "cards"}), ["study", "favorite", "pronounce", "quiz"]);
+  assert.deepEqual(materialTools({type: "note", content: "본문"}), ["point", "pronounce", "quiz"]);
+  assert.deepEqual(materialTools({type: "file", content: ""}), ["pronounce", "quiz"]);
+});
+
+test("a 확인 문제 is read from its block: choices with a key, or typed answers", () => {
+  const choice = parseQuiz("문제: $x+2=5$일 때 $x$는?\n① 2\n② 3\n③ 5\n④ 7\n정답: ②\n해설: 양변에서 2를 빼면 $x=3$이에요.");
+  assert.equal(choice.valid, true);
+  assert.equal(choice.question, "$x+2=5$일 때 $x$는?");
+  assert.deepEqual(choice.choices.map(item => item.mark), ["①", "②", "③", "④"]);
+  assert.deepEqual(choice.correct, [1]);
+  assert.equal(choice.explanation, "양변에서 2를 빼면 $x=3$이에요.");
+  assert.deepEqual(parseQuiz("문제: 고르세요\n① 가\n② 나\n③ 다\n정답: 3번").correct, [2], "the key by its number");
+  assert.deepEqual(parseQuiz("문제: 모두 고르세요\n① 가\n② 나\n③ 다\n정답: ①, ③").correct, [0, 2]);
+  // A question over several lines, and a choice running on.
+  const long = parseQuiz("문제: 다음 글을 읽고\n알맞은 것은?\n① 첫째\n   이어지는 말\n② 둘째\n정답: ①");
+  assert.equal(long.question, "다음 글을 읽고\n알맞은 것은?");
+  assert.equal(long.choices[0].text, "첫째 이어지는 말");
+
+  const typed = parseQuiz("문제: apple의 뜻은?\n정답: 사과 또는 사과나무\n해설: 과일 이름이에요.");
+  assert.equal(typed.valid, true);
+  assert.deepEqual(typed.choices, []);
+  assert.deepEqual(typed.answers, ["사과", "사과나무"]);
+  // Without a question, or a key the choices can check, it is shown as written.
+  assert.equal(parseQuiz("① 가\n② 나\n정답: ①").valid, false);
+  assert.equal(parseQuiz("문제: 고르세요\n① 가\n② 나\n정답: ⑤").valid, false);
+  assert.equal(parseQuiz("문제: 뜻은?").valid, false);
+
+  // The block stays a quiz while it streams, and the answer limit does not count it as code.
+  const answer = "확인해 볼까요?\n\n```퀴즈\n문제: 1+1은?\n① 1\n② 2\n정답: ②\n```\n\n끝";
+  const blocks = answerBlocks(answer);
+  assert.deepEqual(blocks.filter(block => block.type === "quiz").map(block => block.closed), [true]);
+  assert.deepEqual(answerBlocks("```퀴즈\n문제: 1+1은?\n① 1").map(block => [block.type, block.closed]), [["quiz", false]]);
+  assert.equal(answerBlocks("```python\nx = 1\n```")[0].type, "code");
+  const quizzes = Array.from({length: 3}, () => "```퀴즈\n문제: 고르세요\n" + Array.from({length: 12}, (_, at) => `${String.fromCharCode(0x2460 + (at % 4))} 선지`).join("\n") + "\n정답: ①\n```").join("\n");
+  assert.equal(answerLimit(quizzes, CODE_LINES), null);
+});
+
+test("buttons in an answer are read from [[kind:value]], and other [[…]] stay as written", () => {
+  assert.deepEqual(splitActions("근거는 [[보기:그러나 이러한 변화는]]에 있어요."), [
+    {text: "근거는 "}, {action: "point", value: "그러나 이러한 변화는"}, {text: "에 있어요."},
+  ]);
+  assert.deepEqual(splitActions("[[문항: 3]] [[발음:apple]] [[학습:apple|banana]] [[즐겨찾기：pear]]").filter(part => part.action), [
+    {action: "question", value: "3"}, {action: "pronounce", value: "apple"}, {action: "study", value: "apple|banana"}, {action: "favorite", value: "pear"},
+  ]);
+  assert.deepEqual(splitActions("[[보기:“따옴표 안”]]"), [{action: "point", value: "따옴표 안"}]);
+  // A boxed word in a passage is not a button.
+  assert.deepEqual(splitActions("[[    ]]에 들어갈 말은? [[가]]"), [{text: "[[    ]]에 들어갈 말은? [[가]]"}]);
+  // A button still streaming in is kept out of sight until it closes.
+  assert.deepEqual(splitActions("근거는 [[보기:그러나 이"), [{text: "근거는 "}]);
+  assert.deepEqual(splitActions("근거는 [["), [{text: "근거는 "}]);
+  assert.deepEqual(splitActions("빈칸 [[가"), [{text: "빈칸 [[가"}]);
+
+  const cards = [{id: 1, front: "apple", back: "사과"}, {id: 2, front: "Banana", back: "바나나"}, {id: 3, front: "pear", back: "배"}];
+  assert.deepEqual(namedCards("apple | banana", cards).map(card => card.id), [1, 2]);
+  assert.deepEqual(namedCards("배, apple, 없는 카드", cards).map(card => card.id), [3, 1], "by back, split on commas");
+  assert.deepEqual(namedCards("apple|apple", cards).map(card => card.id), [1]);
+  assert.deepEqual(namedCards("없음", cards), []);
 });

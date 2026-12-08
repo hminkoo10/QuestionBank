@@ -716,6 +716,16 @@ function MaterialDetails({ material, route, api, notify, manage, user, onEdit, o
     return true
   }
 
+  // The AI helper's [[즐겨찾기:…]] button: stars the cards it names.
+  async function favoriteCards(cardIds) {
+    try {
+      await Promise.all(cardIds.map((id) => api(route + '/favorites/' + encodeURIComponent(id), { method: 'PUT', body: { starred: true } })))
+    } finally {
+      setFavoritesVersion((value) => value + 1)
+    }
+    notify(`즐겨찾기에 ${cardIds.length}장을 담았어요.`)
+  }
+
   // `round` is the 회차 of 암기, 리콜 or 스펠 the answer belongs to; the other modes leave it out.
   async function saveResult(cardId, mode, result, round) {
     const data = await api(route + '/progress', { method: 'POST', body: { cardId, mode, result, ...(round ? { round } : {}) } })
@@ -771,7 +781,7 @@ function MaterialDetails({ material, route, api, notify, manage, user, onEdit, o
               onFavoriteChange={() => setFavoritesVersion((value) => value + 1)} />
             {manage && <ClassCopyDialog material={material} route={route} api={api} notify={notify} />}
             {manage && <Action onClick={() => setReport(!report)} aria-expanded={report}><Target size={15} /> {report ? '현황 닫기' : '학습 현황'}</Action>}
-            <MaterialAiAssistant material={material} route={route} />
+            <MaterialAiAssistant material={material} route={route} onStudyCards={chooseCards} onFavoriteCards={favoriteCards} />
           </div>
         </>}
         footer={report && <Reports path={route + '/report'} api={api} goal={material.studyGoal} />}

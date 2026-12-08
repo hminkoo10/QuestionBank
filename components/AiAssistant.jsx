@@ -2,8 +2,10 @@
 
 import {createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState} from "react";
 import {ArrowLeftRight, ArrowUp, Ban, RotateCcw, Sparkles, Square, TriangleAlert, X} from "lucide-react";
-import AiMarkdown from "./AiMarkdown.jsx";
-import {namedQuestions, readEvents} from "./aiAnswer.js";
+import AiMarkdown, {AiActions} from "./AiMarkdown.jsx";
+import {namedCards, namedQuestions, readEvents} from "./aiAnswer.js";
+import {chatCoversPage, flashElement, pointAt} from "./aiPoint.js";
+import {speakText} from "./speech.js";
 import {questionNumber} from "./examPresentation";
 import {HISTORY_ANSWER_LENGTH, MAX_HISTORY_MESSAGES, QUESTION_HARD_LENGTH, WARNING_LIMIT} from "../lib/ai-options.js";
 import "./ai-assistant.css";
@@ -12,6 +14,11 @@ import "./ai-assistant.css";
 // bottom right and a "물어보기" button beside each explanation open a chat about one question;
 // on a study material a button by its title opens a chat about that material.
 // The AI, its model and key are set by an administrator; the browser only talks to this app.
+// Its answers can act on the page (AiMarkdown.jsx): point at words of the question or material,
+// move to another question, read a word aloud, pick cards to study or star, and set 확인 문제.
+
+const questionElement = id => document.querySelector(`[data-question-id="${CSS.escape(id)}"]`);
+const speak = text => speakText(text) || false;
 
 const AssistantContext = createContext(null);
 
@@ -298,6 +305,31 @@ export function AiAssistantProvider({exam, attempt, endpoint, children, askable 
     chats.send(target.id, text, route, {questionId: target.id}, `${targetNumber}번 문항으로 바꿔서 물어볼게요.`);
   }
 
+  // [[보기:…]] looks in the question first, then the rest of the page (a shared passage);
+  // [[문항:3]] moves the page to question 3 and the chat with it, where it may be asked about.
+  const close = panel.close;
+  const actions = current && {
+    point: quote => {
+      const found = pointAt(quote, [questionElement(current.id), document.querySelector("main") ?? document.body]);
+      if (found && chatCoversPage()) close();
+      return found;
+    },
+    question: label => {
+      const wanted = label.replace(/\s*번?\s*(?:문항|문제)?$/, "").trim();
+      const index = exam.questions.findIndex((item, place) => String(questionNumber(item, place)) === wanted);
+      const target = exam.questions[index];
+      if (!target) return false;
+      const moved = flashElement(questionElement(target.id));
+      if (!canAsk(target.id)) return moved;
+      followPage.current = false;
+      setQuestionId(target.id);
+      setError(null);
+      if (chatCoversPage()) close();
+      return true;
+    },
+    pronounce: speak,
+  };
+
   const value = useMemo(() => available ? {ask, canAsk} : null, [available, ask, canAsk]);
   return <AssistantContext value={value}>
     {children}
@@ -305,7 +337,7 @@ export function AiAssistantProvider({exam, attempt, endpoint, children, askable 
       <Sparkles size={18} aria-hidden="true" /> AI 도우미
     </button>}
     {available && panel.shown && current && <ChatPanel
-      open={panel.open} chatId={current.id} chats={chats} status={status} onClose={panel.close}
+      open={panel.open} chatId={current.id} chats={chats} status={status} onClose={panel.close} actions={actions}
       onClear={() => chats.clear(current.id, `${route}?question=${encodeURIComponent(current.id)}`)}
       picker={<label className="qb-ai-question">
         <span className="qb-visually-hidden">물어볼 문항</span>
@@ -320,10 +352,10 @@ export function AiAssistantProvider({exam, attempt, endpoint, children, askable 
         </select>
       </label>}
       topic={`${number}번 문항`}
-      welcome={`**${number}번 문항**에서 궁금한 점을 물어보세요.\n해설을 바탕으로 ==쉽고 짧게== 풀어 드릴게요.`}
+      welcome={`**${number}번 문항**에서 궁금한 점을 물어보세요.\n선생님처럼 ==개념부터 풀이 순서까지== 차근차근 알려 드리고, 문제의 근거를 화면에서 짚어 드리거나 확인 문제도 내 드릴게요.`}
       notes={exam.format === "pdf" ? ["PDF 시험지는 AI가 문제 글을 읽지 못해요. 문제 내용을 같이 적어 주면 더 정확해요."] : []}
       scope="문항과 교과 공부"
-      suggestions={["풀이 과정을 알려 주세요", missed(current) && "제 답은 왜 틀렸나요?", "핵심 개념만 정리해 주세요", "비슷한 문제를 하나 내 주세요"].filter(Boolean)}
+      suggestions={["풀이 과정을 차근차근 알려 주세요", missed(current) && "제 답은 왜 틀렸나요?", "필요한 개념부터 설명해 주세요", "확인 문제를 내 주세요"].filter(Boolean)}
       onSend={sendAbout}
     />}
   </AssistantContext>;
@@ -331,7 +363,7 @@ export function AiAssistantProvider({exam, attempt, endpoint, children, askable 
 
 const materialHelp = {
   cards: {
-    welcome: "카드로 ==퀴즈를 내거나 외우는 요령==을 알려 드릴게요.",
+    welcome: "카드로 ==바로 풀어 보는 퀴즈==를 내고, 헷갈리는 카드는 골라서 학습하거나 즐겨찾기에 담게 도와 드릴게요.",
     suggestions: ["이 카드들로 퀴즈를 내 주세요", "헷갈리기 쉬운 카드를 짚어 주세요", "잘 외우는 요령을 알려 주세요"],
   },
   passage: {suggestions: ["핵심 내용을 요약해 주세요", "어려운 낱말을 풀이해 주세요", "내용 확인 문제를 내 주세요"]},
@@ -349,8 +381,9 @@ const cardHelp = {
   suggestions: ["이 단어의 어원을 알려 주세요", "뜻과 쓰임을 예문으로 설명해 주세요", "이 카드를 쉽게 외우는 방법을 알려 주세요"],
 };
 
-// Opens a chat about the material or the current study card when one is supplied.
-export function MaterialAiAssistant({material, route, card = null, enabled = true, onOpen}) {
+// Opens a chat about the material or the current study card when one is supplied. On a card set,
+// `onStudyCards` and `onFavoriteCards` let the AI's buttons pick cards to study or star (card ids).
+export function MaterialAiAssistant({material, route, card = null, enabled = true, onOpen, onStudyCards = null, onFavoriteCards = null}) {
   const [status, setStatus] = useAssistantStatus(true);
   const chats = useChats(setStatus);
   const panel = usePanel();
@@ -360,6 +393,28 @@ export function MaterialAiAssistant({material, route, card = null, enabled = tru
   }, [enabled, panel.open, panel.close]);
   if (!enabled || !status?.available) return null;
   const help = card ? cardHelp : materialHelp[material.type] ?? materialHelp.passage;
+  const pick = value => namedCards(value, material.cards ?? []).map(item => item.id);
+  const actions = {
+    pronounce: speak,
+    ...!card && material.content ? {point: quote => {
+      const found = pointAt(quote, [document.querySelector(".qb-material-detail") ?? document.body]);
+      if (found && chatCoversPage()) panel.close();
+      return found;
+    }} : {},
+    ...!card && onStudyCards ? {study: value => {
+      const ids = pick(value);
+      if (!ids.length) return false;
+      onStudyCards(ids);
+      panel.close();
+      return true;
+    }} : {},
+    ...!card && onFavoriteCards ? {favorite: async value => {
+      const ids = pick(value);
+      if (!ids.length) return false;
+      await onFavoriteCards(ids);
+      return true;
+    }} : {},
+  };
   const chatId = card ? `${material.id}:${card.id}` : material.id;
   const subject = card?.front ?? material.title;
   const notes = [
@@ -376,11 +431,11 @@ export function MaterialAiAssistant({material, route, card = null, enabled = tru
       <Sparkles size={15} aria-hidden="true" /> AI 도우미
     </button>
     {panel.shown && <ChatPanel
-      key={chatId} open={panel.open} chatId={chatId} chats={chats} status={status} onClose={panel.close}
+      key={chatId} open={panel.open} chatId={chatId} chats={chats} status={status} onClose={panel.close} actions={actions}
       onClear={() => chats.clear(chatId, `${route}/assistant${card ? `?card=${encodeURIComponent(card.id)}` : ""}`)}
       picker={<p className="qb-ai-subject" title={subject}>{subject}</p>}
       topic={card ? "이 카드" : "이 자료"}
-      welcome={card ? help.welcome : `**이 자료**에서 궁금한 점을 물어보세요.\n${help.welcome ?? "자료 내용을 바탕으로 ==쉽고 짧게== 풀어 드릴게요."}`}
+      welcome={card ? help.welcome : `**이 자료**에서 궁금한 점을 물어보세요.\n${help.welcome ?? "선생님처럼 ==핵심부터 차근차근== 풀어 드릴게요."}`}
       notes={notes}
       scope={card ? "이 카드와 관련 공부" : "자료와 교과 공부"}
       suggestions={help.suggestions}
@@ -389,7 +444,7 @@ export function MaterialAiAssistant({material, route, card = null, enabled = tru
   </>;
 }
 
-function ChatPanel({open, chatId, chats, status, picker, topic, welcome, notes, scope, suggestions, onSend, onClear, onClose}) {
+function ChatPanel({open, chatId, chats, status, picker, topic, welcome, notes, scope, suggestions, actions = null, onSend, onClear, onClose}) {
   const titleId = useId();
   const panel = useRef(null);
   const log = useRef(null);
@@ -412,6 +467,8 @@ function ChatPanel({open, chatId, chats, status, picker, topic, welcome, notes, 
   const length = draft.trim().length;
   const over = Number.isInteger(limit) && length > limit;
   const counting = Number.isInteger(limit) && length >= limit * .8;
+  // What the answers' buttons and 확인 문제 can do; a 확인 문제 asks its follow-up in this chat.
+  const answerActions = {...actions, busy: Boolean(busy) || closed, ask: text => !busy && !closed && onSend(text)};
 
   // On a phone the keyboard would cover the answers, so the box is focused only with a mouse or pen.
   useEffect(() => {
@@ -477,7 +534,7 @@ function ChatPanel({open, chatId, chats, status, picker, topic, welcome, notes, 
         : message.role === "day"
           ? <p key={position} className="qb-ai-day"><span>{message.content}</span></p>
           : message.content
-            ? <div key={position} className="qb-ai-message qb-ai-message-assistant"><AiMarkdown text={message.content} /></div>
+            ? <div key={position} className="qb-ai-message qb-ai-message-assistant"><AiActions value={answerActions}><AiMarkdown text={message.content} /></AiActions></div>
             : null)}
       {waiting && (thread.at(-1)?.thinking
         ? <div className="qb-ai-message qb-ai-message-assistant qb-ai-typing qb-ai-thinking" role="status"><span /><span /><span /><em>생각하는 중…</em></div>
