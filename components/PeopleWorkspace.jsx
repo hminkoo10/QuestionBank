@@ -17,16 +17,39 @@ function Panel({ title, action, children }) {
   return <section className="qb-panel qb-people-panel"><header><h2>{title}</h2>{action}</header>{children}</section>;
 }
 
-// 최근 접속 as people say it (방금 전, 12분 전, 3시간 전, 5일 전), then the date; the exact time is in the tooltip.
-function LastSeen({ value }) {
-  if (!value) return <small className="qb-last-seen">기록 없음</small>;
-  const at = new Date(value);
+const joinedFormat = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium' });
+const seenThisYear = new Intl.DateTimeFormat('ko-KR', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+// How long ago, as people say it (방금 전, 12분 전, 3시간 전, 5일 전); nothing past a month, where the date says enough.
+function ago(at) {
   const minutes = Math.max(0, Math.floor((Date.now() - at.getTime()) / 60000));
   const hours = Math.floor(minutes / 60);
   const days = Math.floor(hours / 24);
-  const text = minutes < 1 ? '방금 전' : minutes < 60 ? `${minutes}분 전` : hours < 24 ? `${hours}시간 전`
-    : days < 7 ? `${days}일 전` : at.toLocaleDateString('ko-KR');
-  return <time className="qb-last-seen" dateTime={at.toISOString()} title={at.toLocaleString('ko-KR')}>{text}</time>;
+  return minutes < 1 ? '방금 전' : minutes < 60 ? `${minutes}분 전` : hours < 24 ? `${hours}시간 전` : days < 30 ? `${days}일 전` : '';
+}
+
+// 최종 접속 at the minute: 12월 8일 오후 3:12 this year, 2025. 3. 4. 오후 6:05 before.
+const seenAt = at => (at.getFullYear() === new Date().getFullYear() ? seenThisYear : dateFormat).format(at);
+
+function Online() {
+  return <span className="qb-online"><span className="qb-online-dot" aria-hidden="true" />접속 중</span>;
+}
+
+// 최근 접속: 접속 중 while the account has the app open, otherwise how long ago and the exact time.
+function LastSeen({ value, online }) {
+  if (online) return <Online />;
+  if (!value) return <small className="qb-last-seen">기록 없음</small>;
+  const at = new Date(value);
+  const relative = ago(at);
+  return <time className="qb-last-seen" dateTime={at.toISOString()}>
+    {relative && <span>{relative}</span>}<small>{seenAt(at)}</small>
+  </time>;
+}
+
+function Joined({ value }) {
+  if (!value) return null;
+  const at = new Date(value);
+  return <time className="qb-joined" dateTime={at.toISOString()} title={dateFormat.format(at)}>{joinedFormat.format(at)}</time>;
 }
 
 function AccountRow({ account, onChange, onRemove, index }) {
@@ -133,7 +156,8 @@ function EditAccountDialog({ item, api, onUpdated, onClose }) {
 
   async function patchAccount(body) {
     const { user } = await api(endpoint, { method: 'PATCH', body });
-    setDetail(current => ({ ...current, user }));
+    // A save answers with the profile alone; 최근 접속 and 접속 중 stay as loaded.
+    setDetail(current => ({ ...current, user: { ...current.user, ...user } }));
     onUpdated(user);
     return user;
   }
@@ -205,6 +229,13 @@ function EditAccountDialog({ item, api, onUpdated, onClose }) {
         <div className="qb-account-edit-sections" aria-busy={busy}>
           <section className="qb-account-edit-section">
             <h3>기본 정보</h3>
+            <dl className="qb-account-edit-meta">
+              <div><dt>가입일</dt><dd>{account.createdAt ? dateFormat.format(new Date(account.createdAt)) : '알 수 없음'}</dd></div>
+              <div><dt>최종 접속</dt><dd>{account.online ? <Online />
+                : account.lastSeenAt ? <>{dateFormat.format(new Date(account.lastSeenAt))}
+                  {ago(new Date(account.lastSeenAt)) && <small> · {ago(new Date(account.lastSeenAt))}</small>}</>
+                : '기록 없음'}</dd></div>
+            </dl>
             <form className="qb-form" onSubmit={saveProfile}>
               <div className="qb-account-edit-fields">
                 <label>실명<input value={draft.name} required maxLength={80} autoComplete="off" disabled={busy}
@@ -286,6 +317,22 @@ export function AccountPanel({ api, notify }) {
   const load = useCallback(() => refresh().catch(error => setLoadError(error.message || '계정 목록을 불러오지 못했습니다.')), [refresh]);
 
   useEffect(() => { load(); }, [load]);
+
+  // 접속 중 and 최근 접속 change on their own: refresh them every minute while the list is on
+  // screen, in place, so rows do not move under the administrator's pointer.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      api('/api/admin/users').then(result => {
+        const fresh = new Map(result.users.map(user => [user.id, user]));
+        setUsers(current => current?.map(row => {
+          const next = fresh.get(row.id);
+          return next ? { ...row, lastSeenAt: next.lastSeenAt, online: next.online } : row;
+        }) ?? current);
+      }).catch(() => {});
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [api]);
 
   async function save(event) {
     event.preventDefault();
@@ -382,11 +429,11 @@ export function AccountPanel({ api, notify }) {
           <label className="qb-filter">계정 상태<select value={filter} onChange={event => setFilter(event.target.value)}><option value="all">전체</option>{Object.entries(statuses).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
           <label className="qb-account-search"><Search size={16} aria-hidden="true" /><span className="qb-visually-hidden">계정 검색</span><input type="search" ref={searchInput} value={query} onChange={event => setQuery(event.target.value)} placeholder="실명 또는 아이디 검색" /></label>
         </div>
-        {rows?.length ? <div className="qb-table-scroll"><table className="qb-table">
-          <thead><tr><th scope="col">실명 / 아이디</th><th scope="col">계정</th><th scope="col">상태</th><th scope="col">최근 접속</th><th scope="col">관리</th></tr></thead>
+        {rows?.length ? <div className="qb-table-scroll"><table className="qb-table qb-account-table">
+          <thead><tr><th scope="col">실명 / 아이디</th><th scope="col">계정</th><th scope="col">상태</th><th scope="col">최근 접속</th><th scope="col">가입일</th><th scope="col">관리</th></tr></thead>
           <tbody>{rows.map(item => <Fragment key={item.id}><tr data-open={reset?.id === item.id || undefined}>
             <td><b>{item.name}</b><small>{item.username}</small></td><td>{roles[item.role]}</td><td><span className={`qb-status qb-status-${item.status}`}>{statuses[item.status]}</span></td>
-            <td><LastSeen value={item.lastSeenAt} /></td>
+            <td><LastSeen value={item.lastSeenAt} online={item.online} /></td><td><Joined value={item.createdAt} /></td>
             <td>{item.role !== 'admin' && <div className="qb-actions">
               <button type="button" className="qb-button small" disabled={busy} aria-haspopup="dialog" aria-label={`${item.name} 학습 기록`}
                 onClick={event => { accountDialogTrigger.current = event.currentTarget; setReset(null); setLearning(item); }}><History size={14} aria-hidden="true" /> 학습 기록</button>
@@ -398,7 +445,7 @@ export function AccountPanel({ api, notify }) {
               <button className="qb-button small" disabled={busy} onClick={() => setDeletion(item)}>계정 삭제</button>
             </div>}</td>
           </tr>
-          {reset?.id === item.id && <tr className="qb-row-panel"><td colSpan={5}>
+          {reset?.id === item.id && <tr className="qb-row-panel"><td colSpan={6}>
             <ResetPassword key={reset.id} item={reset} onSave={temporaryPassword => change(reset, { temporaryPassword })} onCancel={() => setReset(null)} busy={busy} />
           </td></tr>}</Fragment>)}</tbody>
         </table></div> : loadError ? <div className="qb-load-error" role="alert"><p>{loadError}</p><button className="qb-button small" onClick={load}>다시 시도</button></div>

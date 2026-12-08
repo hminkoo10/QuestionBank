@@ -232,10 +232,17 @@ fieldset { min-width: 0; }
 .qb-inline-row.qb-inline-note { margin-top: 9px; padding-inline: 10px; }
 .qb-table-scroll { max-width: 100%; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; }
 .qb-table-scroll > .qb-table { min-width: 560px; }
+/* Room for a row's account buttons on one line; a narrow screen scrolls the table sideways instead of stacking them. */
+.qb-table-scroll > .qb-account-table { min-width: 880px; }
 .qb-table :is(th, td) { white-space: nowrap; }
 .qb-table td small { white-space: normal; }
 .qb-status { white-space: nowrap; }
-.qb-last-seen { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.qb-last-seen { display: grid; color: var(--ink); font-size: 13px; white-space: nowrap; }
+.qb-table td .qb-last-seen small { margin-top: 1px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.qb-table td small.qb-last-seen { margin: 0; color: var(--muted); }
+.qb-online { display: inline-flex; align-items: center; gap: 6px; color: #2d6245; font-size: 13px; font-weight: 650; white-space: nowrap; }
+.qb-online-dot { flex: none; width: 8px; height: 8px; margin-inline-start: 3px; border-radius: 50%; background: #2f9e5b; box-shadow: 0 0 0 3px #2f9e5b29; }
+.qb-joined { color: var(--muted); font-size: 13px; white-space: nowrap; }
 .qb-table tr[data-open] > td { border-bottom-color: transparent; background: var(--accent-soft, #eef3fa); }
 .qb-table .qb-row-panel > td { padding: 4px 8px 12px; white-space: normal; background: var(--accent-soft, #eef3fa); }
 .qb-table .qb-row-panel .qb-reset { margin-top: 4px; }
@@ -424,6 +431,11 @@ html[data-qb-focus] .qb-tab-panel { animation: none; }
 .qb-account-edit-section { display: grid; gap: 9px; padding-top: 13px; border-top: 1px solid var(--line); }
 .qb-account-edit-section > .qb-form { gap: 9px; }
 .qb-account-edit-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.qb-account-edit-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin: 0; }
+.qb-account-edit-meta > div { display: grid; gap: 2px; min-width: 0; }
+.qb-account-edit-meta dt { color: var(--muted); font-size: 12px; font-weight: 650; }
+.qb-account-edit-meta dd { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+.qb-account-edit-meta dd small { color: var(--muted); font-size: 13px; }
 .qb-account-edit-section .qb-reset { max-width: none; margin: 0; }
 .qb-account-edit-error, .qb-account-edit-success { font-size: 13px; }
 .qb-account-edit-error { color: #8f2f2b; }
@@ -440,7 +452,7 @@ html[data-qb-focus] .qb-tab-panel { animation: none; }
 .qb-account-edit-role > .qb-status { grid-column: 2 / -1; justify-self: start; }
 .qb-account-edit-password-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 @media (max-width: 460px) {
-  .qb-account-edit-fields { grid-template-columns: minmax(0, 1fr); }
+  .qb-account-edit-fields, .qb-account-edit-meta { grid-template-columns: minmax(0, 1fr); }
   .qb-account-edit-role, .qb-form.qb-account-edit-role { grid-template-columns: minmax(0, 1fr) auto; }
   .qb-account-edit-role > strong { grid-column: 1 / -1; }
   .qb-account-edit-role > .qb-status { grid-column: 1; }
