@@ -622,3 +622,466 @@ html[data-motion=reduce] .qb-live .qb-live-button:not(:disabled),
 html[data-motion=reduce] .qb-live button.qb-live-choice:not(:disabled) {
   transform: none;
 }
+
+/* ---- 자동 진행 setting ---------------------------------------------------------------- */
+.qb-live .qb-live-setup > label.qb-live-switch {
+  align-items: center;
+  background: var(--live-ground);
+  border: 1px solid var(--live-line);
+  border-radius: 9px;
+  cursor: pointer;
+  display: flex;
+  gap: 9px;
+  max-width: 330px;
+  min-height: 42px;
+  padding: 7px 11px;
+}
+
+.qb-live-switch input {
+  accent-color: var(--live-accent);
+  flex: none;
+  height: 18px;
+  min-height: 0;
+  width: 18px;
+}
+
+.qb-live-switch span {
+  display: grid;
+  gap: 1px;
+}
+
+.qb-live-switch small {
+  color: var(--live-muted);
+  font-size: .72rem;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+/* ---- Countdown to the next question ---------------------------------------------------- */
+.qb-live-next {
+  align-items: center;
+  color: var(--live-success);
+  display: grid;
+  font-size: .83rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 680;
+  gap: 9px;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.qb-live-next-track {
+  background: var(--live-success-soft);
+  border-radius: 999px;
+  display: block;
+  height: 8px;
+  overflow: hidden;
+}
+
+.qb-live-next-track > span {
+  background: var(--live-success-line);
+  border-radius: inherit;
+  display: block;
+  height: 100%;
+  transform: scaleX(var(--qb-live-next, 1));
+  transform-origin: left center;
+  transition: transform 220ms linear;
+}
+
+/* ---- Reveal: my verdict and 정답률 -------------------------------------------------------- */
+.qb-live-reveal {
+  display: grid;
+  gap: 10px;
+}
+
+.qb-live-verdict {
+  align-items: center;
+  animation: qb-live-verdict 520ms cubic-bezier(.2, 1.4, .4, 1) both;
+  border-radius: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 1.02rem;
+  gap: 6px 10px;
+  justify-content: center;
+  padding: 12px 14px;
+  position: relative;
+}
+
+.qb-live-verdict-right {
+  background: var(--live-success-soft);
+  border: 1px solid var(--live-success-line);
+  color: var(--live-success);
+}
+
+.qb-live-verdict-wrong {
+  background: #f6e9e6;
+  border: 1px solid #d4a39b;
+  color: #8a4339;
+}
+
+.qb-live-verdict-wrong b {
+  color: var(--live-ink);
+}
+
+.qb-live-gain-big {
+  animation: qb-live-gain-big 900ms cubic-bezier(.2, 1.5, .4, 1) 200ms both;
+  background: var(--live-success);
+  border-radius: 999px;
+  color: #fff;
+  font-size: 1.15rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 780;
+  padding: 3px 12px;
+}
+
+@keyframes qb-live-verdict {
+  from { opacity: 0; transform: scale(.92); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes qb-live-gain-big {
+  0% { opacity: 0; transform: translateY(10px) scale(.5); }
+  55% { opacity: 1; transform: translateY(-4px) scale(1.18); }
+  100% { opacity: 1; transform: none; }
+}
+
+.qb-live-stats {
+  align-items: center;
+  background: var(--live-paper);
+  border: 1px solid var(--live-line);
+  border-radius: 11px;
+  color: var(--live-muted);
+  display: grid;
+  font-size: .84rem;
+  gap: 6px 14px;
+  grid-template-columns: auto minmax(80px, 1fr) auto;
+  padding: 10px 14px;
+}
+
+.qb-live-rate {
+  align-items: baseline;
+  display: inline-flex;
+  gap: 6px;
+}
+
+.qb-live-rate strong {
+  color: var(--live-accent);
+  font-size: 1.45rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 760;
+  letter-spacing: -.03em;
+}
+
+.qb-live-rate-bar {
+  background: var(--live-ground);
+  border-radius: 999px;
+  display: block;
+  height: 8px;
+  overflow: hidden;
+}
+
+.qb-live-rate-bar > span {
+  animation: qb-live-fill 900ms cubic-bezier(.2, .8, .2, 1) 150ms both;
+  background: var(--live-accent);
+  border-radius: inherit;
+  display: block;
+  height: 100%;
+  transform: scaleX(var(--qb-live-rate, 0));
+  transform-origin: left center;
+}
+
+@keyframes qb-live-fill {
+  from { transform: scaleX(0); }
+}
+
+.qb-live .qb-live-choice-share {
+  align-items: center;
+  color: var(--live-muted);
+  display: grid;
+  font-size: .74rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  gap: 8px;
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 1fr) auto;
+  width: 100%;
+}
+
+.qb-live-choice-share-bar {
+  background: color-mix(in srgb, var(--live-line) 70%, transparent);
+  border-radius: 999px;
+  display: block;
+  height: 6px;
+  overflow: hidden;
+}
+
+.qb-live-choice-share-bar > span {
+  animation: qb-live-fill 800ms cubic-bezier(.2, .8, .2, 1) 250ms both;
+  background: var(--live-muted);
+  border-radius: inherit;
+  display: block;
+  height: 100%;
+  transform: scaleX(var(--qb-live-share, 0));
+  transform-origin: left center;
+}
+
+.qb-live .qb-live-choice-correct .qb-live-choice-share-bar > span {
+  background: var(--live-success-line);
+}
+
+.qb-live .qb-live-choice-wrong .qb-live-choice-share-bar > span {
+  background: #bd8a83;
+}
+
+/* ---- Ranking: +점, moving rows, podium -------------------------------------------------- */
+.qb-live-board li {
+  background: var(--live-paper);
+  position: relative;
+}
+
+.qb-live-board-name {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.qb-live-board-score {
+  align-items: center;
+  display: inline-flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.qb-live-gain {
+  animation: qb-live-gain 1500ms ease-out 250ms both;
+  color: var(--live-success);
+  font-size: .8rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 760;
+}
+
+@keyframes qb-live-gain {
+  0% { opacity: 0; transform: translateY(8px) scale(.7); }
+  18% { opacity: 1; transform: translateY(-3px) scale(1.15); }
+  30% { transform: none; }
+  100% { opacity: 1; transform: none; }
+}
+
+.qb-live-move {
+  align-items: center;
+  animation: qb-live-enter 300ms ease 1500ms both;
+  border-radius: 999px;
+  display: inline-flex;
+  font-size: .7rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 720;
+  padding: 1px 6px 1px 3px;
+}
+
+.qb-live-move-up {
+  background: var(--live-success-soft);
+  color: var(--live-success);
+}
+
+.qb-live-move-down {
+  background: #f6e9e6;
+  color: #8a4339;
+}
+
+.qb-live-board-final li:is(.qb-live-podium-1, .qb-live-podium-2, .qb-live-podium-3) .qb-live-rank {
+  color: #fff;
+}
+
+.qb-live-board-final .qb-live-podium-1 .qb-live-rank { background: #b8862b; }
+.qb-live-board-final .qb-live-podium-2 .qb-live-rank { background: #7f8790; }
+.qb-live-board-final .qb-live-podium-3 .qb-live-rank { background: #a0623c; }
+
+/* ---- Results: my numbers, 틀린 단어, 문제별 정답률 ---------------------------------------- */
+.qb-live-result-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+}
+
+.qb-live-result-stats > span {
+  background: var(--live-ground);
+  border: 1px solid var(--live-line);
+  border-radius: 12px;
+  color: var(--live-muted);
+  display: grid;
+  font-size: .76rem;
+  gap: 2px;
+  min-width: 104px;
+  padding: 10px 14px;
+}
+
+.qb-live-result-stats strong {
+  color: var(--live-accent);
+  font-size: 1.35rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.03em;
+}
+
+.qb-live-words,
+.qb-live-per-question {
+  background: var(--live-paper);
+  border: 1px solid var(--live-line);
+  border-radius: 11px;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px;
+}
+
+.qb-live-words > .qb-live-board-heading,
+.qb-live-per-question > .qb-live-board-heading {
+  flex-wrap: wrap;
+}
+
+.qb-live-words h3,
+.qb-live-per-question h3 {
+  color: var(--live-accent);
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.qb-live-words-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.qb-live-word-list {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  list-style: none;
+  padding: 0;
+}
+
+.qb-live-word-list > li {
+  background: var(--live-ground);
+  border: 1px solid var(--live-line);
+  border-left: 3px solid #c98b80;
+  border-radius: 9px;
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 10px 12px;
+}
+
+.qb-live-word-front {
+  font-size: 1.02rem;
+  font-weight: 720;
+  white-space: pre-wrap;
+}
+
+.qb-live-word-back {
+  color: var(--live-success);
+  font-size: .9rem;
+  font-weight: 620;
+  white-space: pre-wrap;
+}
+
+.qb-live-word-mine {
+  color: var(--live-muted);
+  font-size: .76rem;
+}
+
+.qb-live-word-mine s {
+  color: #8a4339;
+}
+
+.qb-live-words-done {
+  align-items: center;
+  color: var(--live-success);
+  display: flex;
+  font-weight: 650;
+  gap: 6px;
+}
+
+.qb-live-per-question ol {
+  display: grid;
+  list-style: none;
+  padding: 0;
+}
+
+.qb-live-per-question li {
+  align-items: center;
+  border-top: 1px solid var(--live-line);
+  display: grid;
+  font-size: .86rem;
+  gap: 10px;
+  grid-template-columns: 27px minmax(0, 1fr) minmax(150px, 38%);
+  padding: 7px 0;
+}
+
+.qb-live-question-word {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.qb-live-question-word span {
+  color: var(--live-muted);
+}
+
+.qb-live-question-rate {
+  align-items: center;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(40px, 1fr) 38px 18px;
+}
+
+.qb-live-question-rate strong {
+  color: var(--live-accent);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.qb-live-mark {
+  align-items: center;
+  border-radius: 50%;
+  display: grid;
+  height: 18px;
+  justify-items: center;
+  width: 18px;
+}
+
+.qb-live-mark-right {
+  background: var(--live-success-soft);
+  color: var(--live-success);
+}
+
+.qb-live-mark-wrong {
+  background: #f6e9e6;
+  color: #8a4339;
+}
+
+@media (max-width: 615px) {
+  .qb-live-stats {
+    grid-template-columns: auto minmax(60px, 1fr);
+  }
+
+  .qb-live-stats > span:last-child {
+    grid-column: 1 / -1;
+  }
+
+  .qb-live-per-question li {
+    grid-template-columns: 24px minmax(0, 1fr);
+  }
+
+  .qb-live-question-rate {
+    grid-column: 2;
+  }
+}
+
+html[data-motion=reduce] .qb-live :is(.qb-live-verdict, .qb-live-gain-big, .qb-live-gain, .qb-live-move) {
+  animation-name: qb-fade-in;
+}
+
+html[data-motion=reduce] .qb-live :is(.qb-live-rate-bar, .qb-live-choice-share-bar) > span {
+  animation: none;
+}

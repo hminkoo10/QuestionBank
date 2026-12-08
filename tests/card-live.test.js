@@ -39,7 +39,7 @@ test('live cards use server timing, hold scores through reveal, and accept one r
   }
 
   try {
-    for (const file of ['001-accounts.sql', '003-materials.sql', '006-card-study.sql', '007-card-live.sql', '021-material-news.sql']) {
+    for (const file of ['001-accounts.sql', '003-materials.sql', '006-card-study.sql', '007-card-live.sql', '021-material-news.sql', '034-card-live-auto.sql']) {
       await query(await readFile(new URL(`../db/${file}`, import.meta.url), 'utf8'));
     }
     const teacher = await actor('정교사', 'teacher');
@@ -98,7 +98,10 @@ test('live cards use server timing, hold scores through reveal, and accept one r
     await fails(() => call(second, `${live}/answer`, 'POST', answer), 403);
     const { room: answered } = await call(student, `${live}/answer`, 'POST', answer);
     assert.equal(answered.me.score, 0);
-    assert.equal(answered.participants, null);
+    // Everyone sees the ranking; login names and who has answered stay with the teachers.
+    assert.deepEqual(answered.participants.map((person) => [person.name, person.username, person.answered]),
+      [['김학생', undefined, undefined], ['최교사', undefined, undefined]]);
+    assert.equal((await call(teacher, live)).room.participants[0].username, '김학생');
     assert.equal(answered.question.myAnswerChoiceId, choice.id);
     assert.equal(answered.question.correctChoiceId, null);
     await call(student, `${live}/answer`, 'POST', answer);
@@ -142,6 +145,86 @@ test('live cards use server timing, hold scores through reveal, and accept one r
     const { room: synonymQuestion } = await call(teacher, `${synonymPath}/live/start`, 'POST', { roomId: synonymLobby.id });
     assert.equal(synonymQuestion.question.prompt, 'B');
     assert.deepEqual(new Set(synonymQuestion.question.choices.map((option) => option.text)), new Set(['첫째', '둘째']));
+
+    // 자동 진행: everyone answering shows the answer, and the next question opens after the reveal.
+    const fruitCards = [
+      { front: 'apple', back: '사과' }, { front: 'banana', back: '바나나' },
+      { front: 'grape', back: '포도' }, { front: 'peach', back: '복숭아' },
+    ];
+    const { material: fruit } = await call(teacher, materialPath, 'POST', { type: 'cards', title: '과일', cards: fruitCards }, 201);
+    const fruitLive = `${materialPath}/${fruit.id}/live`;
+    await call(teacher, `${materialPath}/${fruit.id}/publish`, 'POST', { published: true });
+    await fails(() => call(teacher, fruitLive, 'POST', { secondsPerQuestion: 30, revealSeconds: 2 }), 400);
+    await fails(() => call(teacher, fruitLive, 'POST', { secondsPerQuestion: 30, autoAdvance: 'yes' }), 400);
+    const { room: fruitLobby } = await call(teacher, fruitLive, 'POST', { secondsPerQuestion: 30, questionCount: 2, revealSeconds: 3 }, 201);
+    assert.equal(fruitLobby.autoAdvance, true);
+    assert.equal(fruitLobby.revealSeconds, 3);
+    const fruitRoom = fruitLobby.id;
+    // 내 클래스 shows an open lobby to the class's members only.
+    const lobbyRow = (await call(student, 'live-rooms')).rooms.find((entry) => entry.id === fruitRoom);
+    assert.deepEqual([lobbyRow.phase, lobbyRow.className, lobbyRow.materialTitle, lobbyRow.hostName, lobbyRow.joined],
+      ['lobby', '교실', '과일', '정교사', false]);
+    assert.deepEqual((await call(outsider, 'live-rooms')).rooms, []);
+    await call(student, `${fruitLive}/join`, 'POST', { roomId: fruitRoom });
+    await call(second, `${fruitLive}/join`, 'POST', { roomId: fruitRoom });
+    const { room: q1 } = await call(teacher, `${fruitLive}/start`, 'POST', { roomId: fruitRoom });
+    const right = (question) => question.choices.find((option) => option.text === fruitCards.find((card) => card.front === question.prompt).back);
+    const q1Right = right(q1.question);
+    const q1Wrong = q1.question.choices.find((option) => option.id !== q1Right.id);
+    await call(student, `${fruitLive}/answer`, 'POST', { roomId: fruitRoom, questionId: q1.question.id, choiceId: q1Right.id });
+    assert.equal((await call(student, fruitLive)).room.phase, 'question', 'one of two has answered');
+    const { room: allIn } = await call(second, `${fruitLive}/answer`, 'POST', { roomId: fruitRoom, questionId: q1.question.id, choiceId: q1Wrong.id });
+    assert.equal(allIn.phase, 'reveal');
+    assert.equal(allIn.question.correctChoiceId, q1Right.id);
+    assert.deepEqual(allIn.question.stats, { participants: 2, answered: 2, correct: 1 });
+    assert.deepEqual([q1Right, q1Wrong].map((option) => allIn.question.choices.find((entry) => entry.id === option.id).picks), [1, 1]);
+    const untilNext = Date.parse(allIn.nextAt) - Date.parse(allIn.serverTime);
+    assert.ok(untilNext > 0 && untilNext <= 3000, 'the next question opens 3 seconds after the reveal');
+    assert.deepEqual(allIn.participants.map((person) => [person.name, person.gained > 0, person.lastCorrect, person.rank, person.previousRank]),
+      [['김학생', true, true, 1, 1], ['박학생', false, false, 2, 1]]);
+    // The teacher's late reveal names the question it was pressed on and changes nothing.
+    assert.equal((await call(teacher, `${fruitLive}/reveal`, 'POST', { roomId: fruitRoom, questionIndex: 0 })).room.phase, 'reveal');
+    await fails(() => call(teacher, `${fruitLive}/reveal`, 'POST', { roomId: fruitRoom, questionIndex: '0' }), 400);
+    await query("UPDATE card_live_rooms SET revealed_at = revealed_at - interval '10 seconds' WHERE id=$1", [fruitRoom]);
+    const { room: q2 } = await call(second, fruitLive);
+    assert.deepEqual([q2.phase, q2.questionNumber, q2.question.correctChoiceId, q2.nextAt], ['question', 2, null, null]);
+    assert.ok(q2.participants.every((person) => person.gained === 0 || person.name === '김학생'), 'the board still shows question 1');
+    const { room: stillQ2 } = await call(teacher, `${fruitLive}/advance`, 'POST', { roomId: fruitRoom, questionIndex: 0 });
+    assert.deepEqual([stillQ2.phase, stillQ2.questionNumber], ['question', 2], 'a press on the question before skips nothing');
+    const running = (await call(teacher, 'live-rooms')).rooms.find((entry) => entry.id === fruitRoom);
+    assert.deepEqual([running.phase, running.hostedByMe], ['question', true]);
+    assert.equal((await call(student, 'live-rooms')).rooms.find((entry) => entry.id === fruitRoom).joined, true);
+    assert.equal((await call(student, 'live-rooms')).rooms.some((entry) => entry.materialTitle === '동의어'), false,
+      'a game the student is not in is not offered');
+    // Paused: the answer stays up until the teacher moves on.
+    const { room: paused } = await call(teacher, `${fruitLive}/auto`, 'POST', { roomId: fruitRoom, on: false });
+    assert.equal(paused.autoAdvance, false);
+    await fails(() => call(student, `${fruitLive}/auto`, 'POST', { roomId: fruitRoom, on: true }), 403);
+    await call(student, `${fruitLive}/answer`, 'POST', { roomId: fruitRoom, questionId: q2.question.id, choiceId: right(q2.question).id });
+    await query("UPDATE card_live_rooms SET closes_at = now() - interval '1 minute' WHERE id=$1", [fruitRoom]);
+    const { room: held } = await call(student, fruitLive);
+    assert.deepEqual([held.phase, held.questionNumber, held.nextAt], ['reveal', 2, null]);
+    assert.deepEqual(held.question.stats, { participants: 2, answered: 1, correct: 1 });
+    const { room: resumed } = await call(teacher, `${fruitLive}/auto`, 'POST', { roomId: fruitRoom, on: true });
+    assert.ok(Date.parse(resumed.nextAt) - Date.parse(resumed.serverTime) > 2000, 'turned back on, the countdown starts again');
+    assert.equal((await call(teacher, `${fruitLive}/advance`, 'POST', { roomId: fruitRoom, questionIndex: 1 })).room.phase, 'ended');
+    // The results go over every question; the 틀린 단어 are the wrong and the missed ones.
+    const { room: mine } = await call(student, fruitLive);
+    assert.deepEqual(mine.review.map((item) => [item.number, item.myCorrect, item.correct, item.answered]), [[1, true, 1, 2], [2, true, 1, 1]]);
+    const { room: theirs } = await call(second, fruitLive);
+    assert.deepEqual(theirs.review.map((item) => [item.myChoice, item.myCorrect]), [[q1Wrong.text, false], [null, null]]);
+    assert.equal((await call(student, 'live-rooms')).rooms.some((entry) => entry.id === fruitRoom), false, 'a finished room leaves 내 클래스');
+    const wordlist = `${fruitLive}/wordlist?roomId=${fruitRoom}`;
+    await fails(() => call(student, wordlist, 'GET', undefined, 200, true), 404);
+    await fails(() => call(outsider, wordlist, 'GET', undefined, 200, true), 404);
+    if (process.env.QB_CHROMIUM_PATH) {
+      for (const person of [second, teacher]) {
+        const pdf = await call(person, wordlist, 'GET', undefined, 200, true);
+        assert.equal(pdf.headers.get('Content-Type'), 'application/pdf');
+        assert.match(decodeURIComponent(pdf.headers.get('Content-Disposition')), person === teacher ? /과일 많이 틀린 단어\.pdf/ : /과일 틀린 단어장\.pdf/);
+        assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString(), '%PDF-');
+      }
+    }
 
     async function roomQuestions(title, cards) {
       const { material: deck } = await call(teacher, materialPath, 'POST', { type: 'cards', title, cards }, 201);

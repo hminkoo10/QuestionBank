@@ -457,3 +457,58 @@ html[data-qb-focus] .qb-tab-panel { animation: none; }
   .qb-account-edit-role > strong { grid-column: 1 / -1; }
   .qb-account-edit-role > .qb-status { grid-column: 1; }
 }
+
+/* ---- 내 클래스: live quiz spotlight ----------------------------------------------------
+   An open live quiz in one of the person's classes, lit like a stage: a beam sweeps across
+   the class's color and the radio icon pulses until it is joined or closed. */
+.qb-live-spotlights { display: grid; gap: 12px; margin-bottom: 18px; }
+.qb-live-spotlight {
+  --spot: var(--class-ink, var(--accent));
+  position: relative; isolation: isolate; overflow: hidden;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 16px;
+  padding: 20px 54px 20px 22px; border-radius: 18px; color: #fff;
+  background:
+    radial-gradient(90% 160% at 0% 0%, color-mix(in srgb, var(--spot) 80%, #fff) 0%, transparent 60%),
+    linear-gradient(120deg, var(--spot) 0%, color-mix(in srgb, var(--spot) 72%, #000) 100%);
+  box-shadow: 0 16px 36px -20px color-mix(in srgb, var(--spot) 85%, transparent), inset 0 0 0 1px rgb(255 255 255 / .12);
+  animation: qb-spot-in 560ms cubic-bezier(.2, 1.25, .4, 1) both; animation-delay: calc(var(--i, 0) * 90ms);
+}
+.qb-live-spotlight-beam {
+  position: absolute; inset: -60% -20% -20%; z-index: -1; pointer-events: none;
+  background: conic-gradient(from 168deg at 50% 0%, transparent 0deg, rgb(255 255 255 / .26) 10deg, rgb(255 255 255 / .1) 18deg, transparent 26deg);
+  animation: qb-spot-sweep 6s ease-in-out infinite alternate;
+}
+.qb-live-spotlight-icon {
+  display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%;
+  background: rgb(255 255 255 / .18); box-shadow: 0 0 0 0 rgb(255 255 255 / .5);
+  animation: qb-spot-ring 2.2s ease-out infinite;
+}
+.qb-live-spotlight-text { display: grid; gap: 3px; min-width: 0; }
+.qb-live-spotlight-kicker { display: inline-flex; align-items: center; gap: 7px; font-size: .74rem; font-weight: 760; letter-spacing: .08em; opacity: .92; overflow-wrap: anywhere; }
+.qb-live-spotlight-dot { width: 8px; height: 8px; border-radius: 50%; background: #ff6b6b; box-shadow: 0 0 0 3px rgb(255 107 107 / .3); animation: qb-spot-dot 1.2s ease-in-out infinite; flex: none; }
+.qb-live-spotlight h2 { margin: 0; color: #fff; font-size: 1.28rem; font-weight: 780; letter-spacing: -.03em; line-height: 1.25; }
+.qb-live-spotlight p { margin: 0; color: rgb(255 255 255 / .86); font-size: .88rem; overflow-wrap: anywhere; }
+.qb-button.primary.qb-live-spotlight-go {
+  min-height: 46px; padding-inline: 18px; border-color: #fff; background: #fff; color: var(--spot); font-weight: 760;
+  box-shadow: 0 8px 18px -10px rgb(0 0 0 / .45); transition: transform .16s ease, box-shadow .16s ease;
+}
+.qb-button.primary.qb-live-spotlight-go:not(:disabled):hover { border-color: #fff; background: #fff; transform: translateY(-2px); box-shadow: 0 12px 22px -12px rgb(0 0 0 / .5); }
+.qb-button.primary.qb-live-spotlight-go:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+.qb-live-spotlight-close {
+  position: absolute; top: 9px; right: 9px; display: grid; place-items: center; width: 32px; height: 32px;
+  border: 0; border-radius: 9px; background: transparent; color: rgb(255 255 255 / .78); cursor: pointer;
+}
+.qb-live-spotlight-close:hover { background: rgb(255 255 255 / .14); color: #fff; }
+.qb-live-spotlight-close:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+@keyframes qb-spot-in { from { opacity: 0; transform: translateY(10px) scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes qb-spot-sweep { from { transform: translateX(-38%) rotate(-10deg); } to { transform: translateX(38%) rotate(10deg); } }
+@keyframes qb-spot-ring { 0% { box-shadow: 0 0 0 0 rgb(255 255 255 / .45); } 80%, 100% { box-shadow: 0 0 0 16px rgb(255 255 255 / 0); } }
+@keyframes qb-spot-dot { 50% { opacity: .45; } }
+@media (max-width: 640px) {
+  .qb-live-spotlight { grid-template-columns: auto minmax(0, 1fr); padding: 18px 46px 18px 16px; gap: 12px 14px; }
+  .qb-live-spotlight-icon { width: 46px; height: 46px; }
+  .qb-live-spotlight h2 { font-size: 1.1rem; }
+  .qb-button.primary.qb-live-spotlight-go { grid-column: 1 / -1; width: 100%; }
+}
+html[data-motion=reduce] .qb-live-spotlight { animation-name: qb-fade-in; }
+html[data-motion=reduce] :is(.qb-live-spotlight-beam, .qb-live-spotlight-icon, .qb-live-spotlight-dot) { animation: none; }

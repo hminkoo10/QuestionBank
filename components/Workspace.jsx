@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import dynamic from 'next/dynamic';
 import {
   ArrowLeft, ArrowRight, BellDot, BookOpen, Check, ChevronRight, CircleAlert, ClipboardList,
-  Compass, Keyboard, Layers3, LogOut, Plus, Search, Settings,
+  Compass, Keyboard, Layers3, LogOut, Plus, Radio, Search, Settings,
   ShieldCheck, SquareStack, Users, Workflow, X,
 } from 'lucide-react';
 import MotionSkeleton from './MotionSkeleton.jsx';
@@ -13,6 +13,7 @@ import InstallApp from './InstallApp.jsx';
 import { VisibilityCaption, VisibilityField } from './classVisibility.jsx';
 import { ClassIcon, ClassThemeFields, themeStyle } from './ClassTheme.jsx';
 import { mayLeaveWorkspace } from './workspaceNavigation.js';
+import { openLiveOn } from './liveIntent.js';
 import { readRoute, RouteProvider, settleHistory, useHistoryNavigation, useStartingRoute, writeRoute } from './urlState.js';
 import { homeRoute } from '../lib/routes.js';
 
@@ -267,6 +268,98 @@ function InviteSection({ invite, invitePreview, invitations, accept, dismiss }) 
       {invitations.map(entry => <div className="qb-inline-row" key={entry.id}><span>{entry.className} · {roleNames[entry.role]}</span><button className="qb-button" onClick={() => accept(`/api/auth/invitations/${entry.id}`)}>초대 수락</button></div>)}
     </div>
   );
+}
+
+// Live quizzes open now in the person's classes, asked again every few seconds while 내 클래스 shows.
+function useLiveRooms(enabled) {
+  const [rooms, setRooms] = useState([]);
+  useEffect(() => {
+    if (!enabled) {
+      setRooms([]);
+      return;
+    }
+    const controller = new AbortController();
+    let timer;
+    async function load() {
+      window.clearTimeout(timer);
+      if (document.visibilityState === 'visible') {
+        try {
+          const data = await api('/api/live-rooms', { signal: controller.signal });
+          if (!controller.signal.aborted) setRooms(data.rooms);
+        } catch {
+          // The spotlight is a nicety: a failed check leaves it as it was until the next one.
+        }
+      }
+      if (!controller.signal.aborted) timer = window.setTimeout(load, 10_000);
+    }
+    function shown() {
+      if (document.visibilityState === 'visible') load();
+    }
+    load();
+    document.addEventListener('visibilitychange', shown);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', shown);
+    };
+  }, [enabled]);
+  return rooms;
+}
+
+const spotlightDismissKey = 'qb-live-dismissed';
+
+function readDismissed() {
+  try {
+    return JSON.parse(window.sessionStorage.getItem(spotlightDismissKey) ?? '[]');
+  } catch {
+    return [];
+  }
+}
+
+function spotlightText(room) {
+  if (room.hostedByMe) return { title: '진행 중인 라이브 퀴즈가 있어요', action: '진행 화면 열기' };
+  if (room.joined) return room.phase === 'lobby'
+    ? { title: '참가했어요. 곧 퀴즈가 시작돼요', action: '대기실로 가기' }
+    : { title: '라이브 퀴즈가 진행 중이에요', action: '다시 들어가기' };
+  return { title: '라이브 퀴즈가 열렸어요!', action: '지금 참가하기' };
+}
+
+// 내 클래스's spotlight: an open live quiz in one of the person's classes, one press from joining.
+function LiveSpotlight({ rooms, classes, onOpen }) {
+  const [dismissed, setDismissed] = useState([]);
+  useEffect(() => setDismissed(readDismissed()), []);
+  const shown = rooms.filter(room => !dismissed.includes(room.id));
+  if (!shown.length) return null;
+
+  function dismiss(room) {
+    const next = [...dismissed, room.id].slice(-20);
+    setDismissed(next);
+    try {
+      window.sessionStorage.setItem(spotlightDismissKey, JSON.stringify(next));
+    } catch {
+      // Not kept: it shows again on the next visit.
+    }
+  }
+
+  return <div className="qb-live-spotlights">
+    {shown.slice(0, 3).map((room, index) => {
+      const classroom = classes.find(item => item.id === room.classId);
+      const { title, action } = spotlightText(room);
+      const people = room.participants ? ` · ${room.participants}명 참가 중` : '';
+      return <section key={room.id} className="qb-live-spotlight" data-phase={room.phase} style={{ '--i': index, ...(classroom ? themeStyle(classroom) : {}) }}
+        aria-labelledby={`qb-live-spotlight-${room.id}`}>
+        <span className="qb-live-spotlight-beam" aria-hidden="true" />
+        <span className="qb-live-spotlight-icon" aria-hidden="true"><Radio size={26} strokeWidth={2} /></span>
+        <div className="qb-live-spotlight-text">
+          <span className="qb-live-spotlight-kicker"><span className="qb-live-spotlight-dot" aria-hidden="true" />LIVE · {room.className}</span>
+          <h2 id={`qb-live-spotlight-${room.id}`}>{title}</h2>
+          <p>{room.materialTitle}{room.hostName && !room.hostedByMe ? ` · ${room.hostName} 선생님` : ''}{people}</p>
+        </div>
+        <button type="button" className="qb-button primary qb-live-spotlight-go" onClick={() => onOpen(room, classroom)}>{action} <ArrowRight size={17} /></button>
+        <button type="button" className="qb-live-spotlight-close" aria-label="이 알림 닫기" title="닫기" onClick={() => dismiss(room)}><X size={17} /></button>
+      </section>;
+    })}
+  </div>;
 }
 
 function useClassrooms(user, search, revision, notify) {
@@ -627,6 +720,7 @@ export default function Workspace({ initialUser, initialRoute = homeRoute, initi
   const helpDialog = useRef(null);
   const notify = useCallback((message, type = 'success') => setToast({ message, type, id: ++toastSequence.current }), []);
   const { classes, invitations, loading } = useClassrooms(user, search, revision, notify);
+  const liveRooms = useLiveRooms(Boolean(user && !user.mustChangePassword) && page === 'classes' && !classroom);
   // The class an invite link leads to, or why it no longer works.
   const [invitePreview, setInvitePreview] = useState(null);
   useEffect(() => {
@@ -759,6 +853,26 @@ export default function Workspace({ initialUser, initialRoute = homeRoute, initi
   }, [user]);
 
 
+  // The spotlight's button: the class's deck, opened straight on its live quiz. A class the search
+  // left out of the list is fetched first.
+  async function openLive(room, listed) {
+    if (!mayLeaveWorkspace()) return;
+    let item = listed;
+    try {
+      item ??= (await api(`/api/classes/${encodeURIComponent(room.classId)}`)).class;
+    } catch (error) {
+      notify(error.message, 'error');
+      return;
+    }
+    openLiveOn(room.materialId);
+    writeRoute({ page: 'classes', class: item.id, tab: 'materials', exam: null, attempt: null, material: room.materialId });
+    setPage('classes');
+    setClassroom(item);
+    setSearch('');
+    setSearchInput('');
+    window.scrollTo(0, 0);
+  }
+
   function navigate(next, item = null, confirmed = false) {
     if (!confirmed && !mayLeaveWorkspace()) return;
     setPage(next);
@@ -885,6 +999,7 @@ export default function Workspace({ initialUser, initialRoute = homeRoute, initi
                   <div><h1>{page === 'classes' ? '내 클래스' : '클래스 찾기'}</h1><p>{page === 'classes' ? '클래스를 열어 시험과 학습 자료를 확인하세요.' : '공개 클래스에는 바로 참여하고, 일부 공개 클래스에는 가입을 신청하세요.'}</p></div>
                   {page === 'classes' && <button className="qb-button primary" onClick={() => setCreateOpen(open => !open)}><Plus size={18} /> 클래스 만들기</button>}
                 </header>
+                {page === 'classes' && <LiveSpotlight rooms={liveRooms} classes={classes} onOpen={openLive} />}
                 {page === 'classes' && <InviteSection invite={invite} invitePreview={invitePreview} invitations={invitations} accept={accept} dismiss={clearInvite} />}
                 {page === 'classes' && createOpen && <section className="qb-panel qb-create">
                   <h2>새 클래스</h2>

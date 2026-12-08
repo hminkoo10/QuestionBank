@@ -13,6 +13,7 @@ import FlashcardStudy, { CardImage } from './FlashcardStudy'
 import CardDeckSheet from './CardDeckSheet.jsx'
 import ClassCopyDialog from "./ClassCopyDialog.jsx"
 import CardLive from './CardLive.jsx'
+import { clearLiveWish, wantsLive } from './liveIntent.js'
 import { MaterialAiAssistant } from './AiAssistant.jsx'
 import MotionSkeleton from './MotionSkeleton.jsx'
 import ReorderList from './ReorderList.jsx'
@@ -651,7 +652,8 @@ function MaterialDetails({ material, route, api, notify, manage, user, onEdit, o
   const [study, setStudy] = useState({ progress: [], modes: [], loading: isCards })
   const [favoritesVersion, setFavoritesVersion] = useState(0)
   const [report, setReport] = useState(false)
-  const [live, setLive] = useState(false)
+  const [live, setLive] = useState(() => wantsLive(material.id))
+  useEffect(clearLiveWish, [])
   const externalUrl = safeLink(material.url)
   const filePath = route + '/file'
 
@@ -747,7 +749,12 @@ function MaterialDetails({ material, route, api, notify, manage, user, onEdit, o
     }))
   }
 
-  if (live) return <CardLive material={material} route={route} api={api} manage={manage} user={user} notify={notify} onExit={() => setLive(false)} />
+  if (live) return <CardLive material={material} route={route} api={api} manage={manage} user={user} notify={notify} onExit={() => setLive(false)}
+    onStudy={(cardIds) => {
+      setLive(false)
+      chooseCards(cardIds)
+      notify(`틀린 단어 ${cardIds.length}개를 골랐어요. 학습 방법을 눌러 시작하세요.`)
+    }} />
 
   const detailBar = <div className="qb-detail-bar">
     <Action onClick={onClose} disabled={busy}><ArrowLeft size={16} /> 자료 목록</Action>
