@@ -1031,7 +1031,7 @@ export default function Workspace({ initialUser, initialRoute = homeRoute, initi
                   </div>
                 )}
               </>}
-              {page === 'admin' && user.role === 'admin' && <><header className="qb-page-heading"><div><h1>관리</h1><p>공지, 가입 신청과 계정, AI 도우미와 사용 기록을 관리하세요. 선생님·학생 역할은 클래스마다 정해집니다.</p></div></header><NoticePanel api={api} notify={notify} /><AccountPanel api={api} notify={notify} /><AiSettingsPanel api={api} notify={notify} /><AiLogPanel api={api} /></>}
+              {page === 'admin' && user.role === 'admin' && <><header className="qb-page-heading"><div><h1>관리</h1><p>공지, 가입 신청과 계정, AI 도우미와 사용 기록을 관리하세요. 선생님·학생 역할은 클래스마다 정해집니다.</p></div></header><NoticePanel api={api} notify={notify} authorName={user.name} /><AccountPanel api={api} notify={notify} /><AiSettingsPanel api={api} notify={notify} /><AiLogPanel api={api} /></>}
               {page === 'mcp' && <><header className="qb-page-heading"><div><h1>MCP 연결</h1><p>AI 앱을 연결해 말로 시험을 만들고, 채점하고, 클래스를 관리하세요.</p></div></header><McpWorkspace api={api} notify={notify} /></>}
               {page === 'account' && <><header className="qb-page-heading"><div><h1>내 계정</h1><p>{user.name} · {user.username}</p></div></header>
                 <div className="qb-account-stack">
