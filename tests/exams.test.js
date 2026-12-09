@@ -280,7 +280,7 @@ test("questions carry their own passage and inline choices that are never shuffl
 });
 
 test("exam papers print underlines, <보기> boxes, page counts and a running header that cannot break out of CSS", () => {
-  const paper = examHtml({...exam, subjectLabel:'확률과 통계"</style><script>', questions:[
+  const paper = examHtml({...exam, paper:{style:"csat"}, subjectLabel:'확률과 통계"</style><script>', questions:[
     {...exam.questions[0], prompt:"__밑줄__과 $\\underline{x}$\n```보기\nㄱ. 내용\n```", passage:"①__is__", inlineChoices:true},
   ]}, "question");
   assert.match(paper, /<u>밑줄<\/u>/);
@@ -292,6 +292,85 @@ test("exam papers print underlines, <보기> boxes, page counts and a running he
   assert.doesNotMatch(paper, /<ol class="choices"/);
   assert.doesNotMatch(paper, /<\/style><script>/);
   assert.equal(paper.match(/<\/style>/g).length, 1);
+});
+
+test("the PDF form is kept only when it differs from the default 모의고사 paper, and only on authored exams", () => {
+  assert.equal("paper" in normalizeExam(examInput, true), false);
+  assert.equal("paper" in normalizeExam({...examInput, paper:{style:"mock"}}, true), false);
+  assert.equal("paper" in normalizeExam({...examInput, paper:null}, true), false);
+  assert.deepEqual(normalizeExam({...examInput, paper:{
+    style:"school", heading:"  2026학년도   1학기\n기말고사 ", code:" 11 ", approvals:[" 담 당 ", "", "교장"], quote:"첫 줄\r\n- 누군가", unknown:"x",
+  }}, true).paper, {style:"school", heading:"2026학년도 1학기 기말고사", code:"11", quote:"첫 줄\n- 누군가", approvals:["담당", "교장"]});
+  assert.deepEqual(normalizeExam({...examInput, paper:{style:"school", approvals:[]}}, true).paper, {style:"school", approvals:[]});
+  assert.deepEqual(normalizeExam({...examInput, paper:{grade:"고 1"}}, true).paper, {style:"mock", grade:"고 1"});
+  assert.throws(() => normalizeExam({...examInput, paper:{style:"fancy"}}, true), {status:400});
+  assert.throws(() => normalizeExam({...examInput, paper:"school"}, true), {status:400});
+  assert.throws(() => normalizeExam({...examInput, paper:{style:"school", approvals:Array(7).fill("담당")}}, true), {status:400});
+  assert.throws(() => normalizeExam({...examInput, paper:{grade:"가".repeat(21)}}, true), {status:400});
+  const uploaded = normalizeExam({...examInput, format:"pdf", questions:[], paper:{style:"school"}});
+  assert.equal("paper" in uploaded, false, "an uploaded PDF prints as it is");
+});
+
+test("the 모의고사 paper opens with its notes, time and saying, and runs the grade tab, page box and edition", () => {
+  const edition = {author:"테스트 교사", first:"2026-06-01T15:30:00Z", issued:"2026-06-22T09:37:00Z", version:3};
+  const paper = examHtml({...exam, subject:"과학", subjectLabel:"통합과학", edition,
+    paper:{style:"mock", heading:"2026학년도 1학기 기말고사 대비", grade:"고 1", subtitle:"제 1 교시", quote:"배움에는 끝이 없다\n- 누군가"}}, "question");
+  assert.match(paper, /<body class="type-question paper-mock/);
+  assert.match(paper, /<p class="series">2026학년도 1학기 기말고사 대비<\/p>/);
+  assert.match(paper, /<p class="grade">고 1<\/p><h1>과학탐구 영역<small>\(통합과학\)<\/small><\/h1>/);
+  assert.match(paper, /<p class="subtitle">제 1 교시<\/p>/);
+  assert.match(paper, /<p class="note">※ 다음을 읽고 답하시오\.<\/p><p class="note">※ 선택형 2문항 7점, 단답형 1문항 2점, 서술형 1문항 4점, 코드 작성 1문항 2점이며, 총 15점입니다\.<\/p><p class="note time">※ 제한 시간은 20분입니다\.<\/p>/);
+  assert.match(paper, /<div class="quote"><p>배움에는 끝이 없다<\/p><p class="source">- 누군가<\/p><\/div>/);
+  assert.match(paper, /<p class="instruction">\[1~2\] 다음 글을 읽고/);
+  assert.match(paper, /<div class="passage-box">/);
+  assert.match(paper, /<p class="the-end">- 끝 -<\/p><aside class="check">/);
+  assert.match(paper, /@top-center \{ content: "과학탐구 영역";/);
+  assert.match(paper, /@top-left \{ content: "고 1"; width: 30mm;/);
+  assert.match(paper, /@page :left \{ @top-left \{ content: counter\(page\);/);
+  assert.match(paper, /@bottom-center \{ content: counter\(page\) "\\a [^"]*" counter\(pages\);/);
+  // The edition lines, in Seoul time: 초판 the next day, 발행 with its clock.
+  assert.match(paper, /@bottom-left \{ content: "출제\\3a  테스트 교사\\a 초판\\3a  2026\\2f 06\\2f 02\\a 발행\\3a  2026\\2f 06\\2f 22 18\\3a 37 \(제 3판\)";/);
+  const single = examHtml({...exam, questions:exam.questions.slice(0, 2), settings:{...exam.settings, durationMinutes:0}}, "question");
+  assert.match(single, /<p class="note">※ 선택형 2문항, 총 7점입니다\.<\/p>/);
+  assert.doesNotMatch(single, /제한 시간/);
+  assert.doesNotMatch(single, /@bottom-left/, "no edition, no edition lines");
+});
+
+test("the 정기시험 paper draws its header with the subject code and approval boxes, and numbers pages 3-(1)", () => {
+  const edition = {author:"테스트 교사", first:"2026-06-01T15:30:00Z", issued:"2026-06-22T09:37:00Z", version:2};
+  const style = (paper, extra = {}) => examHtml({...exam, subject:"국어", subjectLabel:"공통국어2", edition, paper:{style:"school", ...paper}, ...extra}, "question");
+  const paper = style({heading:'2026학년도 1학기 기말고사 <"&>', date:"2026.07.03", target:"1학년", grade:"1학년", code:"11", quote:"좋은 글귀"});
+  const header = decodeURIComponent(paper.match(/@top-center \{ content: url\("data:image\/svg\+xml,([^"]*)"\)/)[1]);
+  assert.match(header, /<text [^>]*>2026학년도 1학기 기말고사 &lt;&quot;&amp;&gt;<\/text>/);
+  assert.match(header, />시험일 : 2026\.07\.03  대상 : 1학년<\/text>/);
+  assert.match(header, />과목명 : 공통국어2<\/text>/);
+  assert.match(header, />과목코드<\/text>/);
+  assert.match(header, />11<\/text>/);
+  for (const role of ["담 당", "부 장", "교 감", "교 장"]) assert.match(header, new RegExp(`>${role}</text>`));
+  assert.match(paper, /@bottom-center \{ content: "1학년\\2003  공 통 국 어 2\\2003  " counter\(pages\) "-\(" counter\(page\) "\)";/);
+  assert.match(paper, /@bottom-right \{ content: "출제\\3a  테스트 교사\\a 초판\\3a  2026-06-02\\a 발행\\3a  2026-06-22 \(제 2판\)";/);
+  assert.match(paper, /<p class="note">※ 문항에 따라 배점이 다르니, 각 물음의 끝에 표시된 배점을 참고하시오\. 전체 <u>5문항, 15점<\/u>입니다\.<\/p>/);
+  assert.match(paper, /<p class="instruction">\(1-2\) 다음 글을 읽고/);
+  assert.match(paper, /<p class="the-end">- 끝 -<\/p><div class="quote"><p>좋은 글귀<\/p><\/div>/);
+  assert.doesNotMatch(paper, /class="masthead/);
+  assert.doesNotMatch(paper, /<aside class="check">/);
+  const plain = style({approvals:[]}, {questions:exam.questions.map((question) => ({...question, points:2}))});
+  const bare = decodeURIComponent(plain.match(/url\("data:image\/svg\+xml,([^"]*)"\)/)[1]);
+  assert.doesNotMatch(bare, /과목코드|담 당/);
+  assert.doesNotMatch(bare, /시험일/);
+  assert.match(bare, />수능형 모의고사<\/text>/, "the exam's title heads it");
+  assert.match(plain, /※ 각 문항의 배점은 2점이며, 전체 <u>5문항, 10점<\/u>입니다\./);
+});
+
+test("no paper form lets text out of the page CSS or the header picture", () => {
+  const nasty = '"</style><script>alert(1)</script>\\';
+  for (const style of ["mock", "school", "csat"]) {
+    const paper = examHtml({...exam, subjectLabel:nasty, edition:{author:nasty, first:0, issued:0, version:1},
+      paper:{style, heading:nasty, grade:nasty, subtitle:nasty, date:nasty, target:nasty, code:nasty, quote:nasty, approvals:["<b>"]}}, "question");
+    assert.equal(paper.match(/<\/style>/g).length, 1, style);
+    assert.doesNotMatch(paper, /<script>/, style);
+    assert.equal(paper.match(/<\/script>/g), null, style);
+  }
 });
 
 test("papers with formulas carry their own math font, so Greek letters print on a server with only Korean fonts", async () => {

@@ -11,7 +11,7 @@ import {newPdfQuestion} from "./pdfAnswerKey";
 import DecimalInput from "./DecimalInput.jsx";
 import MarkupToolbar from "./MarkupToolbar.jsx";
 import {PassagePreview, QuestionPreview} from "./QuestionPreview.jsx";
-import {PRACTICE_ATTEMPT_LIMIT, isPractice} from "../lib/exam-modes.js";
+import {DEFAULT_APPROVALS, PRACTICE_ATTEMPT_LIMIT, isPractice} from "../lib/exam-modes.js";
 import {dateInputLimits, inDateRange} from "../lib/date-input.js";
 
 const emptySettings = {mode: "exam", durationMinutes: 50, opensAt: null, closesAt: null, maxAttempts: 1, shuffleQuestions: false, shuffleChoices: false, release: "manual", aiGrading: false, oneByOne: true};
@@ -135,6 +135,56 @@ function Settings({settings, change, pdf, pdfOnly}) {
       <input type="checkbox" checked={settings.aiGrading === true} onChange={e => change("aiGrading", e.target.checked)} />
       <span><strong>서술형 AI 채점</strong><small>답안을 제출하면 AI가 문항별 채점 기준에 맞춰 점수와 피드백을 매겨요. 한 문제씩 풀 때는 서술형 답안을 작성하고 다음을 누르면 채점해요. 선생님은 점수와 피드백을 고칠 수 있어요. 관리자가 AI 도우미를 켜 두어야 해요.</small></span>
     </label>
+  </div>;
+}
+
+const PAPER_KINDS = [
+  ["mock", "모의고사형", "맨 위에 시험 이름·학년·'과학탐구 영역' 같은 큰 제목, 1쪽에 배점·제한 시간 안내 상자, 쪽마다 출제·발행 정보와 쪽 번호 상자를 넣어요."],
+  ["school", "정기시험형", "쪽마다 시험 이름·시험일·과목명과 과목코드·결재란 표를 넣고, 아래에 '1학년 과목명 전체 쪽-(쪽)'과 출제·발행 정보를 적어요."],
+  ["csat", "수능형", "수능 문제지처럼 교시·성명·수험 번호 칸을 넣어요."],
+];
+
+// PDF 양식: how the exported question paper looks. Empty texts are left off the paper; the writer,
+// 초판 and 발행 (제 N판) come from the exam's publications.
+function PaperSettings({paper, title, change}) {
+  const style = paper?.style ?? "mock";
+  const [roles, setRoles] = useState(() => (paper?.approvals ?? DEFAULT_APPROVALS).join(", "));
+  const set = (key, value) => change({...paper, style, [key]: value});
+  const text = (key, label, example, details, max = 120) => <Field key={key} label={label} details={details}>
+    <input maxLength={max} value={paper?.[key] ?? ""} onChange={e => set(key, e.target.value)} placeholder={example} />
+  </Field>;
+  const quote = (details) => <Field label="글귀" details={details} className="qb-exam-wide">
+    <textarea rows="3" maxLength="600" value={paper?.quote ?? ""} onChange={e => set("quote", e.target.value)} placeholder={"예: “기죽지 말고 살아봐\n꽃 피워 봐\n참 좋아.”\n― 나태주 〈풀꽃 3〉"} />
+  </Field>;
+  return <div className="qb-exam-form-grid">
+    <fieldset className="qb-exam-mode-switch qb-exam-paper-kinds qb-exam-wide">
+      <legend>PDF 양식</legend>
+      {PAPER_KINDS.map(([value, label, details]) => <label key={value} className={style === value ? "qb-exam-mode-selected" : undefined}>
+        <input type="radio" name="exam-paper" value={value} checked={style === value} onChange={() => change({...paper, style: value})} />
+        <span><strong>{label}</strong><small>{details}</small></span>
+      </label>)}
+    </fieldset>
+    {style === "mock" && <>
+      {text("heading", "맨 위 시험 이름", title || "예: 2026학년도 1학기 제 2차 정기평가 대비 모의고사", "비워 두면 시험 이름을 써요.")}
+      {text("grade", "학년 표시", "예: 고 1", "제목 왼쪽 둥근 칸에 들어가요.", 20)}
+      {text("subtitle", "제목 아래 줄", "예: Ⅰ 과학의 기초 / Ⅱ 물질과 규칙성", "선택 입력")}
+      {quote("1쪽 안내 상자 아래 상자에 넣어요. '-'로 시작하는 줄은 오른쪽에 붙어요.")}
+    </>}
+    {style === "school" && <>
+      {text("heading", "시험 이름 줄", title || "예: 2026학년도 2학기 2차 정기시험", "비워 두면 시험 이름을 써요.")}
+      {text("date", "시험일", "예: 2026년 12월 11일", "선택 입력", 40)}
+      {text("target", "대상", "예: 1학년 1반~6반", "선택 입력", 60)}
+      {text("grade", "학년 표시", "예: 1학년", "쪽 아래 '1학년 과목명 12-(1)'에 들어가요.", 20)}
+      {text("code", "과목코드", "예: 01", "비워 두면 과목코드 칸을 빼요.", 10)}
+      <Field label="결재란" details="쉼표로 나눠 최대 6칸 · 비우면 결재란을 빼요.">
+        <input value={roles} placeholder="예: 담당, 부장, 교감, 교장" onChange={e => {
+          setRoles(e.target.value);
+          set("approvals", e.target.value.split(/[,，]/).map(role => role.replace(/\s+/g, "").slice(0, 8)).filter(Boolean).slice(0, 6));
+        }} />
+      </Field>
+      {quote("'- 끝 -' 아래 상자에 넣어요. '-'로 시작하는 줄은 오른쪽에 붙어요.")}
+    </>}
+    {style !== "csat" && <p className="qb-exam-muted qb-exam-wide">시험 안내는 ※ 안내 문구로, 출제한 선생님과 초판·발행일(제 N판)은 게시 기록으로 자동으로 들어가요.</p>}
   </div>;
 }
 
@@ -675,6 +725,10 @@ export default function ExamEditor({exam, base, api, onBack, onSaved}) {
         </div>
         <hr />
         <Settings pdf={pdf} pdfOnly={pdfOnly} settings={draft.settings} change={(key, value) => change({settings: {...draft.settings, ...(typeof key === "object" ? key : {[key]: value})}})} />
+        {!pdf && <>
+          <hr />
+          <PaperSettings paper={draft.paper} title={draft.title} change={paper => change({paper})} />
+        </>}
       </section>}
       {pdf && tab === "documents" && <ExamDocuments draft={draft} endpoint={`${base}/${draft.id}`} pending={pending} onUpload={uploadDocument} onDelete={deleteDocument} onMarking={() => setTab("questions")} />}
       {pdf && <div ref={questionPanel} hidden={tab !== "questions"}>
