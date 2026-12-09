@@ -337,13 +337,30 @@ export function ReviewInkSurface({ ink, className, scratch = false, children }) 
   // Working written in the paper's left margin gets room of its own left of the question.
   const reach = inkReachLeft(ink.strokes);
   const start = reach > 0 ? Math.ceil((reach / INK_UNIT + 0.5) * size) : 0;
+  const boxWidth = width ? width * size / INK_UNIT : 0;
+  // What is written, margins on both sides included, sits in the middle of the space it has;
+  // where it is wider, the question opens in the middle and the margins scroll into view.
+  const writtenWidth = start + Math.max(boxWidth, displayWidth ?? 0);
+  const centred = useCentredScroll(width ? start + boxWidth / 2 : null);
   const surface = <div ref={content} className={`qb-ink-surface qb-review-ink-surface ${className}`}
-    style={width ? { width: width * size / INK_UNIT, maxWidth: 'none', ...(start ? { marginInlineStart: start } : {}) } : undefined}>
+    style={width ? { width: boxWidth, maxWidth: 'none', marginInlineStart: `max(${start}px, calc((100% - ${writtenWidth}px) / 2 + ${start}px))` } : undefined}>
     {children}
     {scratchHeight > 0 && <div className="qb-exam-scratch" style={{ height: scratchHeight }}><span>풀이 공간</span></div>}
     {ink.strokes.length > 0 && <PassageInkDisplay strokes={ink.strokes} size={size} displayWidth={displayWidth} start={start} />}
   </div>;
-  return width ? <div className="qb-review-ink-scroll">{surface}</div> : surface;
+  return width ? <div ref={centred} className="qb-review-ink-scroll">{surface}</div> : surface;
+}
+
+// Scrolls a sideways scroller, once, so the point `middle` px from its start is in the middle of
+// what it shows: a question written with wide margins opens on the question, not its left margin.
+function useCentredScroll(middle) {
+  const scroller = useRef(null);
+  useLayoutEffect(() => {
+    const node = scroller.current;
+    if (!node || middle == null || node.scrollWidth <= node.clientWidth) return;
+    node.scrollLeft = Math.max(0, Math.min(node.scrollWidth - node.clientWidth, middle - node.clientWidth / 2));
+  }, [middle]);
+  return scroller;
 }
 
 // A box that takes pen and highlighter strokes and text marks, saved in this browser under
