@@ -461,6 +461,8 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
   const [examActionError, setExamActionError] = useState("");
   const [state, stateLabel] = examState(exam);
   const canManage = classroom.canManage;
+  // The class's owner takes its exams without the time limit as well (the server leaves it off).
+  const untimed = canManage && classroom.canAdminister;
   const pdfOnly = isPdfOnlyExam(exam);
   const publishedPdfOnly = exam.publishedPdfOnly ?? pdfOnly;
   const hasResultsTab = canManage && Boolean((exam.publishedAt && !publishedPdfOnly) || detail.attemptCount > 0);
@@ -584,7 +586,7 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
       {running && <p className="qb-exam-start-warning" role="note"><CircleAlert size={16} aria-hidden="true" /><span>풀던 응시는 지금까지 쓴 답으로 제출하고 끝나요. 이어서 풀려면 <b>이어서 하기</b>를 눌러 주세요.</span></p>}
       <ul>
         {Number.isFinite(numberQuestions) && <li><strong>문항</strong>{numberQuestions}개</li>}
-        <li><strong>제한 시간</strong>{exam.settings.durationMinutes ? `${exam.settings.durationMinutes}분 · 시작하면 바로 시간이 흐릅니다` : "없음"}</li>
+        <li><strong>제한 시간</strong>{!exam.settings.durationMinutes ? "없음" : untimed ? `없음 · 클래스 소유자는 시간 제한 없이 풉니다 (학생은 ${exam.settings.durationMinutes}분)` : `${exam.settings.durationMinutes}분 · 시작하면 바로 시간이 흐릅니다`}</li>
         {canManage ? <li><strong>응시 기회</strong>선생님은 기간·횟수 제한 없이 풀 수 있습니다</li> :
           practice ? <li><strong>응시 기회</strong>제한 없음 · 언제든 다시 풀 수 있습니다</li> :
           <li><strong>응시 기회</strong>{exam.settings.maxAttempts - attempts.length}회 남음{exam.settings.maxAttempts - attempts.length === 1 ? " · 이번이 마지막입니다" : ""}</li>}
@@ -647,7 +649,7 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
       {/* Teachers can take a published exam like a student; their attempts stay out of the results. */}
       {(attempts.length > 0 || (!publishedPdfOnly && (!canManage || exam.publishedAt))) && <section className="qb-exam-panel qb-exam-stack">
         <h3>내 응시 기록</h3>
-        {canManage && !publishedPdfOnly && <p className="qb-exam-muted">선생님은 시작 전이나 마감 후에도 횟수 제한 없이 직접 풀어 볼 수 있습니다. 선생님의 응시는 학생 응시 결과와 통계에 포함되지 않습니다.</p>}
+        {canManage && !publishedPdfOnly && <p className="qb-exam-muted">선생님은 시작 전이나 마감 후에도 횟수 제한 없이{untimed ? ", 클래스 소유자는 제한 시간도 없이" : ""} 직접 풀어 볼 수 있습니다. 선생님의 응시는 학생 응시 결과와 통계에 포함되지 않습니다.</p>}
         {attempts.length === 0 && <p className="qb-exam-muted">{practice ? "아직 풀어 보지 않았습니다. 부담 없이 시작해 보세요." : "아직 응시하지 않았습니다."}</p>}
         {practice && (scored.length > 0 || latest?.codeGrading) && <dl className="qb-exam-stats qb-exam-practice-stats">
           <Stat label="최고 점수">{bestScore == null ? "—" : <><strong>{bestScore}</strong> / {scored[0].maxScore}점</>}</Stat>

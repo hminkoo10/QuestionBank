@@ -899,14 +899,23 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       assert.notEqual(again.attempt.id, started.attempt.id);
       await call(teacher, examPath + "/attempts/" + again.attempt.id + "/submit", "POST", {answers:{}});
 
-      // After the deadline a teacher still starts, with only the time limit on the attempt.
+      // After the deadline a teacher still starts, with only the time limit on the attempt; the
+      // class's owner starts without the time limit too.
       const closed = (await call(teacher, "", "POST", {...examInput, title:"마감된 시험", settings:{...examInput.settings, closesAt:"2026-11-30T00:00:00Z"}})).exam;
       await call(teacher, "/" + closed.id + "/publish", "POST");
       await assert.rejects(() => call(student, "/" + closed.id + "/attempts", "POST"), {status:409, message:/종료/});
-      const late = await call(teacher, "/" + closed.id + "/attempts", "POST");
+      const coTeacher = await fixture("teacher", "teacher");
+      const late = await call(coTeacher, "/" + closed.id + "/attempts", "POST");
       const minutes = (Date.parse(late.attempt.expiresAt) - Date.parse(late.attempt.startedAt)) / 60000;
       assert.equal(minutes, examInput.settings.durationMinutes);
-      await call(teacher, "/" + closed.id + "/attempts/" + late.attempt.id + "/submit", "POST", {answers:{}});
+      await call(coTeacher, "/" + closed.id + "/attempts/" + late.attempt.id + "/submit", "POST", {answers:{}});
+      const owned = await call(teacher, "/" + closed.id + "/attempts", "POST");
+      assert.equal(owned.attempt.expiresAt, null);
+      const restarted = await call(teacher, "/" + closed.id + "/attempts/" + owned.attempt.id + "/restart", "POST", {});
+      assert.notEqual(restarted.attempt.id, owned.attempt.id);
+      assert.equal(restarted.attempt.expiresAt, null);
+      assert.equal(restarted.attempt.newAttempts, null);
+      await call(teacher, "/" + closed.id + "/attempts/" + restarted.attempt.id + "/submit", "POST", {answers:{}});
       await call(teacher, "/" + closed.id + "/unpublish", "POST");
       await call(teacher, "/" + closed.id, "DELETE");
 
