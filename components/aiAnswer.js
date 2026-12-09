@@ -131,8 +131,11 @@ export function parseBlocks(lines, depth = 0) {
   return blocks;
 }
 
-// ==marks== outside `code`, so "a==b" in code stays as it is.
-const markPattern = /(`[^`\n]+`)|==(?=\S)([^=\n]+?)==/g;
+// ==marks== outside `code`, so "a==b" in code stays as it is. Inside a mark, $math$ and `code`
+// are taken whole and a lone "=" is plain text, so "==핵심: $n(A\cap B)=0$은 …==" is marked too.
+// Each character has one reading ($ or ` opens a span when another closes it on the line, else it
+// stands alone), so a line with many $…$ and no closing == is still read in linear time.
+const markPattern = /(`[^`\n]+`)|==(?=\S)((?:\$[^$\n]*\$|\$(?![^$\n]*\$)|`[^`\n]*`|`(?![^`\n]*`)|[^=$`\n]|=(?!=))+?)==/g;
 
 export function splitMarks(text) {
   const parts = [];

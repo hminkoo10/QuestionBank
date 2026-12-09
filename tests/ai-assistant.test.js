@@ -52,6 +52,20 @@ test("highlighter marks skip code and need text right inside them", () => {
   assert.deepEqual(splitMarks("`a==b==c` 비교"), [{mark: false, text: "`a==b==c` 비교"}]);
   assert.deepEqual(splitMarks("x == y 이고 y == z"), [{mark: false, text: "x == y 이고 y == z"}]);
   assert.deepEqual(splitMarks("==**굵은 핵심**=="), [{mark: true, text: "**굵은 핵심**"}]);
+  // A mark may hold math or code with "=" in it, or a lone "=".
+  assert.deepEqual(splitMarks("==핵심: $n(A\\cap B)=0$은 만나지 않는다는 뜻이에요.== 그래서"), [
+    {mark: true, text: "핵심: $n(A\\cap B)=0$은 만나지 않는다는 뜻이에요."}, {mark: false, text: " 그래서"},
+  ]);
+  assert.deepEqual(splitMarks("==$a==b$일 때== 끝"), [{mark: true, text: "$a==b$일 때"}, {mark: false, text: " 끝"}]);
+  assert.deepEqual(splitMarks("==`x == 1` 비교== 와 ==a = b=="), [
+    {mark: true, text: "`x == 1` 비교"}, {mark: false, text: " 와 "}, {mark: true, text: "a = b"},
+  ]);
+  assert.deepEqual(splitMarks("가격은 $5, ==중요== 끝"), [{mark: false, text: "가격은 $5, "}, {mark: true, text: "중요"}, {mark: false, text: " 끝"}]);
+  assert.deepEqual(splitMarks("==$5 할인=="), [{mark: true, text: "$5 할인"}]);
+  const unclosed = "==" + Array.from({length: 60}, (_, index) => `$x_${index}=1$`).join(", ");
+  const started = performance.now();
+  assert.deepEqual(splitMarks(unclosed), [{mark: false, text: unclosed}]);
+  assert.ok(performance.now() - started < 200, "an unclosed mark full of math is read quickly");
 });
 
 test("deeply nested saved answers keep their text with bounded quote nesting", () => {
