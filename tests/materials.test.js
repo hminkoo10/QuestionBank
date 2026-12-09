@@ -68,7 +68,7 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
     const token = randomBytes(32).toString('base64url');
     const digest = createHash('sha256').update(token).digest('hex');
     await query("INSERT INTO sessions VALUES ($1,$2,now()+interval '1 day')", [digest, user.id]);
-    return { id: user.id, cookie: `qb_session=${token}` };
+    return { id: user.id, name: username, cookie: `qb_session=${token}` };
   }
 
   async function call(path, { method = 'GET', input, cookie, token, status = 200, binary = false } = {}) {
@@ -93,7 +93,7 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
   }
 
   try {
-    for (const file of ['001-accounts.sql', '002-exams.sql', '003-materials.sql', '004-credential-epoch.sql', '006-card-study.sql', '009-card-modes.sql', '010-decimal-points.sql', '021-material-news.sql', '028-list-order.sql', '031-card-memorize-rounds.sql', '033-card-pass-rounds.sql']) {
+    for (const file of ['001-accounts.sql', '002-exams.sql', '003-materials.sql', '004-credential-epoch.sql', '006-card-study.sql', '009-card-modes.sql', '010-decimal-points.sql', '021-material-news.sql', '028-list-order.sql', '031-card-memorize-rounds.sql', '033-card-pass-rounds.sql', '036-publishers.sql']) {
       await query(await readFile(new URL(`../db/${file}`, import.meta.url), 'utf8'));
     }
     const teacher = await actor('teacher');
@@ -118,8 +118,15 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
     assert.equal(imported.imported, 2);
     assert.deepEqual(imported.material.cards.map(({ front, back, example }) => [front, back, example]),
       [['forest', '숲', 'We walked in the forest.'], ['river', '강', '']]);
-    await call(`${deckPath}/publish`, { method: 'POST', cookie: teacher.cookie, input: { published: true } });
+    assert.equal(imported.material.authorName, teacher.name);
+    assert.equal(imported.material.publishedBy, null);
+    const deckShown = await call(`${deckPath}/publish`, { method: 'POST', cookie: teacher.cookie, input: { published: true } });
+    assert.equal(deckShown.material.publishedBy, teacher.name);
     const summary = (await call(path, { cookie: student.cookie })).materials[0];
+    // Learners see who published it, not who made it.
+    assert.equal(summary.publishedBy, teacher.name);
+    assert.equal(summary.authorName, undefined);
+    assert.equal((await call(deckPath, { cookie: student.cookie })).material.publishedBy, teacher.name);
     assert.equal(summary.cardCount, 2);
     assert.equal(summary.cards.length, 0);
     assert.deepEqual(summary.studyGoal, { minMastered: 1, dueAt: '2027-01-15T00:00:00.000Z' });
@@ -327,7 +334,8 @@ test('class materials enforce membership, progress, submissions, PDFs and MCP to
     await call(pdfPath, { cookie: student.cookie });
     assert.deepEqual((await news(student.cookie)).materials.map((item) => item.id), [assignment.id]);
     // Published again after it was taken down, it is news once more; 모두 읽음 clears the class.
-    await call(`${pdfPath}/publish`, { method: 'POST', cookie: teacher.cookie, input: { published: false } });
+    const hidden = await call(`${pdfPath}/publish`, { method: 'POST', cookie: teacher.cookie, input: { published: false } });
+    assert.equal(hidden.material.publishedBy, null);
     await call(`${pdfPath}/publish`, { method: 'POST', cookie: teacher.cookie, input: { published: true } });
     assert.equal((await news(student.cookie)).count, 2);
     assert.deepEqual(await call(`${path}/news/read`, { method: 'POST', cookie: student.cookie }), { count: 0, materials: [] });

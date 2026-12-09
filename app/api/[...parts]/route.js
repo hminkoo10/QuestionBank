@@ -1,6 +1,7 @@
 import { routes as accountsRoutes } from '../../../lib/accounts.js';
 import { routes as assistantRoutes } from '../../../lib/ai-assistant.js';
 import { routes as aiLogRoutes } from '../../../lib/ai-log.js';
+import { routes as classNoticeRoutes } from '../../../lib/class-notices.js';
 import { query, HttpError } from '../../../lib/db.js';
 import { routes as examsRoutes } from '../../../lib/exams.js';
 import { routes as materialsRoutes } from '../../../lib/materials.js';
@@ -37,7 +38,7 @@ async function handle(request, context) {
       if (origin !== expectedOrigin) throw new HttpError(403, '허용되지 않은 요청입니다.');
     }
 
-    for (const route of [mcpRoutes, assistantRoutes, aiLogRoutes, noticeRoutes, examsRoutes, materialsRoutes, accountsRoutes]) {
+    for (const route of [mcpRoutes, assistantRoutes, aiLogRoutes, noticeRoutes, classNoticeRoutes, examsRoutes, materialsRoutes, accountsRoutes]) {
       const response = await route(ctx, parts);
       if (response) {
         response.headers.set('Cache-Control', 'no-store');

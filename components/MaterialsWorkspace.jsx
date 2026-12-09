@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpDown, ArrowUpRight, BookOpen, CalendarDays, ClipboardList, Copy, Download, ImagePlus,
-  FileText, GripVertical, KeyRound, Layers3, Link2, Megaphone, Pencil, Plus, Radio, Search, Target, Trash2, Undo2, Upload, X,
+  FileText, GripVertical, KeyRound, Layers3, Link2, Megaphone, Pencil, Plus, Radio, Search, Target, Trash2, Undo2, Upload, UserRound, X,
 } from 'lucide-react'
 import { cardRecords, parseCardText } from '../lib/card-text.js'
 import { DATE_RANGE_MESSAGE, dateInputLimits, inDateRange } from '../lib/date-input.js'
@@ -768,7 +768,8 @@ function MaterialDetails({ material, route, api, notify, manage, user, onEdit, o
   </div>
   const heading = <div className="qb-detail-heading">
     <div className={'qb-material-icon qb-icon-' + material.type}><type.Icon size={23} /></div>
-    <div><span className="qb-detail-type">{type.label}{isCards && ' · ' + (material.cards?.length ?? 0) + '개'}</span><h2>{material.title}</h2>{material.description && <p>{material.description}</p>}</div>
+    <div><span className="qb-detail-type">{type.label}{isCards && ' · ' + (material.cards?.length ?? 0) + '개'}</span><h2>{material.title}</h2>{material.description && <p>{material.description}</p>}
+      {peopleText(material) && <span className="qb-line-meta qb-material-people"><UserRound size={14} aria-hidden="true" /> {peopleText(material)}{material.published && material.publishedAt ? ' · ' + formatDate(material.publishedAt) : ''}</span>}</div>
   </div>
 
   if (isCards) {
@@ -855,9 +856,16 @@ function TileProgress({ material, manage, studentCount }) {
   return null
 }
 
+// 게시한 선생님, or for the teachers the one who made a draft.
+function peopleText(material) {
+  if (material.published) return material.publishedBy ? '게시 ' + material.publishedBy : ''
+  return material.authorName ? '작성 ' + material.authorName : ''
+}
+
 function tileFooter(material) {
-  if (material.type !== 'assignment') return formatDate(material.updatedAt ?? material.createdAt)
-  return material.dueAt ? formatDate(material.dueAt) + ' 마감' : '마감 없음'
+  const people = peopleText(material)
+  if (material.type !== 'assignment') return [formatDate(material.updatedAt ?? material.createdAt), people].filter(Boolean).join(' · ')
+  return [material.dueAt ? formatDate(material.dueAt) + ' 마감' : '마감 없음', people].filter(Boolean).join(' · ')
 }
 
 function MaterialsView({ classroom, user, api, notify }) {
