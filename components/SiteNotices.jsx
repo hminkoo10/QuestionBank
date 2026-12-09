@@ -1,6 +1,7 @@
 'use client';
 
 // 관리자 공지: the board at the top of 내 클래스, and the administrators' editor on the 관리 page.
+// 클래스 공지 use the same board and editor at the top of a class, with the class's endpoint.
 import { useCallback, useEffect, useId, useState } from 'react';
 import { ChevronDown, ChevronUp, Eye, EyeOff, Megaphone, Pencil, Trash2, X } from 'lucide-react';
 import { dateInputLimits, inDateRange, DATE_RANGE_MESSAGE } from '../lib/date-input.js';
@@ -8,7 +9,7 @@ import './site-notices.css';
 
 const TITLE_MAX = 120;
 const BODY_MAX = 2000;
-const closedKey = 'qb-notices-closed';
+const siteClosedKey = 'qb-notices-closed';
 const shownAtOnce = 3;
 const refreshAfter = 60_000;
 
@@ -37,10 +38,10 @@ const timeOf = value => seoulTime.format(new Date(value));
 // "12월 8일 오후 3:12", with the year when it is not this year's.
 const momentOf = value => seoulYear.format(new Date(value)) === seoulYear.format(new Date()) ? seoulMoment.format(new Date(value)) : timeOf(value);
 
-// A notice someone closed stays closed until an administrator changes what it says.
+// A notice someone closed stays closed until whoever posted it changes what it says.
 const closedId = notice => `${notice.id}:${notice.updatedAt}`;
 
-function readClosed() {
+function readClosed(closedKey) {
   try {
     const list = JSON.parse(window.localStorage.getItem(closedKey) ?? '[]');
     return Array.isArray(list) ? list.filter(item => typeof item === 'string') : [];
@@ -51,7 +52,7 @@ function readClosed() {
 
 const isLong = body => body.length > 140 || body.split('\n').length > 3;
 
-function NoticeCard({ notice, onClose, preview = false, index = 0 }) {
+function NoticeCard({ notice, onClose, preview = false, index = 0, fallbackAuthor = '관리자' }) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const long = isLong(notice.body);
@@ -64,7 +65,7 @@ function NoticeCard({ notice, onClose, preview = false, index = 0 }) {
         <p className="qb-notice-kicker">
           <b>{notice.important ? '중요 공지' : '공지'}</b>
           <span className="qb-notice-meta">
-            <span className="qb-notice-author">{notice.authorName ?? '관리자'}</span>
+            <span className="qb-notice-author">{notice.authorName ?? fallbackAuthor}</span>
             <span><span aria-hidden="true">· </span><time dateTime={notice.createdAt} title={`게시 ${timeOf(notice.createdAt)}`}>{momentOf(notice.createdAt)}</time></span>
             {edited && <span><span aria-hidden="true">· </span><time dateTime={notice.updatedAt} title={`수정 ${timeOf(notice.updatedAt)}`}>{momentOf(notice.updatedAt)} 수정</time></span>}
           </span>
@@ -80,21 +81,25 @@ function NoticeCard({ notice, onClose, preview = false, index = 0 }) {
   );
 }
 
-// The notices up now, at the top of 내 클래스. Asked again when the page is shown after a while away.
-export function NoticeBoard({ api }) {
+// The notices up now, at the top of 내 클래스 (or of a class). Asked again when the page is shown
+// after a while away, and when version changes (a teacher changed the class's notices).
+export function NoticeBoard({ api, endpoint = '/api/notices', closedKey = siteClosedKey, label = '공지', fallbackAuthor, version = 0 }) {
   const [notices, setNotices] = useState([]);
   const [closed, setClosed] = useState([]);
   const [all, setAll] = useState(false);
 
-  useEffect(() => setClosed(readClosed()), []);
+  useEffect(() => setClosed(readClosed(closedKey)), [closedKey]);
+  useEffect(() => setNotices([]), [endpoint]);
   useEffect(() => {
     const controller = new AbortController();
     let asked = 0;
     async function load() {
       asked = Date.now();
       try {
-        const data = await api('/api/notices', { signal: controller.signal });
-        if (!controller.signal.aborted) setNotices(data.notices);
+        const data = await api(endpoint, { signal: controller.signal });
+        // Teachers get every notice of their class: the board shows those up now, important first.
+        const up = data.notices.filter(notice => notice.shown !== false);
+        if (!controller.signal.aborted) setNotices([...up.filter(notice => notice.important), ...up.filter(notice => !notice.important)]);
       } catch {
         // A notice is not worth an error message: the board stays as it was until the next look.
       }
@@ -108,7 +113,7 @@ export function NoticeBoard({ api }) {
       controller.abort();
       document.removeEventListener('visibilitychange', shown);
     };
-  }, [api]);
+  }, [api, endpoint, version]);
 
   const open = notices.filter(notice => !closed.includes(closedId(notice)));
   if (!open.length) return null;
@@ -126,8 +131,8 @@ export function NoticeBoard({ api }) {
 
   const listed = all ? open : open.slice(0, shownAtOnce);
   return (
-    <section className="qb-notices" aria-label="공지">
-      {listed.map((notice, index) => <NoticeCard key={notice.id} notice={notice} index={index} onClose={close} />)}
+    <section className="qb-notices" aria-label={label}>
+      {listed.map((notice, index) => <NoticeCard key={notice.id} notice={notice} index={index} onClose={close} fallbackAuthor={fallbackAuthor} />)}
       {open.length > shownAtOnce && <button type="button" className="qb-notice-all" aria-expanded={all} onClick={() => setAll(value => !value)}>
         {all ? <>공지 접기 <ChevronUp size={15} aria-hidden="true" /></> : <>공지 {open.length - shownAtOnce}개 더 보기 <ChevronDown size={15} aria-hidden="true" /></>}
       </button>}
@@ -148,8 +153,14 @@ function statusOf(notice) {
   return ['표시 중', 'qb-status-active'];
 }
 
-// The administrators' editor: write a notice, change it, hide or show it again, or delete it.
-export function NoticePanel({ api, notify, authorName }) {
+const siteHint = '올린 공지는 모든 사용자의 내 클래스 맨 위에 보여요. 중요 공지는 눈에 띄는 색으로 맨 앞에 놓입니다. 주소(https://…)를 쓰면 링크가 돼요.';
+
+// The editor: write a notice, change it, hide or show it again, or delete it. The administrators'
+// by default; a class's teachers pass the class's endpoint and words.
+export function NoticePanel({
+  api, notify, authorName, endpoint = '/api/admin/notices', heading = '공지', hint = siteHint,
+  postedMessage = '공지를 올렸습니다. 모든 사용자의 내 클래스 맨 위에 보여요.', fallbackAuthor, onChange, actions,
+}) {
   const id = useId();
   const [notices, setNotices] = useState(null);
   const [loadError, setLoadError] = useState('');
@@ -158,10 +169,10 @@ export function NoticePanel({ api, notify, authorName }) {
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(null);
 
-  const load = useCallback(() => api('/api/admin/notices').then(result => {
+  const load = useCallback(() => api(endpoint).then(result => {
     setNotices(result.notices);
     setLoadError('');
-  }).catch(error => setLoadError(error.message || '공지를 불러오지 못했습니다.')), [api]);
+  }).catch(error => setLoadError(error.message || '공지를 불러오지 못했습니다.')), [api, endpoint]);
   useEffect(() => { load(); }, [load]);
 
   const change = (key, value) => setForm(current => ({ ...current, [key]: value }));
@@ -184,15 +195,16 @@ export function NoticePanel({ api, notify, authorName }) {
         const original = notices.find(item => item.id === editing);
         // An end time left as it was is not sent again, so one that has passed does not stop the save.
         if (original && inputTime(original.endsAt) === form.endsAt) delete body.endsAt;
-        const { notice } = await api(`/api/admin/notices/${editing}`, { method: 'PATCH', body });
+        const { notice } = await api(`${endpoint}/${editing}`, { method: 'PATCH', body });
         replace(notice);
         notify('공지를 고쳤습니다.');
       } else {
-        const { notice } = await api('/api/admin/notices', { method: 'POST', body });
+        const { notice } = await api(endpoint, { method: 'POST', body });
         setNotices(current => [notice, ...current]);
-        notify('공지를 올렸습니다. 모든 사용자의 내 클래스 맨 위에 보여요.');
+        notify(postedMessage);
       }
       reset();
+      onChange?.();
     } catch (error) {
       notify(error.message, 'error');
     } finally {
@@ -203,8 +215,9 @@ export function NoticePanel({ api, notify, authorName }) {
   async function toggle(notice) {
     setBusy(true);
     try {
-      const { notice: next } = await api(`/api/admin/notices/${notice.id}`, { method: 'PATCH', body: { visible: !notice.visible } });
+      const { notice: next } = await api(`${endpoint}/${notice.id}`, { method: 'PATCH', body: { visible: !notice.visible } });
       replace(next);
+      onChange?.();
       notify(next.visible ? '공지를 다시 보이게 했습니다.' : '공지를 숨겼습니다.');
     } catch (error) {
       notify(error.message, 'error');
@@ -216,8 +229,9 @@ export function NoticePanel({ api, notify, authorName }) {
   async function remove(notice) {
     setBusy(true);
     try {
-      await api(`/api/admin/notices/${notice.id}`, { method: 'DELETE' });
+      await api(`${endpoint}/${notice.id}`, { method: 'DELETE' });
       setNotices(current => current.filter(item => item.id !== notice.id));
+      onChange?.();
       if (editing === notice.id) reset();
       notify('공지를 삭제했습니다.');
     } catch (error) {
@@ -246,10 +260,13 @@ export function NoticePanel({ api, notify, authorName }) {
   return (
     <section className="qb-panel qb-people-panel qb-notice-admin" aria-labelledby={`${id}-heading`}>
       <header>
-        <h2 id={`${id}-heading`}><Megaphone size={19} aria-hidden="true" /> 공지</h2>
-        {notices && <span className="qb-status">{notices.filter(item => item.shown).length}개 표시 중</span>}
+        <h2 id={`${id}-heading`}><Megaphone size={19} aria-hidden="true" /> {heading}</h2>
+        <span className="qb-notice-admin-actions">
+          {notices && <span className="qb-status">{notices.filter(item => item.shown).length}개 표시 중</span>}
+          {actions}
+        </span>
       </header>
-      <p className="qb-hint">올린 공지는 모든 사용자의 내 클래스 맨 위에 보여요. 중요 공지는 눈에 띄는 색으로 맨 앞에 놓입니다. 주소(https://…)를 쓰면 링크가 돼요.</p>
+      <p className="qb-hint">{hint}</p>
       <form id={`${id}-form`} className="qb-form qb-notice-form" onSubmit={save}>
         {editing && <p className="qb-notice-editing"><Pencil size={15} aria-hidden="true" /> 공지를 고치는 중이에요.</p>}
         <label>제목
@@ -272,7 +289,7 @@ export function NoticePanel({ api, notify, authorName }) {
         </div>
         <div className="qb-notice-preview" aria-label="미리보기">
           <span>미리보기</span>
-          <NoticeCard notice={draft} preview />
+          <NoticeCard notice={draft} preview fallbackAuthor={fallbackAuthor} />
         </div>
         <div className="qb-actions">
           <button className="qb-button primary" disabled={busy || !form.title.trim()}>{editing ? '고친 내용 저장' : '공지 올리기'}</button>

@@ -39,7 +39,7 @@ test('live cards use server timing, hold scores through reveal, and accept one r
   }
 
   try {
-    for (const file of ['001-accounts.sql', '003-materials.sql', '006-card-study.sql', '007-card-live.sql', '021-material-news.sql', '034-card-live-auto.sql']) {
+    for (const file of ['001-accounts.sql', '002-exams.sql', '003-materials.sql', '006-card-study.sql', '007-card-live.sql', '021-material-news.sql', '034-card-live-auto.sql', '036-publishers.sql']) {
       await query(await readFile(new URL(`../db/${file}`, import.meta.url), 'utf8'));
     }
     const teacher = await actor('정교사', 'teacher');

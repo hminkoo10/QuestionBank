@@ -56,8 +56,10 @@ html[data-motion=reduce] .qb-notice-icon { animation: none !important; }
   .qb-notice h2 { font-size: 15.5px; }
 }
 
-/* The editor on the 관리 page. */
+/* The editor on the 관리 page, and a class's (공지 관리 on the class page). */
 .qb-notice-admin { margin-bottom: 14px; }
+.qb-notice-admin-actions { display: inline-flex; align-items: center; gap: 8px; }
+.qb-class-notice-editor .qb-notice-admin { margin-bottom: 18px; animation: qb-notice-in 260ms ease both; }
 .qb-notice-admin > header h2 { display: inline-flex; align-items: center; gap: 7px; }
 .qb-notice-admin > header h2 svg { color: var(--accent); }
 .qb-notice-form { max-width: 680px; margin-bottom: 22px; }

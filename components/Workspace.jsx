@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import dynamic from 'next/dynamic';
 import {
   ArrowLeft, ArrowRight, BellDot, BookOpen, Check, ChevronRight, CircleAlert, ClipboardList,
-  Compass, Keyboard, Layers3, LogOut, Plus, Radio, Search, Settings,
+  Compass, Keyboard, Layers3, LogOut, Megaphone, Plus, Radio, Search, Settings,
   ShieldCheck, SquareStack, Users, Workflow, X,
 } from 'lucide-react';
 import MotionSkeleton from './MotionSkeleton.jsx';
@@ -482,6 +482,11 @@ function ClassPage({ classroom, user, notify, updateClass, goBack, onLeave, onDe
   // the materials tab on it (a new key, so it reads the address afresh).
   const [news, setNews] = useState(null);
   const [materialsKey, setMaterialsKey] = useState(0);
+  // 클래스 공지: the board under the heading, and for the teachers an editor that opens above it.
+  const noticePath = `/api/classes/${classroom.id}/notices`;
+  const [managingNotices, setManagingNotices] = useState(false);
+  const [noticeVersion, setNoticeVersion] = useState(0);
+  const refreshNotices = useCallback(() => setNoticeVersion(value => value + 1), []);
 
   function askLeave() {
     if (!mayLeaveWorkspace()) return;
@@ -620,9 +625,20 @@ function ClassPage({ classroom, user, notify, updateClass, goBack, onLeave, onDe
       <header className="qb-page-heading qb-class-heading" style={themeStyle(classroom)}>
         <div className="qb-heading-icon"><ClassIcon classroom={classroom} size={24} strokeWidth={1.7} /></div>
         <div><h1>{classroom.name}</h1>{classroom.description && <p>{classroom.description}</p>}</div>
-        {canLeave && <button type="button" className="qb-button small qb-leave-class" disabled={leaving} onClick={askLeave} aria-haspopup="dialog"><LogOut size={14} /> {leaving ? '나가는 중…' : '클래스 나가기'}</button>}
+        {(canLeave || classroom.canManage) && <div className="qb-class-heading-actions">
+          {classroom.canManage && <button type="button" className="qb-button small" aria-expanded={managingNotices} aria-controls="qb-class-notice-editor" onClick={() => setManagingNotices(value => !value)}><Megaphone size={14} /> 공지 관리</button>}
+          {canLeave && <button type="button" className="qb-button small" disabled={leaving} onClick={askLeave} aria-haspopup="dialog"><LogOut size={14} /> {leaving ? '나가는 중…' : '클래스 나가기'}</button>}
+        </div>}
       </header>
       {askingLeave && <LeaveClassDialog classroom={classroom} busy={leaving} error={leaveError} onLeave={leave} onCancel={() => setAskingLeave(false)} />}
+      {managingNotices && classroom.canManage && <div id="qb-class-notice-editor" className="qb-class-notice-editor">
+        <NoticePanel api={api} notify={notify} authorName={user.name} endpoint={noticePath} heading="클래스 공지" fallbackAuthor="선생님"
+          hint="올린 공지는 이 클래스의 학생과 선생님에게 클래스 화면 맨 위에 보여요. 중요 공지는 눈에 띄는 색으로 맨 앞에 놓입니다. 주소(https://…)를 쓰면 링크가 돼요."
+          postedMessage="공지를 올렸습니다. 클래스 화면 맨 위에 보여요." onChange={refreshNotices}
+          actions={<button type="button" className="qb-icon-button" aria-label="공지 관리 닫기" title="닫기" onClick={() => setManagingNotices(false)}><X size={17} /></button>} />
+      </div>}
+      {(classroom.role || classroom.canManage) && <NoticeBoard api={api} endpoint={noticePath} closedKey={`qb-class-notices-closed:${classroom.id}`}
+        label="클래스 공지" fallbackAuthor="선생님" version={noticeVersion} />}
       {news?.count > 0 && !onMaterials && <aside className="qb-news" aria-label="새 학습 자료 알림">
         <span className="qb-news-icon" aria-hidden="true"><BellDot size={19} /></span>
         <div className="qb-news-body">

@@ -450,6 +450,10 @@
   margin-top: 3px;
 }
 
+.qb-detail-heading .qb-material-people {
+  margin-top: 8px;
+}
+
 .qb-form-panel {
   background: var(--qb-paper);
   border: 1px solid var(--qb-line);

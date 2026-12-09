@@ -90,6 +90,12 @@ function ExamProgress({exam, state, teacher, studentCount}) {
   return <span className="qb-exam-progress"><span className="qb-exam-tag qb-exam-state-open">제출 완료</span><small>결과 공개 전</small></span>;
 }
 
+// 게시한 선생님, or for the teachers the one who wrote a draft.
+function peopleText(exam) {
+  if (exam.publishedAt) return exam.publishedBy ? `게시 ${exam.publishedBy}` : null;
+  return exam.authorName ? `작성 ${exam.authorName}` : null;
+}
+
 function PracticeTag() {
   return <span className="qb-exam-tag qb-exam-tag-practice" title="횟수 제한 없이 풀고 제출 즉시 결과를 보는 모의시험">모의시험</span>;
 }
@@ -100,7 +106,7 @@ function ExamCard({exam, teacher, studentCount, onClick, busy, index}) {
   const practice = !pdfOnly && isPractice(exam.settings);
   const count = exam.questionCount ?? exam.questions?.length;
   const schedule = scheduleText(exam, state);
-  const details = [exam.subjectLabel || exam.subject, pdfOnly ? "PDF 열람용" : Number.isFinite(count) && `${count}문항`, !pdfOnly && exam.settings.durationMinutes && `${exam.settings.durationMinutes}분`, practice && "횟수 제한 없음"].filter(Boolean).join(" · ");
+  const details = [exam.subjectLabel || exam.subject, pdfOnly ? "PDF 열람용" : Number.isFinite(count) && `${count}문항`, !pdfOnly && exam.settings.durationMinutes && `${exam.settings.durationMinutes}분`, practice && "횟수 제한 없음", peopleText(exam)].filter(Boolean).join(" · ");
   const Icon = practice ? NotebookPen : FileText;
   return <button type="button" className={`qb-exam-card${practice ? " qb-exam-card-practice" : ""}`} onClick={onClick} aria-busy={busy || undefined} style={{"--i": Math.min(index ?? 0, 12)}}>
     <div className="qb-exam-card-icon"><Icon size={20} strokeWidth="1.75" /></div>
@@ -552,7 +558,7 @@ function Details({detail, classroom, api, endpoint, notify, onBack, onEdit, onOp
 
   return <div className="qb-exam-workspace">
     <header className="qb-exam-page-heading">
-      <div><button type="button" className="qb-exam-back" onClick={onBack}><ArrowLeft size={16} /> 시험 목록</button><div className="qb-exam-card-title"><h2>{exam.title}</h2>{practice && <PracticeTag />}<span className={`qb-exam-tag qb-exam-state-${state}`}>{stateLabel}</span></div><p>{exam.subjectLabel || exam.subject} · {classroom.name}{pdfOnly ? " · PDF 열람용" : ""}</p></div>
+      <div><button type="button" className="qb-exam-back" onClick={onBack}><ArrowLeft size={16} /> 시험 목록</button><div className="qb-exam-card-title"><h2>{exam.title}</h2>{practice && <PracticeTag />}<span className={`qb-exam-tag qb-exam-state-${state}`}>{stateLabel}</span></div><p>{[exam.subjectLabel || exam.subject, classroom.name, pdfOnly && "PDF 열람용", peopleText(exam)].filter(Boolean).join(" · ")}</p></div>
       <div className="qb-exam-inline-actions">
         {canManage && <button type="button" className="qb-exam-button qb-exam-primary" onClick={onEdit}>시험 편집</button>}
         {startable && allowsOneByOne(exam.settings) && <button type="button" className="qb-exam-button qb-exam-one-by-one" disabled={Boolean(pending)} onClick={() => requestStart(true)}

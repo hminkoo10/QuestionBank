@@ -119,7 +119,7 @@ fieldset { min-width: 0; }
 .qb-class-heading { justify-content: start; align-items: center; margin-bottom: 18px; }
 .qb-class-heading h1 { font-size: clamp(24px, 2.3vw, 32px); line-height: 1.3; letter-spacing: -.05em; }
 .qb-class-heading p { margin-top: 2px; }
-.qb-class-heading > div:last-child { min-width: 0; }
+.qb-class-heading > div:nth-child(2) { min-width: 0; }
 .qb-heading-icon { flex: 0 0 46px; height: 46px; display: grid; place-items: center; border-radius: 12px; background: var(--class-soft, var(--accent-soft)); color: var(--class-ink, var(--accent)); }
 .qb-tabs { display: flex; gap: 20px; overflow-x: auto; margin-block: 0 24px; border-bottom: 1px solid var(--line); }
 .qb-tabs button { display: inline-flex; flex-shrink: 0; align-items: center; gap: 7px; padding: 9px 6px 12px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font-weight: 640; white-space: nowrap; transition: color .16s ease, border-color .16s ease; }
@@ -271,7 +271,7 @@ fieldset { min-width: 0; }
 .qb-visibility b { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; }
 .qb-visibility b svg { color: var(--accent); }
 .qb-visibility small { color: var(--muted); font-size: 12px; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; }
-.qb-class-heading .qb-leave-class { margin-left: auto; }
+.qb-class-heading-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
 /* A question before an action that cannot be undone: 클래스 나가기, 암기 초기화. */
 .qb-confirm-dialog p { margin: 10px 0 0; color: var(--muted); line-height: 1.6; word-break: keep-all; }
 .qb-confirm-dialog p b { color: var(--ink); }
@@ -350,7 +350,7 @@ html[data-motion=reduce] :is(.qb-keyboard-dialog[open], .qb-graph-dialog[open], 
 /* Focus mode (ExamAttempt sets data-qb-focus on <html> while answering): the app chrome
    steps aside so the exam owns the screen. Leaving the attempt removes the attribute. */
 html[data-qb-focus] .qb-app { display: block; }
-html[data-qb-focus] :is(.qb-sidebar, .qb-skip, .qb-breadcrumb, .qb-class-heading, .qb-tabs) { display: none; }
+html[data-qb-focus] :is(.qb-sidebar, .qb-skip, .qb-breadcrumb, .qb-class-heading, .qb-tabs, .qb-notices, .qb-class-notice-editor) { display: none; }
 html[data-qb-focus] .qb-main { width: 100%; padding-top: 0; }
 html[data-qb-focus] .qb-tab-panel { animation: none; }
 

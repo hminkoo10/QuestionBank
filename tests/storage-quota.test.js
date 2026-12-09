@@ -76,6 +76,7 @@ test('storage quotas apply net committed usage, preserve existing data and limit
     );
     await migrate(quotaMigration);
     await migrate('030-storage-global-limit.sql');
+    await migrate('036-publishers.sql');
     const { rows: [limits] } = await pool.query(`
       SELECT qb_storage_limit('questionbank.storage_global_bytes', 4294967296) AS global,
              qb_storage_limit('questionbank.storage_account_bytes', 536870912) AS account`);

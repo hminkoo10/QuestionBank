@@ -482,7 +482,7 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
   const fails = (fn, status) => assert.rejects(fn, {status});
 
   try {
-    for (const name of ["001-accounts", "002-exams", "003-materials", "004-credential-epoch", "006-card-study", "007-card-live", "008-exam-documents", "013-ai-assistant", "014-one-by-one", "015-ai-warnings", "016-attempt-notes", "017-ai-log", "018-ai-log-limited", "019-ai-log-materials", "020-class-themes", "021-material-news", "022-ai-answer-limits", "023-ai-uses", "024-ai-question-length", "025-ai-log-by-class", "026-ai-chat-history", "028-list-order", "029-storage-quota"]) {
+    for (const name of ["001-accounts", "002-exams", "003-materials", "004-credential-epoch", "006-card-study", "007-card-live", "008-exam-documents", "013-ai-assistant", "014-one-by-one", "015-ai-warnings", "016-attempt-notes", "017-ai-log", "018-ai-log-limited", "019-ai-log-materials", "020-class-themes", "021-material-news", "022-ai-answer-limits", "023-ai-uses", "024-ai-question-length", "025-ai-log-by-class", "026-ai-chat-history", "028-list-order", "029-storage-quota", "036-publishers"]) {
       await query(await readFile(new URL("../db/" + name + ".sql", import.meta.url), "utf8"));
     }
     // The scenarios reuse accounts but represent separate authoring sessions.
@@ -496,9 +496,16 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
     const future = {...examInput, settings:{...examInput.settings, opensAt:new Date(Date.now() + 3600000).toISOString()}};
     const draft = (await call(teacher, "", "POST", future)).exam;
     const path = "/" + draft.id;
+    // 작성 for the teachers until it is published, then 게시 with the publishing teacher.
+    assert.equal(draft.authorName, "테스트 교사");
+    assert.equal(draft.publishedBy, null);
     await fails(() => call(student, path), 404);
-    await call(teacher, path + "/publish", "POST");
+    const published = (await call(teacher, path + "/publish", "POST")).exam;
+    assert.equal(published.publishedBy, "테스트 교사");
     const wait = await call(student, path);
+    assert.equal(wait.exam.publishedBy, "테스트 교사");
+    assert.equal(wait.exam.authorName, undefined);
+    assert.equal((await call(student, "")).exams.find((exam) => exam.id === draft.id).publishedBy, "테스트 교사");
     assert.deepEqual(wait.exam.questions, []);
     assert.equal(wait.exam.questionCount, 5);
     await fails(() => call(student, path + "/attempts", "POST"), 409);
