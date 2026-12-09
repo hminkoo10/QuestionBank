@@ -1,15 +1,22 @@
 "use client";
 
-import {useEffect, useEffectEvent, useRef, useState} from "react";
+import {useEffect, useEffectEvent, useRef, useState, useSyncExternalStore} from "react";
 import {ArrowLeft, ArrowRight, Check, CircleCheck, CircleX, Eye, ListRestart, RotateCcw, Trophy, X} from "lucide-react";
 import ExamPdfViewer from "./ExamPdfViewer.jsx";
 import {AskAiButton} from "./AiAssistant.jsx";
-import {AnswerText, ChoiceLegend, KeyText, ExamText, NUMBERS, QuestionBody, TYPES, choiceLayout, choiceText, examPdfUrl, passageInstruction, questionNumber} from "./examPresentation";
+import {NoteToolbar, PassageToolsContext} from "./ReadingPassage.jsx";
+import {clearNotes} from "./attemptWorkspace.js";
+import {attemptShortcut, isTypingTarget} from "./examShortcuts.js";
+import {BASE_READING_SIZE, createPassageTools} from "./passageInk.js";
+import {AnswerText, ChoiceLegend, KeyText, ExamText, NUMBERS, QuestionBody, TYPES, choiceLayout, choiceText, examPdfUrl, passageInstruction, questionNumber, repeatedInlinePassageId} from "./examPresentation";
 
 // 오답 다시 풀기: a practice loop over the questions missed in a submitted attempt whose results
 // are visible. It runs entirely in the browser with the answer key the review already holds, so it
 // never changes the recorded score. Wrong answers come back at the end of each round until every
 // question is right or the student stops; progress survives a reload in sessionStorage.
+// The paper takes notes as on the exam screen (pen, highlighter, eraser, memo, the same keys).
+// They are kept apart from the exam's own notes, which the teacher sees, and last one round: a
+// question that comes back in the next round starts on a clean sheet.
 
 const choiceTypes = ["single", "multiple"];
 const storageKey = attemptId => `qb:exam-retry:${attemptId}`;
@@ -31,8 +38,29 @@ function isCorrect(question, answer) {
   return typeof answer === "string" && question.correct.some(expected => normalized(answer) === normalized(expected));
 }
 
+// Names this run of 오답 다시 풀기, so 처음부터 다시 starts with no notes from the last one.
+const runName = () => Math.random().toString(36).slice(2, 10) || "run";
+
 function freshState(questions) {
-  return {queue: questions.map(question => question.id), next: [], round: 1, stats: {}, answer: null, verdict: null, done: false, stopped: false, roundStart: false};
+  return {queue: questions.map(question => question.id), next: [], round: 1, stats: {}, answer: null, verdict: null, done: false, stopped: false, roundStart: false, run: runName()};
+}
+
+// The notes of one round of one run, in the browser's storage beside the exam's notes.
+const notesName = (attemptId, state) => `retry-${attemptId}-${state.run}-r${state.round}`;
+
+// Clears this attempt's retry notes but `keep`'s: earlier rounds and runs, or all of them.
+function clearRetryNotes(attemptId, keep = null) {
+  try {
+    const name = new RegExp(`retry-${attemptId}-[a-z0-9]+-r\\d+`);
+    const stale = new Set();
+    for (let index = 0; index < localStorage.length; index++) {
+      const found = name.exec(localStorage.key(index) ?? "")?.[0];
+      if (found && found !== keep) stale.add(found);
+    }
+    for (const notes of stale) clearNotes(localStorage, notes);
+  } catch {
+    // Without browser storage the notes were never kept.
+  }
 }
 
 function readSaved(attemptId, questions) {
@@ -42,7 +70,7 @@ function readSaved(attemptId, questions) {
     // A finished round starts over; a paused one resumes on its current question.
     if (!saved || saved.done || !Array.isArray(saved.queue) || !saved.queue.length || !Array.isArray(saved.next) ||
         !saved.stats || typeof saved.stats !== "object" || ![...saved.queue, ...saved.next].every(id => ids.has(id))) return null;
-    return {...saved, stopped: false};
+    return {...saved, run: /^[a-z0-9]+$/.test(saved.run ?? "") ? saved.run : runName(), stopped: false};
   } catch {
     return null;
   }
@@ -177,15 +205,35 @@ export default function ExamRetry({exam, attempt, questions, endpoint, onExit}) 
   const continueButton = useRef(null);
   const feedbackHeading = useRef(null);
   const finishButton = useRef(null);
+  const bar = useRef(null);
+  const pdfNotes = useRef(null);
+  const [passageTools] = useState(createPassageTools);
+  const readingSize = useSyncExternalStore(passageTools.subscribe, passageTools.size, passageTools.size);
   const pdf = exam.format === "pdf";
   const question = state.done || state.stopped ? null : questions.find(item => item.id === state.queue[0]);
   const auto = question ? autoChecked(question) : false;
   const solved = questions.filter(item => state.stats[item.id]?.solved).length;
   const position = question ? exam.questions.findIndex(item => item.id === question.id) : -1;
+  const notes = notesName(attempt.id, state);
 
   useEffect(() => {
     writeSaved(attempt.id, state);
   }, [attempt.id, state]);
+
+  // A new round or run leaves the last one's notes behind; a finished run, all of them.
+  useEffect(() => {
+    clearRetryNotes(attempt.id, state.done ? null : notes);
+  }, [attempt.id, notes, state.done]);
+
+  // The note tools stick under the bar, whose height changes with the screen width.
+  useEffect(() => {
+    const node = bar.current;
+    if (!node) return;
+    const root = node.parentElement;
+    const observer = new ResizeObserver(() => root.style.setProperty("--qb-attempt-bar", `${node.offsetHeight}px`));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
 
   // Focus mode, as while answering: the app chrome steps aside.
   useEffect(() => {
@@ -280,17 +328,42 @@ export default function ExamRetry({exam, attempt, questions, endpoint, onExit}) 
 
   function finish() {
     writeSaved(attempt.id, null);
+    clearRetryNotes(attempt.id);
     onExit();
   }
 
+  // Note tools, as on the exam screen: the PDF viewer's on a PDF exam, otherwise the paper's.
+  function noteAction(action) {
+    if (pdf) {
+      const notes = pdfNotes.current;
+      if (!notes) return false;
+      if (action.type === "highlight") return notes.tool("highlight", true);
+      if (action.type === "tool") return notes.tool(action.tool === "select" ? "pan" : action.tool, action.toggle);
+      return notes[action.type]();
+    }
+    if (!passageTools.surfaces()) return false;
+    if (action.type === "highlight") return passageTools.markSelection() || passageTools.toggleTool("highlight");
+    if (action.type === "tool") return action.toggle ? passageTools.toggleTool(action.tool) : passageTools.setTool(action.tool);
+    return passageTools[action.type]();
+  }
+
   const keyboard = useEffectEvent(event => {
-    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat) return;
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     const target = event.target instanceof Element ? event.target : document.body;
     if (target.closest(".qb-exam-pdf-view, dialog[open], .qb-ai-panel")) return;
+    const action = attemptShortcut(event);
+    const repeatable = action?.type === "undo" || action?.type === "redo";
+    if (event.repeat && !repeatable) return;
     if (event.key === "Escape") {
       event.preventDefault();
+      // Escape puts the pen down first, as on the exam screen, and then leaves.
+      if (noteAction({type: "tool", tool: "select"})) return;
       if (state.done) finish();
       else onExit();
+      return;
+    }
+    if (action && (repeatable || action.type === "highlight" || action.type === "tool")) {
+      if (!isTypingTarget(target) && noteAction(action)) event.preventDefault();
       return;
     }
     if (event.altKey || state.done || state.stopped) return;
@@ -323,7 +396,7 @@ export default function ExamRetry({exam, attempt, questions, endpoint, onExit}) 
     return () => window.removeEventListener("keydown", listener);
   }, []);
 
-  const header = <header className="qb-exam-page-heading qb-exam-attempt-bar qb-exam-retry-bar">
+  const header = <header className="qb-exam-page-heading qb-exam-attempt-bar qb-exam-retry-bar" ref={bar}>
     <div>
       <button type="button" className="qb-exam-back" onClick={state.done ? finish : onExit} aria-keyshortcuts="Escape"><ArrowLeft size={16} /> 응시 결과</button>
       <h2>오답 다시 풀기</h2>
@@ -351,6 +424,13 @@ export default function ExamRetry({exam, attempt, questions, endpoint, onExit}) 
   const roundEnds = state.queue.length === 1;
   const continueLabel = !roundEnds ? "다음" : state.verdict === "correct" && !state.next.length ? "결과 정리" : "다음 라운드";
   const printed = !pdf && Boolean(question.prompt?.trim());
+  const answerPart = <>
+    <fieldset className="qb-exam-answer-field">
+      <RetryAnswer question={question} answer={state.answer} setAnswer={setAnswer} verdict={state.verdict} pdf={pdf} inputRef={input} />
+    </fieldset>
+    {hint && <p className="qb-exam-retry-hint" role="alert">{hint}</p>}
+    {state.verdict && <Feedback question={question} attempt={attempt} answer={state.answer} verdict={state.verdict} auto={auto} feedbackRef={feedbackHeading} />}
+  </>;
   const paper = <section className={`qb-exam-panel qb-exam-attempt-paper qb-exam-retry-paper${pdf ? "" : " qb-exam-sheet"}`}>
     {state.roundStart && <p className="qb-exam-retry-round qb-reveal" role="status"><RotateCcw size={15} aria-hidden="true" /> {state.round}라운드 · 다시 틀린 {state.queue.length}문항을 한 번 더 풀어요.</p>}
     <div className="qb-exam-subhead qb-exam-sheet-head">
@@ -358,15 +438,20 @@ export default function ExamRetry({exam, attempt, questions, endpoint, onExit}) 
       {!pdf && <p className="qb-exam-sheet-area" aria-hidden="true">{exam.subjectLabel || exam.subject} 영역</p>}
       <span className="qb-exam-tag">{state.round > 1 ? `${state.round}라운드 · ` : ""}{TYPES[question.type]}{printed ? "" : ` · ${question.points}점`}</span>
     </div>
-    <div className="qb-exam-question-body qb-exam-sheet-body" key={questionKey}>
-      {!pdf && <QuestionBody question={question} passage={exam.passages?.find(passage => passage.id === question.passageId)}
-        number={questionNumber(question, position)} instruction={passageInstruction(exam.questions, question.passageId)} />}
-      {pdf && <p className="qb-exam-muted">왼쪽 문제지의 {questionNumber(question, position)}번 문항을 다시 풀어 보세요.</p>}
-      <fieldset className="qb-exam-answer-field">
-        <RetryAnswer question={question} answer={state.answer} setAnswer={setAnswer} verdict={state.verdict} pdf={pdf} inputRef={input} />
-      </fieldset>
-      {hint && <p className="qb-exam-retry-hint" role="alert">{hint}</p>}
-      {state.verdict && <Feedback question={question} attempt={attempt} answer={state.answer} verdict={state.verdict} auto={auto} feedbackRef={feedbackHeading} />}
+    {/* As on the exam screen, the text size scales the whole question so notes stay on their words. */}
+    <div className="qb-exam-question-body qb-exam-sheet-body" key={questionKey} data-question-id={question.id}
+      style={pdf ? undefined : {"--qb-reading-size": `${readingSize}px`, "--qb-scale": readingSize / BASE_READING_SIZE}}>
+      {pdf ? <>
+        <p className="qb-exam-muted">왼쪽 문제지의 {questionNumber(question, position)}번 문항을 다시 풀어 보세요.</p>
+        {answerPart}
+      </> : <>
+        <NoteToolbar key={question.id} memoKey={`qb:exam-memo:${notes}:${question.id}`} />
+        <QuestionBody question={question} passage={exam.passages?.find(passage => passage.id === question.passageId)}
+          inlinePassageId={repeatedInlinePassageId(exam.questions, question)} annotationKey={notes}
+          number={questionNumber(question, position)} instruction={passageInstruction(exam.questions, question.passageId)}>
+          {answerPart}
+        </QuestionBody>
+      </>}
     </div>
     <div className="qb-exam-attempt-nav qb-exam-retry-actions">
       {!state.verdict && <>
@@ -385,15 +470,15 @@ export default function ExamRetry({exam, attempt, questions, endpoint, onExit}) 
         <button type="button" ref={continueButton} className="qb-exam-button qb-exam-primary" onClick={proceed}>{continueLabel} <ArrowRight size={16} /></button>
       </>}
     </div>
-    <p className="qb-exam-retry-keys">{choiceTypes.includes(question.type) && <><kbd>1</kbd>–<kbd>9</kbd> 보기 선택 · </>}<kbd>Enter</kbd> 확인·다음{!auto && <> · 모범 답안 후 <kbd>1</kbd> 맞음 <kbd>2</kbd> 다시</>} · <kbd>Esc</kbd> 나가기</p>
+    <p className="qb-exam-retry-keys">{choiceTypes.includes(question.type) && <><kbd>1</kbd>–<kbd>9</kbd> 보기 선택 · </>}<kbd>Enter</kbd> 확인·다음{!auto && <> · 모범 답안 후 <kbd>1</kbd> 맞음 <kbd>2</kbd> 다시</>} · <kbd>P</kbd> 펜 · <kbd>H</kbd> 형광펜 · <kbd>E</kbd> 지우개 · <kbd>Esc</kbd> 필기 끄기·나가기</p>
   </section>;
 
-  return <div className={`qb-exam-workspace qb-exam-retry${pdf ? " qb-exam-retry-pdf" : ""}`}>
+  return <PassageToolsContext value={passageTools}><div className={`qb-exam-workspace qb-exam-retry${pdf ? " qb-exam-retry-pdf" : ""}`}>
     {header}
     {progress}
     {pdf ? <div className="qb-exam-attempt-layout qb-exam-pdf-layout">
-      <ExamPdfViewer url={examPdfUrl(endpoint, "question", attempt.id)} requestedPage={question.page} jumpKey={question.id} />
+      <ExamPdfViewer url={examPdfUrl(endpoint, "question", attempt.id)} requestedPage={question.page} jumpKey={question.id} annotationKey={notes} controlRef={pdfNotes} />
       <div className="qb-exam-pdf-responses">{paper}</div>
     </div> : paper}
-  </div>;
+  </div></PassageToolsContext>;
 }
