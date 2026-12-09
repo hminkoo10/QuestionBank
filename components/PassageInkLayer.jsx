@@ -2,7 +2,7 @@
 
 import {memo, useEffect, useLayoutEffect, useRef, useState} from "react";
 import {strokeColorValue} from "./inkColors.js";
-import {appendInkPoint, eraseAlong, eraseMarksAlong, inkBoxWidth, inkBudget, inkPath, inkPoint, inkWidths} from "./passageInk.js";
+import {appendInkPoint, eraseAlong, eraseMarksAlong, inkBounds, inkBoxWidth, inkBudget, inkPath, inkPoint, inkWidths} from "./passageInk.js";
 import {beginSplitInk, registerSplitInk, splitInkBusy} from "./splitInk.js";
 import {fingerScrolls, glideInkPan, isTap, moveInkPan, noteStylus, startInkPan, stopInkGlide, stylusErases, tapThrough} from "./touchInk.js";
 
@@ -29,9 +29,16 @@ function InkPaths({strokes, live}) {
   </>;
 }
 
-export function PassageInkDisplay({strokes, size, displayWidth}) {
-  return <svg className="qb-reading-ink" aria-hidden="true" data-tool="select" style={displayWidth ? {width: displayWidth} : undefined}>
-    <g transform={`scale(${size})`}><InkPaths strokes={strokes} /></g>
+// The layer's x = 0 sits `--qb-ink-start` in from its left edge: the width of the margin it takes
+// left of the text box (0 unless the surface sets it).
+const inkOrigin = size => ({transform: `translateX(var(--qb-ink-start, 0px)) scale(${size})`});
+
+// `start`: room for ink written left of the text box, in px; `displayWidth` the width to its right.
+export function PassageInkDisplay({strokes, size, displayWidth, start = 0}) {
+  const style = start ? {left: -start, width: displayWidth ? displayWidth + start : `calc(100% + ${start}px)`, '--qb-ink-start': start + 'px'}
+    : displayWidth ? {width: displayWidth} : undefined;
+  return <svg className="qb-reading-ink" aria-hidden="true" data-tool="select" style={style}>
+    <g style={inkOrigin(size)}><InkPaths strokes={strokes} /></g>
   </svg>;
 }
 
@@ -147,7 +154,7 @@ export default function PassageInkLayer({strokes, marks = [], markBoxes, size, t
     }
     const barrelEraser = stylusErases(event);
     if (active.current || tool === "select" || !event.isPrimary || (event.button !== 0 && !barrelEraser)) return;
-    const bounds = event.currentTarget.getBoundingClientRect();
+    const bounds = inkBounds(event.currentTarget);
     if (!bounds.width || !bounds.height) return;
     event.preventDefault();
     const chosen = barrelEraser ? "erase" : tool;
@@ -202,7 +209,7 @@ export default function PassageInkLayer({strokes, marks = [], markBoxes, size, t
       preview(state);
       return;
     }
-    const bounds = event.currentTarget.getBoundingClientRect();
+    const bounds = inkBounds(event.currentTarget);
     if (!bounds.width || !bounds.height) return;
     for (const item of samples?.length ? samples : [event]) sample(state, inkPoint(item, bounds, size));
     preview(state);
@@ -225,7 +232,7 @@ export default function PassageInkLayer({strokes, marks = [], markBoxes, size, t
     if (!keep) return;
     // A tap on an answer or a button presses it instead of leaving a dot.
     if (isTap(state.start, event) && tapThrough(event.currentTarget, event.clientX, event.clientY)) return;
-    const bounds = event.currentTarget.getBoundingClientRect();
+    const bounds = inkBounds(event.currentTarget);
     if (bounds.width && bounds.height) sample(state, inkPoint(event, bounds, size));
     if (state.tool !== "erase") onChange([...strokes, state.stroke]);
     else if (state.remaining !== strokes || state.marks !== marks) {
@@ -255,7 +262,7 @@ export default function PassageInkLayer({strokes, marks = [], markBoxes, size, t
       stop(event, false);
     }}
   >
-    <g transform={`scale(${size})`}>
+    <g style={inkOrigin(size)}>
       {/* Highlighter under pen, so pen lines keep their colour where the two cross. */}
       <InkPaths strokes={shown} live={live} />
     </g>
