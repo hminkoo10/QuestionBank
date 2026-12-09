@@ -321,11 +321,15 @@ test("the 모의고사 paper opens with its notes, time and saying, and runs the
   assert.match(paper, /<p class="subtitle">제 1 교시<\/p>/);
   assert.match(paper, /<p class="note">※ 다음을 읽고 답하시오\.<\/p><p class="note">※ 선택형 2문항 7점, 단답형 1문항 2점, 서술형 1문항 4점, 코드 작성 1문항 2점이며, 총 15점입니다\.<\/p><p class="note time">※ 제한 시간은 20분입니다\.<\/p>/);
   assert.match(paper, /<div class="quote"><p>배움에는 끝이 없다<\/p><p class="source">- 누군가<\/p><\/div>/);
-  assert.match(paper, /<p class="instruction">\[1~2\] 다음 글을 읽고/);
-  assert.match(paper, /<div class="passage-box">/);
+  assert.match(paper, /<p class="instruction">\[1 ~ 2\] 다음 글을 읽고 물음에 답하시오\.<\/p><div class="passage-box"><p class="passage-title">공통 지문<\/p>/);
   assert.match(paper, /<p class="the-end">- 끝 -<\/p><aside class="check">/);
+  // Set as the paper it copies: 166 mm of text in two columns, Batang-sized Latin, the first page's own height.
+  assert.match(paper, /body\.paper-mock \{ --latin: "QB Latin"; width: 166mm; font: 8\.4pt\/12\.2pt "QB Symbols", var\(--latin\), "Noto Serif CJK KR", serif;/);
+  assert.match(paper, /@font-face \{ font-family: "QB Latin"; src: local\("NotoSerifCJKkr-Regular"\)/);
+  assert.match(paper, /margin: 39\.4mm 22mm 28\.5mm;/);
+  assert.match(paper, /data-column="229\.1" data-first="254\.9"/);
   assert.match(paper, /@top-center \{ content: "과학탐구 영역";/);
-  assert.match(paper, /@top-left \{ content: "고 1"; width: 30mm;/);
+  assert.match(paper, /@top-left \{ content: "고 1"; width: 19\.4mm; height: 7\.6mm;/);
   assert.match(paper, /@page :left \{ @top-left \{ content: counter\(page\);/);
   assert.match(paper, /@bottom-center \{ content: counter\(page\) "\\a [^"]*" counter\(pages\);/);
   // The edition lines, in Seoul time: 초판 the next day, 발행 with its clock.
@@ -342,12 +346,16 @@ test("the 정기시험 paper draws its header with the subject code and approval
   const paper = style({heading:'2026학년도 1학기 기말고사 <"&>', date:"2026.07.03", target:"1학년", grade:"1학년", code:"11", quote:"좋은 글귀"});
   const header = decodeURIComponent(paper.match(/@top-center \{ content: url\("data:image\/svg\+xml,([^"]*)"\)/)[1]);
   assert.match(header, /<text [^>]*>2026학년도 1학기 기말고사 &lt;&quot;&amp;&gt;<\/text>/);
-  assert.match(header, />시험일 : 2026\.07\.03  대상 : 1학년<\/text>/);
+  assert.match(header, />시험일 : 2026\.07\.03 대상 : 1학년<\/text>/);
+  assert.match(header, /width="185\.4mm" height="23\.3mm"/);
+  // With the code and four boxes the left part reaches the fold.
+  assert.match(header, /<line x1="93" y1="0" x2="93" y2="23\.3"\/>/);
   assert.match(header, />과목명 : 공통국어2<\/text>/);
   assert.match(header, />과목코드<\/text>/);
   assert.match(header, />11<\/text>/);
   for (const role of ["담 당", "부 장", "교 감", "교 장"]) assert.match(header, new RegExp(`>${role}</text>`));
-  assert.match(paper, /@bottom-center \{ content: "1학년\\2003  공 통 국 어 2\\2003  " counter\(pages\) "-\(" counter\(page\) "\)";/);
+  assert.match(paper, /@bottom-center \{ content: "1학년\\2003 \\2002 공 통 국 어 2\\2003 \\2002 " counter\(pages\) "-\(" counter\(page\) "\)";/);
+  assert.match(paper, /margin: 33mm 12\.3mm 21\.1mm;/);
   assert.match(paper, /@bottom-right \{ content: "출제\\3a  테스트 교사\\a 초판\\3a  2026-06-02\\a 발행\\3a  2026-06-22 \(제 2판\)";/);
   assert.match(paper, /<p class="note">※ 문항에 따라 배점이 다르니, 각 물음의 끝에 표시된 배점을 참고하시오\. 전체 <u>5문항, 15점<\/u>입니다\.<\/p>/);
   assert.match(paper, /<p class="instruction">\(1-2\) 다음 글을 읽고/);
@@ -360,6 +368,30 @@ test("the 정기시험 paper draws its header with the subject code and approval
   assert.doesNotMatch(bare, /시험일/);
   assert.match(bare, />수능형 모의고사<\/text>/, "the exam's title heads it");
   assert.match(plain, /※ 각 문항의 배점은 2점이며, 전체 <u>5문항, 10점<\/u>입니다\./);
+});
+
+test("a passage titled as an instruction heads its questions, numbered for the form, and one without text prints only that line", () => {
+  const passages = [{id:"words", title:"[3~7] 단어의 뜻으로 __틀린__ 것을 고르시오.", content:""}];
+  const questions = exam.questions.slice(0, 2).map((question) => ({...question, passageId:"words"}));
+  const mock = examHtml({...exam, passages, questions, paper:{style:"mock"}}, "question");
+  assert.match(mock, /<section class="passage heading-only"><p class="instruction">\[1 ~ 2\] 단어의 뜻으로 <u>틀린<\/u> 것을 고르시오\.<\/p><\/section>/);
+  assert.doesNotMatch(mock, /다음 글을 읽고/);
+  const school = examHtml({...exam, passages, questions, paper:{style:"school"}}, "question");
+  assert.match(school, /<p class="instruction">\(1-2\) 단어의 뜻으로 <u>틀린<\/u> 것을 고르시오\.<\/p><\/section>/);
+  const csat = examHtml({...exam, passages:[{...passages[0], title:"다음 글을 읽고 물음에 답하시오.", content:"본문"}], questions, paper:{style:"csat"}}, "question");
+  assert.match(csat, /<p class="instruction">\[1~2\] 다음 글을 읽고 물음에 답하시오\.<\/p><div class="text fit">본문<\/div><\/section>/);
+  assert.doesNotMatch(csat, /<p class="passage-title">/);
+});
+
+test("the forms set choices one to a line unless they are as short as numbers, and a saying's source lines go right", () => {
+  const words = ["apple pie", "banana", "cherry", "grape", "melon"];
+  const question = {...exam.questions[0], passageId:undefined, choices:words};
+  const at = (style) => examHtml({...exam, passages:[], questions:[question], paper:{style, quote:"글귀\n- 누군가\n어느 책"}}, "question").match(/<ol class="choices" style="--columns: (\d)">/)[1];
+  assert.equal(at("csat"), "3");
+  assert.equal(at("mock"), "1");
+  assert.equal(at("school"), "1");
+  assert.match(examHtml({...exam, passages:[], questions:[{...question, choices:["4", "2", "8", "16", "32"]}], paper:{style:"school"}}, "question"), /style="--columns: 5"/);
+  assert.match(examHtml({...exam, paper:{style:"mock", quote:"글귀\n- 누군가\n어느 책"}}, "question"), /<div class="quote"><p>글귀<\/p><p class="source">- 누군가<\/p><p class="cited">어느 책<\/p><\/div>/);
 });
 
 test("no paper form lets text out of the page CSS or the header picture", () => {
