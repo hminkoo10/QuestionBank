@@ -349,7 +349,7 @@ export function ReviewInkSurface({ ink, className, scratch = false, children }) 
 // A box that takes pen and highlighter strokes and text marks, saved in this browser under
 // `storageKey`. Its contents scale with the shared text size, so strokes (stored in units of
 // that size) stay on their words; `label` names it in notices.
-// A stylus put down while the select tool is on switches to the pen and writes at once.
+// With the select tool on, a stylus acts like a finger: it never switches to the pen by itself.
 // With `scratch` (a question) blank 풀이 공간 opens under the content while a drawing tool is on,
 // and grows as the working nears its end; it stays as long as anything is written in it.
 export function InkSurface({ storageKey, className, label = '지문', scratch = false, children }) {
