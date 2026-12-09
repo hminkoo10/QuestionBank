@@ -106,6 +106,13 @@ test("passage ink is stored in em, so it stays on the same words at every text s
   assert.deepEqual(large, small);
   // Points outside the box are clamped to its edges.
   assert.deepEqual(inkPoint({clientX: 0, clientY: 2000}, {left: 20, top: 20, width: 608, height: 900}, 16), [0, 5625]);
+  // A question's layer on the attempt paper reaches into the blank margins: left of the text box
+  // x is negative, right of it past the width, and still clamped to the layer's own edges.
+  const margins = {left: 120, top: 20, width: 800, height: 900, from: 40, to: 840};
+  assert.deepEqual(inkPoint({clientX: 56, clientY: 36}, margins, 16), [-400, 100]);
+  assert.deepEqual(inkPoint({clientX: 776, clientY: 36}, margins, 16), [4100, 100]);
+  assert.deepEqual(inkPoint({clientX: 0, clientY: 36}, margins, 16), [-500, 100]);
+  assert.deepEqual(inkPoint({clientX: 900, clientY: 36}, margins, 16), [4500, 100]);
   assert.match(inkPath([100, 200, 300, 200, 500, 260]), /^M 1 2 Q 3 2 4 2\.3 L 5 2\.6$/);
 });
 
@@ -121,13 +128,15 @@ test("strokes are validated and capped when read back", () => {
     {id: "b", tool: "marker", w: 3800, points: [1, 2]},
     {id: "c", tool: "pen", w: 3800, points: [1, 2, 3]},
     {id: "d", tool: "pen", w: 3800, points: [1.5, 2]},
-    {id: "e", tool: "pen", w: 3800, points: [-1, 2]},
+    {id: "e", tool: "pen", w: 3800, points: [1, -2]},
+    {id: "m", tool: "pen", w: 3800, points: [-250, 2, -10, 40]},
     {id: "f", tool: "highlight", points: [1, 2]},
     {id: 7, tool: "pen", w: 3800, points: [1, 2]},
     {id: "g", tool: "highlight", w: 3800, points: [1, 2], extra: "dropped"},
   ]}));
-  assert.deepEqual(readPassageInk(storage, key).map(stroke => stroke.id), ["a", "g"]);
-  assert.deepEqual(Object.keys(readPassageInk(storage, key)[1]), ["id", "tool", "w", "points"]);
+  // A stroke in the left margin (negative x) is kept; nothing is ever above the text box.
+  assert.deepEqual(readPassageInk(storage, key).map(stroke => stroke.id), ["a", "m", "g"]);
+  assert.deepEqual(Object.keys(readPassageInk(storage, key)[2]), ["id", "tool", "w", "points"]);
   storage.setItem(key, "{not json");
   assert.deepEqual(readPassageInk(storage, key), []);
   storage.setItem(key, JSON.stringify({strokes: Array.from({length: inkLimits.strokes + 20}, (_, index) => ({...good, id: "s" + index}))}));

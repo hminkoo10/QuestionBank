@@ -848,18 +848,29 @@ html[data-motion=reduce] :is(.qb-exam-retry-feedback h4 svg, .qb-exam-retry-meda
 /* On the attempt screen the question below a shared passage (sentence, its own passage, figure,
    table, choices, answer) is one note surface, laid out as the sheet lays out its parts. */
 .qb-exam-question-ink { display: grid; grid-template-columns: minmax(0, 1fr); gap: inherit; }
+/* The question's ink layer takes in the blank paper on both sides of it (ReadingPassage.jsx measures
+   --qb-ink-start and --qb-ink-margin-end to the paper's edges; beside a passage only the gutter). */
 .qb-exam-attempt-paper .qb-exam-question-ink { --qb-ink-margin-end: clamp(12px, 3vw, 32px); }
 .qb-exam-attempt-paper .qb-exam-question-ink > .qb-reading-ink {
+  left: calc(-1 * var(--qb-ink-start, 0px));
   right: auto;
-  width: calc(100% + var(--qb-ink-margin-end));
+  width: calc(100% + var(--qb-ink-start, 0px) + var(--qb-ink-margin-end));
+  /* Working written in a wider margin (the tablet turned, say) stays on the paper. */
+  clip-path: inset(-1em -10px);
 }
-/* The blank writing margin also takes a Pencil in select mode, just as the text box does. */
+/* The blank writing margins also take a Pencil in select mode, just as the text box does. */
 .qb-exam-attempt-paper .qb-exam-question-ink:not([data-drawing])::after,
 .qb-exam-split > .qb-reading-passage > .qb-reading-content:not([data-drawing])::after {
   content: "";
   position: absolute;
   inset: 0 auto 0 100%;
   width: var(--qb-ink-margin-end, 0px);
+}
+.qb-exam-attempt-paper .qb-exam-question-ink:not([data-drawing])::before {
+  content: "";
+  position: absolute;
+  inset: 0 100% 0 auto;
+  width: var(--qb-ink-start, 0px);
 }
 .qb-exam-question-ink > :is(.qb-reading-own, .qb-exam-figure, .qb-exam-table-wrap, .qb-exam-answer-field) { margin-inline-start: var(--qb-stem-indent); }
 .qb-exam-question-ink > .qb-exam-stem + .qb-reading-own { margin-top: calc(-4px * var(--qb-scale, 1)); }

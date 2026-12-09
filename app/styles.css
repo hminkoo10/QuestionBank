@@ -379,9 +379,12 @@ html[data-qb-focus] .qb-tab-panel { animation: none; }
 .qb-keyboard-motion { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
 
 /* Drop-down lists open as a card in the site's look where the browser lets a page style them
-   (customizable select); elsewhere, as on iPad Safari, the system's own list stays. Each select keeps
-   its own box from its component's rules; :where() only fills in what a rule leaves out. */
-@supports (appearance: base-select) {
+   (customizable select); elsewhere the system's own list stays. Safari (on iPad and iPhone, which
+   alone know -webkit-touch-callout, and on the Mac, which alone knows the -apple-system-body font)
+   keeps its own list too: its customizable select turned the arrow but opened no list on iPad.
+   Each select keeps its own box from its component's rules; :where() only fills in what a rule
+   leaves out. */
+@supports (appearance: base-select) and (not (-webkit-touch-callout: none)) and (not (font: -apple-system-body)) {
   select, ::picker(select) { appearance: base-select; }
   :where(select) { align-items: center; gap: 6px; padding: 4px 9px; border: 1px solid #cfd3da; border-radius: 7px; background-color: var(--paper); white-space: nowrap; cursor: pointer; }
   :is(.qb-form, .qb-filter) select { display: flex; }

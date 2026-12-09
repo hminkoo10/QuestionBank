@@ -61,7 +61,9 @@
 .qb-reading-content .qb-exam-text { font-size: 1em; line-height: 1.8; }
 .qb-reading-content pre { font-size: .85em; padding: .78em; }
 .qb-reading-content .qb-exam-text :not(pre) > code { padding: .06em .28em; }
-.qb-ink-surface { position: relative; }
+/* --qb-ink-start: how far the surface's ink layer reaches left of its text (set on a question on
+   the attempt paper); a passage inside it starts from its own text again. */
+.qb-ink-surface { position: relative; --qb-ink-start: 0px; }
 .qb-review-ink-scroll { position: relative; min-width: 0; max-width: 100%; overflow-x: auto; }
 /* Where the question fits, its scroller also takes in the blank writing margin beside it (as on
    the attempt screen), so ink left there shows without scrolling sideways. */

@@ -3,6 +3,8 @@
 //
 // Coordinates are hundredths of an em measured from the top-left of the passage's text box.
 // The text box is sized in em too, so a stroke stays on its words when the text size changes.
+// On the attempt paper a question's layer reaches into the blank margins on both sides, so x
+// may be negative there (left of the text box) or past its width (right of it).
 
 import {DEFAULT_HIGHLIGHT_COLOR, DEFAULT_PEN_COLOR, isHighlightColor, isPenColor, strokeColor} from "./inkColors.js";
 import {pointToSegment, strokePath} from "./pdfAnnotations.js";
@@ -29,7 +31,7 @@ function validStroke(stroke) {
     Number.isInteger(stroke.w) && stroke.w >= INK_UNIT && stroke.w <= coordinateLimit &&
     Array.isArray(stroke.points) && stroke.points.length >= 2 && stroke.points.length % 2 === 0 &&
     stroke.points.length <= inkLimits.points * 2 &&
-    stroke.points.every(value => Number.isInteger(value) && value >= 0 && value <= coordinateLimit);
+    stroke.points.every((value, index) => Number.isInteger(value) && value >= (index % 2 ? 0 : -coordinateLimit) && value <= coordinateLimit);
 }
 
 export function readPassageInk(storage, key) {
@@ -62,11 +64,23 @@ export function writePassageInk(storage, key, strokes) {
   }
 }
 
-// A pointer position inside the text box, in hundredths of an em.
+// The box an ink layer takes pointers in, measured from its text box: `left` and `top` are where
+// x and y are 0, and a point is kept between `from` and `to` across (client px) and within
+// `height` down. A layer that reaches into the margin left of its text starts before its origin.
+export function inkBounds(layer) {
+  const box = layer.getBoundingClientRect();
+  const origin = layer.parentElement?.getBoundingClientRect().left ?? box.left;
+  return {left: origin, top: box.top, width: box.width, height: box.height, from: box.left, to: box.right};
+}
+
+// A pointer position inside the layer, in hundredths of an em from the text box's top-left.
 export function inkPoint(event, bounds, fontSize) {
   const scale = INK_UNIT / fontSize;
-  const clamp = (offset, size) => Math.round(Math.min(size, Math.max(0, offset)) * scale);
-  return [clamp(event.clientX - bounds.left, bounds.width), clamp(event.clientY - bounds.top, bounds.height)];
+  const from = bounds.from ?? bounds.left;
+  const to = bounds.to ?? bounds.left + bounds.width;
+  const x = Math.min(to, Math.max(from, event.clientX)) - bounds.left;
+  const y = Math.min(bounds.height, Math.max(0, event.clientY - bounds.top));
+  return [Math.round(x * scale), Math.round(y * scale)];
 }
 
 export function inkBoxWidth(pixels, fontSize) {

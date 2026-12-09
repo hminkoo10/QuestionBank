@@ -6,7 +6,7 @@ import PassageInkLayer, { PassageInkDisplay } from './PassageInkLayer.jsx';
 import PenColorPicker from './PenColorPicker.jsx';
 import FingerInkToggle from './FingerInkToggle.jsx';
 import { DEFAULT_HIGHLIGHT_COLOR, HIGHLIGHT_COLORS, isHighlightColor, readSavedHighlightColor, readSavedPenColor, saveHighlightColor, savePenColor } from './inkColors.js';
-import { BASE_READING_SIZE, INK_UNIT, READING_SIZES, createPassageTools, eraseMarksAlong, inkBoxWidth, inkHits, inkPoint, inkStorageKey, inkWidthChanged, readPassageInk, writePassageInk } from './passageInk.js';
+import { BASE_READING_SIZE, INK_UNIT, READING_SIZES, createPassageTools, eraseMarksAlong, inkBounds, inkBoxWidth, inkHits, inkPoint, inkStorageKey, inkWidthChanged, readPassageInk, writePassageInk } from './passageInk.js';
 import { fingerScrolls, holdStylus, notePen, startOn, stylusErases } from './touchInk.js';
 import './reading-passage.css';
 
@@ -246,6 +246,62 @@ function inkExtent(strokes, axis) {
   return extent;
 }
 
+// How far left of the text box any stroke reaches (written in the paper's left margin), in ink units.
+function inkReachLeft(strokes) {
+  let reach = 0;
+  for (const stroke of strokes) {
+    for (let index = 0; index < stroke.points.length; index += 2) reach = Math.max(reach, -stroke.points[index]);
+  }
+  return reach;
+}
+
+// How far a question's ink layer reaches into the blank paper beside it on the attempt screen:
+// to both edges of the paper, less a little room by its border. Beside a passage (the wide
+// two-column layout) only the narrow gutter on the right is blank, which the stylesheet sets.
+const paperEdge = 10;
+function usePaperMargins(content, enabled) {
+  useLayoutEffect(() => {
+    const node = content.current;
+    const paper = enabled ? node?.closest('.qb-exam-attempt-paper') : null;
+    if (!paper) return;
+    const wide = window.matchMedia('(min-width: 900px)');
+    let frame = 0;
+    const measure = () => {
+      window.cancelAnimationFrame(frame);
+      frame = 0;
+      if (node.closest('.qb-exam-split') && wide.matches) {
+        node.style.setProperty('--qb-ink-start', '0px');
+        node.style.removeProperty('--qb-ink-margin-end');
+        return;
+      }
+      const box = node.getBoundingClientRect();
+      const sheet = paper.getBoundingClientRect();
+      node.style.setProperty('--qb-ink-start', Math.max(0, Math.floor(box.left - sheet.left - paperEdge)) + 'px');
+      node.style.setProperty('--qb-ink-margin-end', Math.max(0, Math.floor(sheet.right - paperEdge - box.right)) + 'px');
+    };
+    // Measured again once a question slides into place, since the slide moves it on the page.
+    const later = () => {
+      if (!frame) frame = window.requestAnimationFrame(measure);
+    };
+    const resize = new ResizeObserver(later);
+    resize.observe(node);
+    resize.observe(paper);
+    measure();
+    wide.addEventListener('change', later);
+    paper.addEventListener('animationend', later);
+    paper.addEventListener('transitionend', later);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      resize.disconnect();
+      wide.removeEventListener('change', later);
+      paper.removeEventListener('animationend', later);
+      paper.removeEventListener('transitionend', later);
+      node.style.removeProperty('--qb-ink-start');
+      node.style.removeProperty('--qb-ink-margin-end');
+    };
+  }, [content, enabled]);
+}
+
 // Where the content above the working space ends, in px from the surface's top.
 function contentBottom(surface) {
   let bottom = 0;
@@ -278,11 +334,14 @@ export function ReviewInkSurface({ ink, className, scratch = false, children }) 
   const width = ink.strokes.at(-1)?.w;
   const right = inkExtent(ink.strokes, 0);
   const displayWidth = width && right > width ? (right / INK_UNIT + 1) * size : undefined;
+  // Working written in the paper's left margin gets room of its own left of the question.
+  const reach = inkReachLeft(ink.strokes);
+  const start = reach > 0 ? Math.ceil((reach / INK_UNIT + 0.5) * size) : 0;
   const surface = <div ref={content} className={`qb-ink-surface qb-review-ink-surface ${className}`}
-    style={width ? { width: width * size / INK_UNIT, maxWidth: 'none' } : undefined}>
+    style={width ? { width: width * size / INK_UNIT, maxWidth: 'none', ...(start ? { marginInlineStart: start } : {}) } : undefined}>
     {children}
     {scratchHeight > 0 && <div className="qb-exam-scratch" style={{ height: scratchHeight }}><span>풀이 공간</span></div>}
-    {ink.strokes.length > 0 && <PassageInkDisplay strokes={ink.strokes} size={size} displayWidth={displayWidth} />}
+    {ink.strokes.length > 0 && <PassageInkDisplay strokes={ink.strokes} size={size} displayWidth={displayWidth} start={start} />}
   </div>;
   return width ? <div className="qb-review-ink-scroll">{surface}</div> : surface;
 }
@@ -297,6 +356,7 @@ export function InkSurface({ storageKey, className, label = '지문', scratch = 
   const { tools } = useTools();
   useSyncExternalStore(tools.subscribe, tools.version, tools.version);
   const content = useRef(null);
+  usePaperMargins(content, scratch);
   const rememberedSelection = useRef(null);
   const sheetRef = useRef(emptySheet);
   const noteRef = useRef('');
@@ -420,7 +480,7 @@ export function InkSurface({ storageKey, className, label = '지문', scratch = 
     if (!marks.length && !strokes.length) return;
     const layer = content.current?.querySelector(':scope > .qb-reading-ink');
     if (!layer) return;
-    const bounds = layer.getBoundingClientRect();
+    const bounds = inkBounds(layer);
     const point = inkPoint(event, bounds, size);
     if (!strokes.some(stroke => inkHits(stroke, point)) &&
       (!marks.length || eraseMarksAlong(marks, markBoxes(bounds), point, point) === marks)) return;
