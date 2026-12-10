@@ -593,7 +593,7 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
   const fails = (fn, status) => assert.rejects(fn, {status});
 
   try {
-    for (const name of ["001-accounts", "002-exams", "003-materials", "004-credential-epoch", "006-card-study", "007-card-live", "008-exam-documents", "013-ai-assistant", "014-one-by-one", "015-ai-warnings", "016-attempt-notes", "017-ai-log", "018-ai-log-limited", "019-ai-log-materials", "020-class-themes", "021-material-news", "022-ai-answer-limits", "023-ai-uses", "024-ai-question-length", "025-ai-log-by-class", "026-ai-chat-history", "028-list-order", "029-storage-quota", "036-publishers"]) {
+    for (const name of ["001-accounts", "002-exams", "003-materials", "004-credential-epoch", "006-card-study", "007-card-live", "008-exam-documents", "013-ai-assistant", "014-one-by-one", "015-ai-warnings", "016-attempt-notes", "017-ai-log", "018-ai-log-limited", "019-ai-log-materials", "020-class-themes", "021-material-news", "022-ai-answer-limits", "023-ai-uses", "024-ai-question-length", "025-ai-log-by-class", "026-ai-chat-history", "028-list-order", "029-storage-quota", "036-publishers", "038-ai-log-deferred-links"]) {
       await query(await readFile(new URL("../db/" + name + ".sql", import.meta.url), "utf8"));
     }
     // The scenarios reuse accounts but represent separate authoring sessions.
@@ -2235,6 +2235,26 @@ test("exam routes enforce timing, class scope, versioning, grading, manual relea
       // An exam made after the order was set comes first; the rest keep their places.
       const fresh = (await call(teacher, "", "POST", examInput)).exam;
       assert.deepEqual(await listed(teacher), [fresh.id, ...reversed]);
+    });
+
+    // An AI log entry about a student's attempt points at the class, the exam and the attempt;
+    // deleting the class clears all three links at once, so the delete goes through and the log
+    // keeps its entries.
+    await t.test("an administrator deletes the class, its AI log entries kept and unlinked", async () => {
+      const { routes: accountRoutes } = await import("../lib/accounts.js");
+      const admin = await fixture("admin");
+      const { rows: linked } = await query("SELECT id FROM ai_log WHERE class_id = $1 AND exam_id IS NOT NULL AND attempt_id IS NOT NULL", [classId]);
+      assert.ok(linked.length > 0);
+      const entries = (await query("SELECT count(*)::int AS count FROM ai_log")).rows[0].count;
+      const path = "classes/" + classId;
+      const response = await accountRoutes({request:new Request("https://test.example/api/" + path, {
+        method:"DELETE", body:JSON.stringify({confirm:"모의고사 클래스"}), headers:{cookie:admin.cookie},
+      })}, path.split("/"));
+      assert.deepEqual(await response.json(), {ok:true, name:"모의고사 클래스"});
+      assert.equal((await query("SELECT 1 FROM classes WHERE id = $1", [classId])).rowCount, 0);
+      assert.equal((await query("SELECT count(*)::int AS count FROM ai_log")).rows[0].count, entries);
+      const { rows: unlinked } = await query("SELECT class_id, exam_id, attempt_id FROM ai_log WHERE id = ANY($1)", [linked.map((row) => row.id)]);
+      assert.deepEqual(unlinked, linked.map(() => ({class_id:null, exam_id:null, attempt_id:null})));
     });
   } finally {
     await getPool().end();
