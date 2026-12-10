@@ -1,6 +1,6 @@
 "use client";
 
-import {Fragment, createContext, useContext, useEffect, useMemo, useState} from "react";
+import {Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState} from "react";
 // The 명조 face exam papers are set in. Split by unicode range, so a page loads only the
 // letters it shows; imported here so it comes with the exam screens, not the whole app.
 import "@fontsource-variable/noto-serif-kr";
@@ -11,6 +11,7 @@ import "./old-hangul.css";
 import {codeBlockInfo, codeLines} from "../lib/code-highlight.js";
 import ReadingPassage, {InkSurface, ReviewInkSurface, readReviewedInk} from "./ReadingPassage.jsx";
 import {reducedMotion} from "./motion.js";
+import {fitLines, unfitLines} from "./lineFit.js";
 import {CHOICE_MARKS, choiceColumns, isBlock, parseExamMarkup, plainExamText, subscriptGap} from "../lib/exam-markup.js";
 import {renderExamMath} from "../lib/exam-math.js";
 import {graphSvg} from "../lib/exam-graph.js";
@@ -81,12 +82,18 @@ const subscriptParts = new RegExp(`([₀-₉]+|${subscriptGap}+)`, "u");
 const conjoiningHangul = /[\u1100-\u11ff\u302e-\u302f\ua960-\ua97c\ud7b0-\ud7c6\ud7cb-\ud7fb]/u;
 const hanRuns = /((?:\p{Script=Han}[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]*)+)/gu;
 
+// Each word and each run of spaces is a span of its own, so the screen can set a line's letters
+// and spaces (see lineFit.js); typed line breaks stay plain text.
+const wordRuns = /( +|\n+)/;
+const words = (value, key) => value.split(wordRuns).map((part, index) => !part || part[0] === "\n" ? part
+  : <span className={part[0] === " " ? "qb-s" : "qb-w"} key={key + "." + index}>{part}</span>);
+
 // A precomposed syllable can take an archaic final or tone mark, so the whole text run
 // must be able to use one face. Keep the text itself intact for copying and saved highlights.
 function textRun(value, key, leading = null) {
   const parts = value.split(hanRuns);
   return <span key={key} className={conjoiningHangul.test(value) ? "qb-exam-old-hangul" : undefined}>{leading}{parts.map((part, index) =>
-    index % 2 ? <span className="qb-exam-han" key={index}>{part}</span> : part)}</span>;
+    index % 2 ? <span className="qb-exam-han" key={index}>{part}</span> : words(part, index))}</span>;
 }
 
 // `paras` sets the lines inside a [A] region as the passage's own paragraphs.
@@ -202,7 +209,48 @@ export function ExamText({children, passage = false, trailing = null}) {
     nodes = [...markupNodes(tokens.slice(0, split)), <Fragment key="trailing">{trailing}</Fragment>, ...markupNodes(tokens.slice(split), split)];
   } else nodes = markupNodes(tokens);
   const className = ["qb-exam-text", isLatin(text) && "qb-exam-latin", passage && "qb-exam-paras", passage && isProse(text) && "qb-exam-prose"].filter(Boolean).join(" ");
-  return <div className={className}>{nodes}</div>;
+  const ref = useRef(null);
+  useLineFit(ref);
+  return <div className={className} ref={ref}>{nodes}</div>;
+}
+
+// Sets the text's lines (lineFit.js) once it is laid out, and again whenever its width, its size,
+// its text or a font it uses changes.
+function useLineFit(ref) {
+  useLayoutEffect(() => {
+    const block = ref.current;
+    if (!block || typeof ResizeObserver === "undefined") return undefined;
+    let size = "";
+    let frame = 0;
+    // Fitting changes the text's height, never its width or size: that is no reason to fit it again.
+    const fit = (force) => {
+      const now = block.clientWidth + " " + getComputedStyle(block).fontSize;
+      if (!force && now === size) return;
+      size = now;
+      fitLines(block);
+    };
+    // A new text, or a font that has just loaded, is set again before the next frame is drawn.
+    const refit = () => {
+      if (!frame) frame = requestAnimationFrame(() => {
+        frame = 0;
+        fit(true);
+      });
+    };
+    fit(true);
+    const resized = new ResizeObserver(() => fit(false));
+    resized.observe(block);
+    const changed = new MutationObserver(refit);
+    changed.observe(block, {childList: true, characterData: true, subtree: true});
+    const fonts = document.fonts;
+    fonts?.addEventListener?.("loadingdone", refit);
+    return () => {
+      cancelAnimationFrame(frame);
+      resized.disconnect();
+      changed.disconnect();
+      fonts?.removeEventListener?.("loadingdone", refit);
+      unfitLines(block);
+    };
+  }, [ref]);
 }
 
 // The text shown beside a choice's number; empty for inline choices and for PDF choices that are only a number.
