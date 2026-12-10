@@ -871,8 +871,9 @@ html[data-motion=reduce] :is(.qb-exam-retry-feedback h4 svg, .qb-exam-retry-meda
 .qb-exam-points { white-space: nowrap; }
 
 /* Printed text: justified, Korean words kept whole, a touch tighter than the face's default. */
-/* Lines break between words only and spread what is left over the letters, not just the spaces,
-   as a Korean paper does; English spreads between words. */
+/* Lines break between words only; English spreads between words. Once laid out, lineFit.js sets
+   each Korean line itself: the next word pulled up, the spaces opened, or as a last resort the
+   word broken, so a line never spreads its letters wide. */
 :is(.qb-exam-stem, .qb-reading-content, .qb-exam-attempt-choices label, .qb-exam-preview-choices li) .qb-exam-text {
   text-align: justify;
   text-justify: inter-character;
